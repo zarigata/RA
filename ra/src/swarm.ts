@@ -289,12 +289,33 @@ export function applySwarm(cwd: string, id: string): SwarmManifest {
   save(manifest);
   return manifest;
 }
+/* W1-m render bounds (2026-12-22): manifest/result fields echoed
+ * whole, rows uncapped, threw on null — 10K-char fields x 10K rows
+ * rendered 600,510,118 chars. Identifier 512 / prose 2,048 / rows
+ * 100 PROVISIONAL mirror prior W1-m slices; truncation/omission
+ * named, normal output byte-identical, already-marked text
+ * un-re-truncated, hostile shapes render. */
+export const SWARM_RENDER_ID_MAX_CHARS = 512;
+export const SWARM_RENDER_PROSE_MAX_CHARS = 2_048;
+export const SWARM_RENDER_ROWS_MAX = 100;
+const SWARM_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundSwarmRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || SWARM_RENDER_MARKED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
 export function formatSwarm(manifest: SwarmManifest): string {
+  const m: any = manifest ?? {};
+  const results: any[] = Array.isArray(m.results) ? m.results : [];
+  const id = (t: unknown, l: string) => boundSwarmRender(t, l, SWARM_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundSwarmRender(t, l, SWARM_RENDER_PROSE_MAX_CHARS);
+  const swarmId = id(m.id, "swarm id");
   return [
-    `${BRAND.proseName} swarm ${manifest.id} · ${manifest.status} · concurrency ${manifest.concurrency}`,
-    ...manifest.results.map(r => `  ${r.status}: ${r.taskId}${r.model ? ` [${r.model}]` : ""}\n    branch: ${r.branch}${r.worktree ? `\n    worktree: ${r.worktree}` : ""}${r.error ? `\n    error: ${r.error}` : ""}`),
-    manifest.error ?? "",
-    manifest.status === "ready" ? `Review the branches, then: ra swarm apply ${manifest.id}` : "",
+    `${BRAND.proseName} swarm ${swarmId} · ${id(m.status, "status")} · concurrency ${typeof m.concurrency === "number" && Number.isFinite(m.concurrency) ? m.concurrency : id(m.concurrency, "concurrency")}`,
+    ...results.slice(0, SWARM_RENDER_ROWS_MAX).map((r: any) => `  ${id(r?.status, "status")}: ${id(r?.taskId, "task id")}${r?.model ? ` [${id(r.model, "model")}]` : ""}\n    branch: ${id(r?.branch, "branch")}${r?.worktree ? `\n    worktree: ${id(r.worktree, "worktree")}` : ""}${r?.error ? `\n    error: ${prose(r.error, "error")}` : ""}`),
+    ...(results.length > SWARM_RENDER_ROWS_MAX ? [`  ${results.length - SWARM_RENDER_ROWS_MAX} more result(s) omitted in render (${SWARM_RENDER_ROWS_MAX}-row cap)`] : []),
+    m.error ? prose(m.error, "error") : "",
+    m.status === "ready" ? `Review the branches, then: ra swarm apply ${swarmId}` : "",
     "Task branches and worktrees are retained. No automatic force-cleanup is performed.",
   ].filter(Boolean).join("\n");
 }

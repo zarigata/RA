@@ -20,7 +20,7 @@ import { orderModelsByRoleFit, pickModelByRoleFit, resolveRunHarness } from "../
 import { UsageError } from "../exit-codes.ts";
 import { buildHookRuntime, daemonHookTreeEmitter, newHookSessionId, summarize } from "../hooks/index.ts";
 import { attachToolCalls, collectToolCallEvent, sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
-import { boundMoaProposals, boundMoaRenderLine, boundMoaRenderText, MOA_RENDER_ERROR_MAX_CHARS, MOA_RENDER_NOTE_MAX_CHARS, MOA_RENDER_NOTES_MAX, MOA_RENDER_SYNTHESIS_MAX_CHARS } from "../team.ts";
+import { boundMoaProposals, boundMoaRenderId, boundMoaRenderLine, boundMoaRenderList, boundMoaRenderText, moaRenderArr, moaRenderNum, MOA_RENDER_ERROR_MAX_CHARS, MOA_RENDER_NOTE_MAX_CHARS, MOA_RENDER_NOTES_MAX, MOA_RENDER_ROWS_MAX, MOA_RENDER_SYNTHESIS_MAX_CHARS } from "../team.ts";
 
 /** Rough token estimate (~4 chars/token) — same heuristic as cost.ts. */
 const estTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -476,20 +476,27 @@ export async function runLayeredMoa(
 }
 
 export function formatLayered(result: LayeredMoaResult, env: Record<string, string | undefined> = process.env): string {
-  const cards = result.results.map((r) =>
-    `  ${r.status === "completed" ? "✓" : "✗"} L${r.layer} ${roleDisplayName(r.role, env)} [${r.model}] ${(r.ms / 1000).toFixed(1)}s · ${r.estimated ? "~" : ""}${r.tokensIn + r.tokensOut} tok${r.estimated ? " (estimated)" : ""}${r.estCostUsd ? ` · ~$${r.estCostUsd.toFixed(4)}` : " · free"}${r.error ? `: ${boundMoaRenderLine(r.error, 140, "card error")}` : ""}`);
+  const r: any = result ?? {};
+  const results = moaRenderArr(r.results);
+  const notes = moaRenderArr(r.agreement?.notes);
+  const laneTok = (lane: any) => moaRenderNum(lane?.tokensIn) + moaRenderNum(lane?.tokensOut) + moaRenderNum(lane?.estimatedTokensIn) + moaRenderNum(lane?.estimatedTokensOut);
+  const role = (v: unknown) => boundMoaRenderId(roleDisplayName(typeof v === "string" ? v : v == null ? "" : String(v), env ?? {}), "role");
+  const cards = results.slice(0, MOA_RENDER_ROWS_MAX).map((x: any) =>
+    `  ${x?.status === "completed" ? "✓" : "✗"} L${moaRenderNum(x?.layer)} ${role(x?.role)} [${boundMoaRenderId(x?.model, "model")}] ${(moaRenderNum(x?.ms) / 1000).toFixed(1)}s · ${x?.estimated ? "~" : ""}${moaRenderNum(x?.tokensIn) + moaRenderNum(x?.tokensOut)} tok${x?.estimated ? " (estimated)" : ""}${moaRenderNum(x?.estCostUsd) ? ` · ~$${moaRenderNum(x?.estCostUsd).toFixed(4)}` : " · free"}${x?.error ? `: ${boundMoaRenderLine(x.error, 140, "card error")}` : ""}`);
+  if (results.length > MOA_RENDER_ROWS_MAX) cards.push(`  ${results.length - MOA_RENDER_ROWS_MAX} more result(s) omitted in render (${MOA_RENDER_ROWS_MAX}-row cap)`);
+  const critics = moaRenderArr(r.critics);
   return [
-    `MOA ${result.status} · ${result.layers} layers · ${result.results.length} runs · ${result.stats.calls} model calls`,
-    `  models: ${result.models.join(", ")}${result.critics.length && result.layers >= 2 ? ` · critics: ${result.critics.map((c) => roleDisplayName(c, env)).join(", ")}` : ""}`,
-    `  est $${result.estimatedCostUsd.toFixed(4)} · actual ~$${result.actualCostUsd.toFixed(4)} · consensus ${(result.agreement.consensus * 100).toFixed(0)}%`,
-    `  tokens: ${result.usage.tokensIn + result.usage.tokensOut} measured · ${result.usage.estimatedTokensIn + result.usage.estimatedTokensOut} estimated`,
-    `  lanes: leverage ${result.usage.byLane.leverage.tokensIn + result.usage.byLane.leverage.tokensOut + result.usage.byLane.leverage.estimatedTokensIn + result.usage.byLane.leverage.estimatedTokensOut} tok · volume ${result.usage.byLane.volume.tokensIn + result.usage.byLane.volume.tokensOut + result.usage.byLane.volume.estimatedTokensIn + result.usage.byLane.volume.estimatedTokensOut} tok · local ${result.usage.byLane.local.tokensIn + result.usage.byLane.local.tokensOut + result.usage.byLane.local.estimatedTokensIn + result.usage.byLane.local.estimatedTokensOut} tok`,
+    `MOA ${boundMoaRenderId(r.status, "status")} · ${moaRenderNum(r.layers)} layers · ${results.length} runs · ${moaRenderNum(r.stats?.calls)} model calls`,
+    `  models: ${boundMoaRenderList(r.models, "model")}${critics.length && moaRenderNum(r.layers) >= 2 ? ` · critics: ${boundMoaRenderList(critics, "critic", (c) => role(c))}` : ""}`,
+    `  est $${moaRenderNum(r.estimatedCostUsd).toFixed(4)} · actual ~$${moaRenderNum(r.actualCostUsd).toFixed(4)} · consensus ${(moaRenderNum(r.agreement?.consensus) * 100).toFixed(0)}%`,
+    `  tokens: ${moaRenderNum(r.usage?.tokensIn) + moaRenderNum(r.usage?.tokensOut)} measured · ${moaRenderNum(r.usage?.estimatedTokensIn) + moaRenderNum(r.usage?.estimatedTokensOut)} estimated`,
+    `  lanes: leverage ${laneTok(r.usage?.byLane?.leverage)} tok · volume ${laneTok(r.usage?.byLane?.volume)} tok · local ${laneTok(r.usage?.byLane?.local)} tok`,
     ...cards,
-    ...result.agreement.notes.length ? ["Disagreements:", ...result.agreement.notes.slice(0, MOA_RENDER_NOTES_MAX).map((n) => `- ${boundMoaRenderLine(n, MOA_RENDER_NOTE_MAX_CHARS, "note")}`), ...(result.agreement.notes.length > MOA_RENDER_NOTES_MAX ? [`- [${result.agreement.notes.length - MOA_RENDER_NOTES_MAX} more disagreement notes omitted: exceeds the ${MOA_RENDER_NOTES_MAX}-note render cap]`] : [])] : [],
-    result.synthesis ? boundMoaRenderText(result.synthesis, MOA_RENDER_SYNTHESIS_MAX_CHARS, "synthesis") : "No synthesis available. Successful proposals are retained below.",
-    ...(!result.synthesis ? boundMoaProposals(result.results.filter((r) => r.status === "completed"), (r) => `## ${roleDisplayName(r.role, env)}`) : []),
-    result.error ? `Synthesis error: ${boundMoaRenderLine(result.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : "",
-    result.boardPath ? `board: ${result.boardPath} (/board ${result.task ? "" : ""}· ra team status)` : "",
+    ...notes.length ? ["Disagreements:", ...notes.slice(0, MOA_RENDER_NOTES_MAX).map((n: any) => `- ${boundMoaRenderLine(n, MOA_RENDER_NOTE_MAX_CHARS, "note")}`), ...(notes.length > MOA_RENDER_NOTES_MAX ? [`- [${notes.length - MOA_RENDER_NOTES_MAX} more disagreement notes omitted: exceeds the ${MOA_RENDER_NOTES_MAX}-note render cap]`] : [])] : [],
+    r.synthesis ? boundMoaRenderText(r.synthesis, MOA_RENDER_SYNTHESIS_MAX_CHARS, "synthesis") : "No synthesis available. Successful proposals are retained below.",
+    ...(!r.synthesis ? boundMoaProposals(results.filter((x: any) => x?.status === "completed"), (x: any) => `## ${role(x?.role)}`) : []),
+    r.error ? `Synthesis error: ${boundMoaRenderLine(r.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : "",
+    r.boardPath ? `board: ${boundMoaRenderId(r.boardPath, "board path")} (/board ${r.task ? "" : ""}· ra team status)` : "",
     "Proposals are read-only. Use /code to implement or /swarm for isolated coding tasks.",
   ].filter(Boolean).join("\n");
 }

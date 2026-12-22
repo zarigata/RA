@@ -461,3 +461,4 @@ ra/tests/report-render-bounds.test.ts
 ra/tests/harness-render-bounds.test.ts
 ra/tests/bench-render-bounds.test.ts
 ra/tests/ops-render-bounds.test.ts
+ra/tests/orchestration-render-bounds.test.ts

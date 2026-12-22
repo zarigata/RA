@@ -86,21 +86,52 @@ export const MOA_RENDER_SYNTHESIS_MAX_CHARS = 131_072;
 export const MOA_RENDER_ERROR_MAX_CHARS = 2_048;
 export const MOA_RENDER_NOTE_MAX_CHARS = 2_048;
 export const MOA_RENDER_NOTES_MAX = 32;
+/* W1-m residual (2026-12-22): card/header fields (status/role/model/
+ * models/critics/board path) echoed whole and card/proposal rows
+ * uncapped — 10K-char fields x 10K rows rendered team 221,240,119 /
+ * layered 402,480,322 chars, both threw on null. Identifier 512 /
+ * list 100 / rows 100 PROVISIONAL mirror prior W1-m slices. */
+export const MOA_RENDER_ID_MAX_CHARS = 512;
+export const MOA_RENDER_LIST_MAX = 100;
+export const MOA_RENDER_ROWS_MAX = 100;
+const MOA_RENDER_MARKED_RE = /(?:… \[[^\]]* truncated(?::| in render:) \d+ chars exceeds the \d+-char (?:render )?cap\]|\n\[[^\]]* truncated: \d+ chars exceeds the \d+-char render cap; tail not shown\])$/;
+function moaRenderStr(text: unknown): string {
+  return typeof text === "string" ? text : text == null ? "" : String(text);
+}
+export function boundMoaRenderId(text: unknown, label: string): string {
+  return boundMoaRenderLine(moaRenderStr(text), MOA_RENDER_ID_MAX_CHARS, label);
+}
+export function moaRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+export function moaRenderNum(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+export function boundMoaRenderList(items: unknown, label: string, map: (item: any) => string = (i) => boundMoaRenderId(i, label)): string {
+  const arr = moaRenderArr(items);
+  const shown = arr.slice(0, MOA_RENDER_LIST_MAX).map(map).join(", ");
+  return arr.length > MOA_RENDER_LIST_MAX
+    ? `${shown}${shown ? ", " : ""}… [${arr.length - MOA_RENDER_LIST_MAX} more ${label}(s) omitted in render (${MOA_RENDER_LIST_MAX}-item cap)]`
+    : shown;
+}
 
 export function boundMoaRenderText(text: string, cap: number, label: string): string {
-  if (text.length <= cap) return text;
-  return `${text.slice(0, cap)}\n[${label} truncated: ${text.length} chars exceeds the ${cap}-char render cap; tail not shown]`;
+  const s = moaRenderStr(text);
+  if (s.length <= cap || MOA_RENDER_MARKED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}\n[${label} truncated: ${s.length} chars exceeds the ${cap}-char render cap; tail not shown]`;
 }
 
 export function boundMoaRenderLine(text: string, cap: number, label: string): string {
-  if (text.length <= cap) return text;
-  return `${text.slice(0, cap)}… [${label} truncated: ${text.length} chars exceeds the ${cap}-char render cap]`;
+  const s = moaRenderStr(text);
+  if (s.length <= cap || MOA_RENDER_MARKED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated: ${s.length} chars exceeds the ${cap}-char render cap]`;
 }
 
 export function boundMoaProposals<T extends { output: string }>(results: T[], header: (r: T) => string): string[] {
   let remaining = MOA_RENDER_PROPOSALS_MAX_CHARS;
-  return results.map((r) => {
-    const head = header(r);
+  const all = moaRenderArr(results) as T[];
+  const parts = all.slice(0, MOA_RENDER_ROWS_MAX).map((r) => {
+    const head = boundMoaRenderLine(moaRenderStr(header(r ?? ({} as T))), MOA_RENDER_ID_MAX_CHARS, "proposal header");
+    const output = moaRenderStr(r?.output);
+    r = { ...r, output };
     if (remaining <= 0) {
       return `${head}\n[output omitted: ${r.output.length} chars exceeds the ${MOA_RENDER_PROPOSALS_MAX_CHARS}-char proposals render budget; full output in the structured result]`;
     }
@@ -112,15 +143,21 @@ export function boundMoaProposals<T extends { output: string }>(results: T[], he
       : `the ${MOA_RENDER_PROPOSAL_MAX_CHARS}-char per-proposal render cap`;
     return `${head}\n${r.output.slice(0, cap)}\n[output truncated: ${r.output.length} chars exceeds ${why}; tail not shown, full output in the structured result]`;
   });
+  if (all.length > MOA_RENDER_ROWS_MAX) parts.push(`[${all.length - MOA_RENDER_ROWS_MAX} more proposal(s) omitted in render (${MOA_RENDER_ROWS_MAX}-row cap); full outputs in the structured result]`);
+  return parts;
 }
 
 export function formatTeam(result: TeamResult, env: Record<string, string | undefined> = process.env): string {
+  const r: any = result ?? {};
+  const results = moaRenderArr(r.results);
+  const role = (v: unknown) => boundMoaRenderId(roleDisplayName(moaRenderStr(v), env ?? {}), "role");
   return [
-    `MOA ${result.status} · ${result.stats.calls} model calls · ${result.stats.agents} agents`,
-    ...result.results.map(r => `  ${r.status === "completed" ? "✓" : "✗"} ${roleDisplayName(r.role, env)} [${r.model}]${r.error ? `: ${boundMoaRenderLine(r.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : ""}`),
-    result.synthesis ? boundMoaRenderText(result.synthesis, MOA_RENDER_SYNTHESIS_MAX_CHARS, "synthesis") : "No synthesis available. Successful proposals are retained below.",
-    ...(!result.synthesis ? boundMoaProposals(result.results.filter(r => r.status === "completed"), r => `## ${roleDisplayName(r.role, env)}`) : []),
-    result.error ? `Synthesis error: ${boundMoaRenderLine(result.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : "",
+    `MOA ${boundMoaRenderId(r.status, "status")} · ${moaRenderNum(r.stats?.calls)} model calls · ${moaRenderNum(r.stats?.agents)} agents`,
+    ...results.slice(0, MOA_RENDER_ROWS_MAX).map((x: any) => `  ${x?.status === "completed" ? "✓" : "✗"} ${role(x?.role)} [${boundMoaRenderId(x?.model, "model")}]${x?.error ? `: ${boundMoaRenderLine(x.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : ""}`),
+    ...(results.length > MOA_RENDER_ROWS_MAX ? [`  ${results.length - MOA_RENDER_ROWS_MAX} more result(s) omitted in render (${MOA_RENDER_ROWS_MAX}-row cap)`] : []),
+    r.synthesis ? boundMoaRenderText(r.synthesis, MOA_RENDER_SYNTHESIS_MAX_CHARS, "synthesis") : "No synthesis available. Successful proposals are retained below.",
+    ...(!r.synthesis ? boundMoaProposals(results.filter((x: any) => x?.status === "completed"), (x: any) => `## ${role(x?.role)}`) : []),
+    r.error ? `Synthesis error: ${boundMoaRenderLine(r.error, MOA_RENDER_ERROR_MAX_CHARS, "error")}` : "",
     "Proposals are read-only. Use /code to implement or /swarm for isolated coding tasks.",
   ].filter(Boolean).join("\n");
 }

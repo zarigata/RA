@@ -1,0 +1,16 @@
+W1-m orchestration render bounds — measured 2026-12-22 (loop iteration 0316Z)
+Surfaces: formatSwarm (swarm.ts), formatLayered (moa/layers.ts),
+formatTeam + boundMoa* helpers (team.ts). Eval/symbols already
+bounded in earlier slices; this group was the residual head.
+Hostile input: 10,000-char fields, 10,000 rows/items.
+Pre-fix (2df2c54): swarm 600,510,118 chars; layered 402,480,322;
+team 221,240,119. All three threw on null.
+Fix PROVISIONAL: identifier 512, prose 2,048 (swarm errors; MoA
+synthesis/proposal/note/error caps unchanged), list 100
+(models/critics), rows 100 (swarm results, MoA cards, proposals).
+Truncation/omission named, normal output byte-identical,
+already-marked text un-re-truncated, hostile shapes render
+instead of throwing.
+Post-fix same inputs: swarm 510,050; layered 256,449; team
+328,150. Null shapes render (116 / 336 / 181 chars).
+No UI surface changed, no screenshots.

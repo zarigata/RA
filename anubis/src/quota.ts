@@ -5,7 +5,7 @@
 // State persists in ~/.ra/quota.json (RA_QUOTA_PATH overrides, for tests).
 
 import { providerKindOf } from "./provider-error.ts";
-import { capRenderField, renderNum, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
+import { capRenderField, renderNum, renderOmitted, renderStr, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
@@ -25,7 +25,7 @@ type Store = Record<string, { until: number; reason: string; hits: number }>;
 function load(): Store {
   try {
     const bounded = readJsonFileBounded(storePath(), QUOTA_STORE_MAX_BYTES);
-    if (bounded.ok) return bounded.value as Store;
+    if (bounded.ok && bounded.value && typeof bounded.value === "object" && !Array.isArray(bounded.value)) return bounded.value as Store;
   } catch { /* corrupt — start fresh */ }
   return {};
 }
@@ -48,16 +48,27 @@ export function isQuotaError(e: unknown): boolean {
   // error whose body mentions "quota" must not fail over.
   const kind = providerKindOf(e);
   if (kind) return kind === "rate-limit";
-  const msg = e instanceof Error ? e.message : String(e);
+  let msg = "";
+  try { msg = e instanceof Error ? renderStr(e.message) : String(e); } catch { return false; }
   if (/\b429\b/.test(msg)) return true;
   return /quota|rate[ _-]?limit|too many requests|insufficient(?:\s+\w+)?\s*(?:credits?|balance|funds)?|billing|exceeded your|payment required|capacity/i.test(msg);
 }
 
 /** Derive the tracker key for a model or provider id. */
+/** W1-m bounds (PROVISIONAL): provider keys cap at the render-field
+ *  512; real provider ids are far under, normal keys byte-identical. */
+export const QUOTA_KEY_MAX_CHARS = 512;
+/** Minutes-left saturates at one year; cooldowns are minutes/hours. */
+export const QUOTA_MINUTES_LEFT_MAX = 525_600;
+
+const finiteOr = (v: unknown, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
+
 export function quotaKey(modelOrProvider: string): string {
   // provider-prefixed model → provider; bare → the model itself
-  const slash = modelOrProvider.indexOf("/");
-  return slash > 0 ? modelOrProvider.slice(0, slash) : modelOrProvider;
+  const id = renderStr(modelOrProvider);
+  const slash = id.indexOf("/");
+  return (slash > 0 ? id.slice(0, slash) : id).slice(0, QUOTA_KEY_MAX_CHARS);
 }
 
 /** Mark a provider exhausted until `until` (default: now + cooldown). */
@@ -65,15 +76,20 @@ export function markExhausted(provider: string, reason: string, until = Date.now
   const key = quotaKey(provider);
   const store = load();
   const prev = store[key];
-  store[key] = { until, reason: reason.slice(0, 160), hits: (prev?.hits ?? 0) + 1 };
+  store[key] = {
+    until: finiteOr(until, Date.now() + DEFAULT_COOLDOWN_MS),
+    reason: renderStr(reason).slice(0, 160),
+    hits: renderNum(prev && typeof prev === "object" ? prev.hits : undefined) + 1,
+  };
   save(store);
 }
 
 /** Exhaustion expiry timestamp, or null when healthy (expired entries drop). */
 export function exhaustedUntil(provider: string, now = Date.now()): number | null {
+  const at = finiteOr(now, Date.now());
   const entry = load()[quotaKey(provider)];
-  if (!entry) return null;
-  if (entry.until <= now) {
+  if (!entry || typeof entry !== "object" || typeof entry.until !== "number" || !Number.isFinite(entry.until)) return null;
+  if (entry.until <= at) {
     const store = load();
     delete store[quotaKey(provider)];
     save(store);
@@ -103,11 +119,12 @@ export interface QuotaHealth {
 
 /** Snapshot for /providers and `ra providers`. */
 export function quotaHealth(now = Date.now()): QuotaHealth[] {
+  const at = finiteOr(now, Date.now());
   const store = load();
   const out: QuotaHealth[] = [];
   for (const [provider, entry] of Object.entries(store)) {
-    if (!entry || typeof entry !== "object" || typeof entry.until !== "number" || !Number.isFinite(entry.until) || entry.until <= now) continue;
-    out.push({ provider, exhaustedUntil: entry.until, minutesLeft: Math.ceil((entry.until - now) / 60_000), hits: renderNum(entry.hits), reason: typeof entry.reason === "string" ? entry.reason : "" });
+    if (!entry || typeof entry !== "object" || typeof entry.until !== "number" || !Number.isFinite(entry.until) || entry.until <= at) continue;
+    out.push({ provider: provider.slice(0, QUOTA_KEY_MAX_CHARS), exhaustedUntil: entry.until, minutesLeft: Math.min(QUOTA_MINUTES_LEFT_MAX, Math.ceil((entry.until - at) / 60_000)), hits: renderNum(entry.hits), reason: renderStr(entry.reason).slice(0, 160) });
   }
   return out.sort((a, b) => a.minutesLeft - b.minutesLeft);
 }

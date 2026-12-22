@@ -51,8 +51,9 @@ export function profileNotableRegex(
   return notableRegex(cfg?.small_model, cfg?.model, ...lanModels);
 }
 
-export async function pingUrl(name: string, url: string, timeoutMs = 3000, notable: RegExp = notableRegex(), fetchImpl?: ProbeFetch): Promise<PingResult> {
-  const base = url.replace(/\/v1\/?$/, "").replace(/\/$/, "");
+export async function pingUrl(nameIn: string, url: string, timeoutMs = 3000, notable: RegExp = notableRegex(), fetchImpl?: ProbeFetch): Promise<PingResult> {
+  const name = renderStr(nameIn);
+  const base = renderStr(url).replace(/\/v1\/?$/, "").replace(/\/$/, "");
   const shown = redactProbeUrl(base);
   const t0 = Date.now();
   try {
@@ -70,14 +71,14 @@ export async function pingUrl(name: string, url: string, timeoutMs = 3000, notab
 }
 
 export async function pingCloud(baseURL: string, apiKey: string, timeoutMs = 5000, fetchImpl?: ProbeFetch): Promise<PingResult> {
-  const base = baseURL.replace(/\/$/, "");
+  const base = renderStr(baseURL).replace(/\/$/, "");
   const shown = redactProbeUrl(base);
   const t0 = Date.now();
   try {
     const data = await probeJson(`${base}/models`, {
       timeoutMs,
       fetchImpl,
-      headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": RA_USER_AGENT },
+      headers: { Authorization: `Bearer ${renderStr(apiKey)}`, "User-Agent": RA_USER_AGENT },
     });
     const list = (data as { data?: unknown } | null)?.data;
     if (!Array.isArray(list)) {
@@ -102,10 +103,10 @@ export async function pingAll(envIn: Record<string, string | undefined>, configu
   if (local.replace(/\/$/, "") !== lan.replace(/\/$/, "")) {
     out.push(await pingUrl("local", local, 3000, notable));
   }
-  if (env.OLLAMA_API_KEY) {
-    out.push(await pingCloud(str(env.OLLAMA_BASE_URL) ?? "https://ollama.com/v1", env.OLLAMA_API_KEY));
+  if (str(env.OLLAMA_API_KEY)) {
+    out.push(await pingCloud(str(env.OLLAMA_BASE_URL) ?? "https://ollama.com/v1", str(env.OLLAMA_API_KEY)!));
   }
-  if (env.ANTHROPIC_API_KEY) {
+  if (str(env.ANTHROPIC_API_KEY)) {
     out.push(await pingAnthropic(env, configured?.provider));
   }
   return out;
@@ -117,7 +118,9 @@ export async function pingAnthropic(
   providers?: Record<string, { options?: { baseURL?: string; apiKey?: string } }>,
 ): Promise<PingResult> {
   const { AnthropicClient } = await import("./anthropic.ts");
-  const client = AnthropicClient.fromEnv(env, providers?.claude ?? providers?.anthropic);
+  const safeEnv = env && typeof env === "object" ? env : {};
+  const safeProviders = providers && typeof providers === "object" ? providers : undefined;
+  const client = AnthropicClient.fromEnv(safeEnv, safeProviders?.claude ?? safeProviders?.anthropic);
   if (!client) return { name: "claude", url: "api.anthropic.com", ok: false, ms: 0, error: "no usable key" };
   const t0 = Date.now();
   try {

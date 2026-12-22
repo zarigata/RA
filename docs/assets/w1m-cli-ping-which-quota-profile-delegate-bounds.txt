@@ -1,0 +1,14 @@
+W1-m cli ping/which/quota/profile delegate bounds — measured proof 2026-12-22T20:01Z
+Pre-fix probe (fd50a5c): quotaKey/markExhausted/exhaustedUntil/clearExhausted null/non-string
+raw TypeErrors, 100k provider key echoed whole, string `until` stored + returned as string
+(exhausted ~forever), isQuotaError(Object.create(null)) TypeError; profileFor/scoreModel/
+rankForJob null/non-string TypeErrors, bogus job -> undefined/NaN scores (JSON null), NaN
+localBonus NaN scores, 100k candidates ranked whole; pingUrl/pingCloud null name/url
+TypeErrors, pingAnthropic null env TypeError. Ping/which/formatQuota/formatProfile top
+renders already capped — pinned as evidence.
+Post-fix: shape-normalize at delegate boundary; quota key cap 512, minutes-left saturates
+525600 (1y), rank candidates cap 4096, unknown job reads chat (all PROVISIONAL), normal
+output byte-identical. New test 4/0 (negative control 1 pass/3 fail pre-fix) registered
+offline; neighbours 67/0 (7 files); anubis offline 515/2skip/0, anubis full 524/5skip/0
+(53 files); ra offline split-run 5,628 pass/4 fail raw (3 contention 5s timeouts + brand-inventory drift regen; solo re-run 32/0) -> effective 5,632/0 (445 files).
+No visible surface changed (guards only bite hostile shapes), no screenshots.

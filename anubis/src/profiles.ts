@@ -136,16 +136,19 @@ export const MODEL_PROFILES: ModelProfile[] = [
 
 /** Best-matching profile for a model id (provider-prefixed or bare). */
 export function profileFor(model: string): ModelProfile {
-  const id = model.toLowerCase();
+  const id = renderStr(model).toLowerCase();
   for (const p of MODEL_PROFILES) {
     if (p.match.some((m) => id.includes(m))) return p;
   }
   return DEFAULT_PROFILE;
 }
 
+/** Unknown job reads chat (mirrors capability pickForJob). */
+const safeJob = (job: Job): Job => (JOBS.includes(job) ? job : "chat");
+
 /** Capability score for one job. */
 export function scoreModel(model: string, job: Job): number {
-  return profileFor(model).scores[job];
+  return profileFor(model).scores[safeJob(job)];
 }
 
 export interface RankedModel {
@@ -164,17 +167,24 @@ export interface RankedModel {
  * `{model, local}` pairs (authoritative, from the provider registry).
  * Ties go to the local candidate. Pure: quota/key filtering happens upstream.
  */
+/** W1-m bound (PROVISIONAL): candidate lists are registry-sized
+ *  (hundreds); 4,096 keeps every real pool byte-identical. */
+export const RANK_CANDIDATES_MAX = 4096;
+
 export function rankForJob(
   models: Array<string | { model: string; local: boolean }>,
   job: Job,
   localBonus = 2,
 ): RankedModel[] {
-  return models
-    .map((entry) => {
-      const model = typeof entry === "string" ? entry : entry.model;
-      const local = typeof entry === "string" ? !/^(ollama-cloud|cloud|claude|anthropic)\//i.test(model) : entry.local;
+  const bonus = typeof localBonus === "number" && Number.isFinite(localBonus) ? localBonus : 2;
+  const entries = (Array.isArray(models) ? models : []).slice(0, RANK_CANDIDATES_MAX);
+  return entries
+    .flatMap((entry) => {
+      const model = typeof entry === "string" ? entry : entry && typeof entry === "object" ? renderStr(entry.model) : "";
+      if (!model) return [];
+      const local = typeof entry === "string" ? !/^(ollama-cloud|cloud|claude|anthropic)\//i.test(model) : entry.local === true;
       const p = profileFor(model);
-      return { model, score: p.scores[job] + (local ? localBonus : 0), note: p.note, local };
+      return [{ model, score: p.scores[safeJob(job)] + (local ? bonus : 0), note: p.note, local }];
     })
     .sort((a, b) => b.score - a.score || (a.local === b.local ? a.model.localeCompare(b.model) : a.local ? -1 : 1));
 }

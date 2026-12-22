@@ -1544,27 +1544,58 @@ export function bestRole(p: HarnessProfile): keyof RoleFit {
   return order.reduce((best, role) => (p.roles[role] > p.roles[best] ? role : best), "builder" as keyof RoleFit);
 }
 
+
+/** W1-m harness render bounds (PROVISIONAL, 2026-12-22): formatProfile/formatProfileList
+ * echoed ids/prose/lists whole, rows uncapped — hostile inputs
+ * rendered multi-MB (see docs/assets/w1m-harness-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 1,000 / list 100 mirror prior
+ * W1-m render slices; truncation/omission named, normal output
+ * byte-identical, already-marked text un-re-truncated, hostile
+ * shapes render instead of throwing. */
+export const PROFILE_RENDER_ID_MAX_CHARS = 512;
+export const PROFILE_RENDER_PROSE_MAX_CHARS = 2_048;
+export const PROFILE_RENDER_ROWS_MAX = 1_000;
+export const PROFILE_RENDER_LIST_MAX = 100;
+const PROFILE_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundProfileRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || PROFILE_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function profileRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
 export function formatProfile(p: HarnessProfile): string {
+  const q: any = p ?? {};
+  const id = (t: unknown, l: string) => boundProfileRender(t, l, PROFILE_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundProfileRender(t, l, PROFILE_RENDER_PROSE_MAX_CHARS);
+  const roles: any = q.roles ?? {};
+  const best = (["builder", "planner", "critic", "scout"] as const).reduce(
+    (b, role) => ((roles[role] ?? 0) > (roles[b] ?? 0) ? role : b), "builder" as const);
+  const evidence = profileRenderArr(q.adapterEvidence);
+  const features = profileRenderArr(q.requiredRuntimeFeatures);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   return [
-    `${p.model} (${p.id})`,
-    `  family ${p.family} · tier ${p.tier} · eval ${p.evalStatus}`,
-    `  context window ${p.contextWindow.toLocaleString()} · budget ${p.contextBudget.toLocaleString()} · pressure low ${p.pressure.low} / critical ${p.pressure.critical}`,
-    `  prompt ${p.promptStyle} · tools ${p.toolCall.format} (repair ${p.toolCall.repair} ×${p.toolCall.maxRepairAttempts}) · edits ${p.editFormat}`,
-    `  temperature ${p.temperature} · reasoning ${p.reasoning} · retry ×${p.retry.maxAttempts} · self-review ${p.retry.selfReview}`,
-    `  compaction @${Math.round(p.compaction.thresholdFrac * 100)}% window · verbatim tail ${p.compaction.verbatimTail} · re-inject ≤${p.compaction.reinjectFiles} files · tool output ${p.toolOutput.headTailChars} chars head+tail`,
-    `  roles planner ${p.roles.planner} builder ${p.roles.builder} critic ${p.roles.critic} scout ${p.roles.scout} (best: ${bestRole(p)})`,
-    `  cost ${p.costTier} · latency ${p.latencyTier}`,
-    `  checkpoint ${describeCheckpoint(p)}${p.checkpoint?.note ? ` — ${p.checkpoint.note}` : ""}`,
-    ...(p.removal
-      ? [`  removal scheduled ${p.removal.date}${p.removal.successor ? ` · successor ${p.removal.successor}` : " · no successor recorded"}${p.removal.note ? ` — ${p.removal.note}` : ""}`]
+    `${id(q.model, "model")} (${id(q.id, "profile id")})`,
+    `  family ${id(q.family, "family")} · tier ${id(q.tier, "tier")} · eval ${id(q.evalStatus, "eval status")}`,
+    `  context window ${num(q.contextWindow).toLocaleString()} · budget ${num(q.contextBudget).toLocaleString()} · pressure low ${id(q.pressure?.low, "pressure low")} / critical ${id(q.pressure?.critical, "pressure critical")}`,
+    `  prompt ${id(q.promptStyle, "prompt style")} · tools ${id(q.toolCall?.format, "tool call format")} (repair ${id(q.toolCall?.repair, "repair")} ×${id(q.toolCall?.maxRepairAttempts, "max repair attempts")}) · edits ${id(q.editFormat, "edit format")}`,
+    `  temperature ${id(q.temperature, "temperature")} · reasoning ${id(q.reasoning, "reasoning")} · retry ×${id(q.retry?.maxAttempts, "max attempts")} · self-review ${id(q.retry?.selfReview, "self-review")}`,
+    `  compaction @${Math.round(num(q.compaction?.thresholdFrac) * 100)}% window · verbatim tail ${id(q.compaction?.verbatimTail, "verbatim tail")} · re-inject ≤${id(q.compaction?.reinjectFiles, "reinject files")} files · tool output ${id(q.toolOutput?.headTailChars, "tool output chars")} chars head+tail`,
+    `  roles planner ${id(roles.planner, "planner role")} builder ${id(roles.builder, "builder role")} critic ${id(roles.critic, "critic role")} scout ${id(roles.scout, "scout role")} (best: ${best})`,
+    `  cost ${id(q.costTier, "cost tier")} · latency ${id(q.latencyTier, "latency tier")}`,
+    `  checkpoint ${id(describeCheckpoint(q), "checkpoint")}${q.checkpoint?.note ? ` — ${prose(q.checkpoint.note, "checkpoint note")}` : ""}`,
+    ...(q.removal
+      ? [`  removal scheduled ${id(q.removal.date, "removal date")}${q.removal.successor ? ` · successor ${id(q.removal.successor, "removal successor")}` : " · no successor recorded"}${q.removal.note ? ` — ${prose(q.removal.note, "removal note")}` : ""}`]
       : []),
-    ...(p.adapterEvidence ?? []).map(
-      (row) => `  evidence adapter ${row.adapterId} (trained in ${row.trainingHarness}, ${row.date}) — harness-paired, not bare-model: ${row.claim}`,
+    ...evidence.slice(0, PROFILE_RENDER_LIST_MAX).map(
+      (row: any) => `  evidence adapter ${id(row?.adapterId, "adapter id")} (trained in ${id(row?.trainingHarness, "training harness")}, ${id(row?.date, "evidence date")}) — harness-paired, not bare-model: ${prose(row?.claim, "evidence claim")}`,
     ),
-    ...(p.requiredRuntimeFeatures ?? []).map(
-      (row) => `  requires runtime feature ${row.feature} — degraded without it: ${row.degraded}; verify: ${row.verify}`,
+    ...(evidence.length > PROFILE_RENDER_LIST_MAX ? [`  ${evidence.length - PROFILE_RENDER_LIST_MAX} more adapter evidence row(s) omitted in render (${PROFILE_RENDER_LIST_MAX}-item cap)`] : []),
+    ...features.slice(0, PROFILE_RENDER_LIST_MAX).map(
+      (row: any) => `  requires runtime feature ${id(row?.feature, "runtime feature")} — degraded without it: ${prose(row?.degraded, "degraded note")}; verify: ${prose(row?.verify, "verify note")}`,
     ),
-    ...(p.notes ? [`  notes: ${p.notes}`] : []),
+    ...(features.length > PROFILE_RENDER_LIST_MAX ? [`  ${features.length - PROFILE_RENDER_LIST_MAX} more runtime feature row(s) omitted in render (${PROFILE_RENDER_LIST_MAX}-item cap)`] : []),
+    ...(q.notes ? [`  notes: ${prose(q.notes, "profile notes")}`] : []),
   ].join("\n");
 }
 
@@ -1681,12 +1712,17 @@ export function locateProfileCall(source: string, profileId: string): ProfileCal
 // Brand name is a parameter, not an import: this module is copied
 // standalone by the proposal round-trip (harness-iterate), so it must
 // stay import-free; callers pass BRAND.proseName (P12.5 slice 9).
+
 export function formatProfileList(profiles: HarnessProfile[], brandName: string): string {
-  const lines = [`${brandName} harness matrix — ${profiles.length} profiles (P4.3 top-100 + P6.4 coverage fill)`];
-  for (const p of profiles) {
+  const all = profileRenderArr(profiles);
+  const id = (t: unknown, l: string) => boundProfileRender(t, l, PROFILE_RENDER_ID_MAX_CHARS);
+  brandName = id(brandName, "brand name");
+  const lines = [`${brandName} harness matrix — ${all.length} profiles (P4.3 top-100 + P6.4 coverage fill)`];
+  for (const p of all.slice(0, PROFILE_RENDER_ROWS_MAX)) {
     lines.push(
-      `  ${p.id.padEnd(22)} ${p.tier.padEnd(17)} budget ${String(p.contextBudget).padStart(7)}  edits ${p.editFormat.padEnd(14)} repair ${p.toolCall.repair.padEnd(10)} eval ${p.evalStatus}`,
+      `  ${id(p?.id, "profile id").padEnd(22)} ${id(p?.tier, "tier").padEnd(17)} budget ${id(p?.contextBudget, "context budget").padStart(7)}  edits ${id(p?.editFormat, "edit format").padEnd(14)} repair ${id(p?.toolCall?.repair, "repair").padEnd(10)} eval ${id(p?.evalStatus, "eval status")}`,
     );
   }
+  if (all.length > PROFILE_RENDER_ROWS_MAX) lines.push(`  ${all.length - PROFILE_RENDER_ROWS_MAX} more profile row(s) omitted in render (${PROFILE_RENDER_ROWS_MAX}-row cap)`);
   return lines.join("\n");
 }

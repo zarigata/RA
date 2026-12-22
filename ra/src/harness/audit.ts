@@ -379,35 +379,61 @@ export function auditHarness(input: AuditInput): AuditReport {
   };
 }
 
+
+/** W1-m harness render bounds (PROVISIONAL, 2026-12-22): formatAuditReport
+ * echoed ids/prose/lists whole, rows uncapped — hostile inputs
+ * rendered multi-MB (see docs/assets/w1m-harness-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 1,000 / list 100 mirror prior
+ * W1-m render slices; truncation/omission named, normal output
+ * byte-identical, already-marked text un-re-truncated, hostile
+ * shapes render instead of throwing. */
+export const AUDIT_RENDER_ID_MAX_CHARS = 512;
+export const AUDIT_RENDER_PROSE_MAX_CHARS = 2_048;
+export const AUDIT_RENDER_ROWS_MAX = 1_000;
+export const AUDIT_RENDER_LIST_MAX = 100;
+const AUDIT_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundAuditRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || AUDIT_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function auditRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
 export function formatAuditReport(r: AuditReport): string {
+  const a: any = r ?? {};
+  const findings = auditRenderArr(a.findings);
+  const removalWarnings = auditRenderArr(a.removalWarnings);
+  const floatingAliases = auditRenderArr(a.floatingAliases);
+  const checkpointUnknown = auditRenderArr(a.checkpointUnknown);
+  const id = (t: unknown, l: string) => boundAuditRender(t, l, AUDIT_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundAuditRender(t, l, AUDIT_RENDER_PROSE_MAX_CHARS);
   const lines: string[] = [
-    `harness audit: ${r.auditedProfiles} evidence-bearing profiles, evidence cap ${r.maxAgeDays}d` +
-      (r.servedChecked == null
+    `harness audit: ${id(a.auditedProfiles, "audited profiles")} evidence-bearing profiles, evidence cap ${id(a.maxAgeDays, "evidence cap")}d` +
+      (a.servedChecked == null
         ? ", served-id checks skipped (no --served-file/--provider)"
-        : `, ${r.servedChecked} served ids checked`),
+        : `, ${id(a.servedChecked, "served ids")} served ids checked`),
   ];
-  if (r.ok) {
+  if (a.ok) {
     lines.push("clean — every evidence-bearing profile is fresh and served");
   } else {
-    for (const f of r.findings) lines.push(`  ${f.kind} ${f.subject}: ${f.detail}`);
-    lines.push(`${r.findings.length} finding(s) — re-bench, re-map, or retire each named profile`);
+    for (const f of findings.slice(0, AUDIT_RENDER_ROWS_MAX)) lines.push(`  ${id(f?.kind, "finding kind")} ${id(f?.subject, "finding subject")}: ${prose(f?.detail, "finding detail")}`);
+    if (findings.length > AUDIT_RENDER_ROWS_MAX) lines.push(`  ${findings.length - AUDIT_RENDER_ROWS_MAX} more finding(s) omitted in render (${AUDIT_RENDER_ROWS_MAX}-row cap)`);
+    lines.push(`${findings.length} finding(s) — re-bench, re-map, or retire each named profile`);
   }
-  // Named even when clean: removals inside the warn window (lead
-  // time to move lanes), known-floating aliases without live
-  // evidence, and audited profiles whose checkpoint is unknown.
-  for (const w of r.removalWarnings) {
-    lines.push(`  warning ${w.kind} ${w.subject}: ${w.detail}`);
+  for (const w of removalWarnings.slice(0, AUDIT_RENDER_ROWS_MAX)) {
+    lines.push(`  warning ${id(w?.kind, "warning kind")} ${id(w?.subject, "warning subject")}: ${prose(w?.detail, "warning detail")}`);
   }
-  const findingSubjects = new Set(r.findings.filter((f) => f.kind === "floating-alias").map((f) => f.subject));
-  for (const id of r.floatingAliases) {
-    if (!findingSubjects.has(id)) {
-      lines.push(`  warning floating-alias ${id}: known-floating alias, no live evidence yet — pin a dated checkpoint before tuning against it`);
-    }
+  if (removalWarnings.length > AUDIT_RENDER_ROWS_MAX) lines.push(`  ${removalWarnings.length - AUDIT_RENDER_ROWS_MAX} more removal warning(s) omitted in render (${AUDIT_RENDER_ROWS_MAX}-row cap)`);
+  const findingSubjects = new Set(findings.filter((f) => f?.kind === "floating-alias").map((f) => f.subject));
+  const floatingShown = floatingAliases.filter((x) => !findingSubjects.has(x));
+  for (const fid of floatingShown.slice(0, AUDIT_RENDER_ROWS_MAX)) {
+    lines.push(`  warning floating-alias ${id(fid, "floating alias")}: known-floating alias, no live evidence yet — pin a dated checkpoint before tuning against it`);
   }
-  if (r.checkpointUnknown.length) {
-    const named = r.checkpointUnknown.slice(0, 12).join(", ");
-    const more = r.checkpointUnknown.length > 12 ? ` (+${r.checkpointUnknown.length - 12} more)` : "";
-    lines.push(`  checkpoint unknown for ${r.checkpointUnknown.length} audited profile(s): ${named}${more} — unknown, not assumed pinned`);
+  if (floatingShown.length > AUDIT_RENDER_ROWS_MAX) lines.push(`  ${floatingShown.length - AUDIT_RENDER_ROWS_MAX} more floating alias warning(s) omitted in render (${AUDIT_RENDER_ROWS_MAX}-row cap)`);
+  if (checkpointUnknown.length) {
+    const named = checkpointUnknown.slice(0, 12).map((x) => id(x, "checkpoint-unknown profile")).join(", ");
+    const more = checkpointUnknown.length > 12 ? ` (+${checkpointUnknown.length - 12} more)` : "";
+    lines.push(`  checkpoint unknown for ${checkpointUnknown.length} audited profile(s): ${named}${more} — unknown, not assumed pinned`);
   }
   return lines.join("\n");
 }

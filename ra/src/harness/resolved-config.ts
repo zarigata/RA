@@ -867,50 +867,88 @@ export function buildFinalTestResult(input: {
 
 // ------------------------------------------------------------------ format
 
+
+/** W1-m harness render bounds (PROVISIONAL, 2026-12-22): resolved-config renders
+ * echoed ids/prose/lists whole, rows uncapped — hostile inputs
+ * rendered multi-MB (see docs/assets/w1m-harness-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 1,000 / list 100 mirror prior
+ * W1-m render slices; truncation/omission named, normal output
+ * byte-identical, already-marked text un-re-truncated, hostile
+ * shapes render instead of throwing. */
+export const RESOLVED_RENDER_ID_MAX_CHARS = 512;
+export const RESOLVED_RENDER_PROSE_MAX_CHARS = 2_048;
+export const RESOLVED_RENDER_ROWS_MAX = 1_000;
+export const RESOLVED_RENDER_LIST_MAX = 100;
+const RESOLVED_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundResolvedRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || RESOLVED_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function resolvedRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
 function fmtVal(v: unknown): string {
   if (v === null || v === undefined) return "—";
-  if (Array.isArray(v)) return v.length ? v.join(", ") : "(none)";
-  return String(v);
+  if (Array.isArray(v)) {
+    if (!v.length) return "(none)";
+    const shown = v.slice(0, RESOLVED_RENDER_LIST_MAX).map((x) => boundResolvedRender(x, "value", RESOLVED_RENDER_ID_MAX_CHARS)).join(", ");
+    return v.length > RESOLVED_RENDER_LIST_MAX ? `${shown}, ${v.length - RESOLVED_RENDER_LIST_MAX} more value(s) omitted in render (${RESOLVED_RENDER_LIST_MAX}-item cap)` : shown;
+  }
+  return boundResolvedRender(v, "value", RESOLVED_RENDER_ID_MAX_CHARS);
+}
+function resolvedRenderJoin(v: unknown, label: string, sep = ", "): string {
+  const list = resolvedRenderArr(v);
+  const shown = list.slice(0, RESOLVED_RENDER_LIST_MAX).map((x) => boundResolvedRender(x, label, RESOLVED_RENDER_ID_MAX_CHARS)).join(sep);
+  return list.length > RESOLVED_RENDER_LIST_MAX ? `${shown}${sep}${list.length - RESOLVED_RENDER_LIST_MAX} more ${label}(s) omitted in render (${RESOLVED_RENDER_LIST_MAX}-item cap)` : shown;
 }
 
 /** Plain-text resolved config (CLI). Estimates and absences labelled. */
 export function formatResolvedConfig(c: ResolvedConfig): string {
-  const sp = c.systemPrompt;
+  const q: any = c ?? {};
+  const sp: any = q.systemPrompt ?? {};
+  const ctx: any = q.context ?? {};
+  const id = (t: unknown, l: string) => boundResolvedRender(t, l, RESOLVED_RENDER_ID_MAX_CHARS);
   const lines = [
-    `resolved config: ${c.servedModel} → profile ${c.profileId} (candidate ${c.candidateId}, ${c.selected}${c.experimental ? ", EXPERIMENTAL" : ""})`,
-    `  selection: ${c.selectionReason}`,
-    `  fingerprint: ${c.fingerprint}${c.candidateFingerprint ? ` (candidate ${c.candidateFingerprint})` : ""} · tier ${c.tier} · family ${c.family}${c.checkpoint ? ` · checkpoint ${c.checkpoint}` : ""}`,
+    `resolved config: ${id(q.servedModel, "served model")} → profile ${id(q.profileId, "profile id")} (candidate ${id(q.candidateId, "candidate id")}, ${id(q.selected, "selected")}${q.experimental ? ", EXPERIMENTAL" : ""})`,
+    `  selection: ${boundResolvedRender(q.selectionReason, "selection reason", RESOLVED_RENDER_PROSE_MAX_CHARS)}`,
+    `  fingerprint: ${id(q.fingerprint, "fingerprint")}${q.candidateFingerprint ? ` (candidate ${id(q.candidateFingerprint, "candidate fingerprint")})` : ""} · tier ${id(q.tier, "tier")} · family ${id(q.family, "family")}${q.checkpoint ? ` · checkpoint ${id(q.checkpoint, "checkpoint")}` : ""}`,
     sp.source === "absent"
       ? "  system prompt: not measured"
-      : `  system prompt (${sp.source}): ${sp.chars} chars ≈ ${sp.estTokens} tokens (chars/4 est) · sha256 ${sp.sha256}`,
-    `  context: window ${c.context.windowTokens} · budget ${c.context.budgetTokens} · effective ${fmtVal(c.context.effectiveWindowTokens)} · served ${fmtVal(c.context.servedContextTokens)}${c.context.servedContextSource ? ` (${c.context.servedContextSource})` : ""}${c.context.localFloorVerdict ? ` · local floor ${c.context.localFloorVerdict}` : ""} · output reserve ${c.context.outputReserveTokens} · pressure ${c.context.pressure.low}/${c.context.pressure.critical}`,
-    `  compaction: threshold ${c.context.compaction.thresholdFrac} · verbatim tail ${c.context.compaction.verbatimTail} · reinject ${c.context.compaction.reinjectFiles} · tool output ${c.context.toolOutput.headTailChars} chars/${c.context.toolOutput.errorContextLines} error lines`,
-    ...(c.context.requiredRuntimeFeatures.length
-      ? [`  runtime features required: ${c.context.requiredRuntimeFeatures.join(", ")}${c.context.unverifiedRuntimeFeatures.length ? ` (unverified: ${c.context.unverifiedRuntimeFeatures.join(", ")} — a stock local runtime may silently degrade these; verify + set RA_VERIFIED_RUNTIME_FEATURES)` : " (operator-verified)"}`]
+      : `  system prompt (${id(sp.source, "system prompt source")}): ${id(sp.chars, "system prompt chars")} chars ≈ ${id(sp.estTokens, "estimated tokens")} tokens (chars/4 est) · sha256 ${id(sp.sha256, "system prompt sha256")}`,
+    `  context: window ${id(ctx.windowTokens, "window tokens")} · budget ${id(ctx.budgetTokens, "budget tokens")} · effective ${fmtVal(ctx.effectiveWindowTokens)} · served ${fmtVal(ctx.servedContextTokens)}${ctx.servedContextSource ? ` (${id(ctx.servedContextSource, "served context source")})` : ""}${ctx.localFloorVerdict ? ` · local floor ${id(ctx.localFloorVerdict, "local floor verdict")}` : ""} · output reserve ${id(ctx.outputReserveTokens, "output reserve")} · pressure ${id(ctx.pressure?.low, "pressure low")}/${id(ctx.pressure?.critical, "pressure critical")}`,
+    `  compaction: threshold ${id(ctx.compaction?.thresholdFrac, "compaction threshold")} · verbatim tail ${id(ctx.compaction?.verbatimTail, "verbatim tail")} · reinject ${id(ctx.compaction?.reinjectFiles, "reinject files")} · tool output ${id(ctx.toolOutput?.headTailChars, "tool output chars")} chars/${id(ctx.toolOutput?.errorContextLines, "error context lines")} error lines`,
+    ...(resolvedRenderArr(ctx.requiredRuntimeFeatures).length
+      ? [`  runtime features required: ${resolvedRenderJoin(ctx.requiredRuntimeFeatures, "runtime feature")}${resolvedRenderArr(ctx.unverifiedRuntimeFeatures).length ? ` (unverified: ${resolvedRenderJoin(ctx.unverifiedRuntimeFeatures, "unverified runtime feature")} — a stock local runtime may silently degrade these; verify + set RA_VERIFIED_RUNTIME_FEATURES)` : " (operator-verified)"}`]
       : []),
-    `  tools: ${fmtVal(c.tools.verbs)} · call format ${c.tools.toolCallFormat} · repair ${c.tools.repair} (max ${c.tools.maxRepairAttempts}) · edit ${c.tools.editFormat} · prompt ${c.tools.promptStyle}`,
-    `  reasoning: profile ${c.reasoning.profileLevel} → effort ${c.reasoning.effortLevel} (${c.reasoning.effortLabel}) · applied: ${c.reasoning.applied}${c.reasoning.supported ? "" : " (unsupported on this wire)"}`,
-    `  sampling: temperature ${c.sampling.temperature} (${c.sampling.source})`,
-    `  review/retry: self-review ${c.reviewRetry.selfReview} · max attempts ${c.reviewRetry.maxAttempts} · transient retries ${c.reviewRetry.transientRetries} · completion-repair bound ${c.reviewRetry.completionRepairBound}`,
-    `  limits: max steps ${fmtVal(c.limits.maxSteps)} · max output tokens ${fmtVal(c.limits.maxOutputTokens)} · chat timeout ${fmtVal(c.limits.chatTimeoutMs)}ms · run timeout ${fmtVal(c.limits.runTimeoutMs)}ms · task timeout ${fmtVal(c.limits.taskTimeoutMs)}ms`,
-    `  routing: pinned ${c.routing.pinned} · fallback ${c.routing.fallbackAllowed ? "allowed" : "off"} · capability router ${c.routing.capabilityRouter ? "on" : "off"} · endpoint class ${c.routing.endpointClass}`,
-    `  completion: ${c.completion.criteria.join("; ")}`,
-    `  settings: window ${c.settings.contextLimits.windowSource}${c.settings.contextLimits.givenWindowTokens !== null ? ` (${c.settings.contextLimits.givenWindowTokens})` : ""} · output ${c.settings.contextLimits.outputSource}${c.settings.contextLimits.sentOutputTokens !== null ? ` (${c.settings.contextLimits.sentOutputTokens})` : ""} · compaction ${c.settings.compactionPolicy.kind}/${c.settings.compactionPolicy.trigger} · summary model ${fmtVal(c.settings.compactionPolicy.summaryModel)}`,
-    `  settings: sampling top_p ${fmtVal(c.settings.samplingExtra.topP)} · top_k ${fmtVal(c.settings.samplingExtra.topK)} · seed ${fmtVal(c.settings.samplingExtra.seed)} · reasoning-in-history ${c.settings.reasoningInHistory} · stationarity ${c.settings.stationarity} · disabled ${fmtVal(c.settings.disabledFeatures)}`,
-    `  settings: permissions approval ${c.settings.permissions.approval} · sandbox ${c.settings.permissions.sandbox} · network ${c.settings.permissions.network} · loop max-steps ${c.settings.loopBounds.maxStepsSource} · caps ${c.settings.loopBounds.capsSource} (tokens ${fmtVal(c.settings.loopBounds.tokenCapTokens)}, cost $${fmtVal(c.settings.loopBounds.costCapUsd)})`,
+    `  tools: ${fmtVal(q.tools?.verbs)} · call format ${id(q.tools?.toolCallFormat, "tool call format")} · repair ${id(q.tools?.repair, "repair")} (max ${id(q.tools?.maxRepairAttempts, "max repair attempts")}) · edit ${id(q.tools?.editFormat, "edit format")} · prompt ${id(q.tools?.promptStyle, "prompt style")}`,
+    `  reasoning: profile ${id(q.reasoning?.profileLevel, "profile reasoning")} → effort ${id(q.reasoning?.effortLevel, "effort level")} (${id(q.reasoning?.effortLabel, "effort label")}) · applied: ${id(q.reasoning?.applied, "applied reasoning")}${q.reasoning?.supported ? "" : " (unsupported on this wire)"}`,
+    `  sampling: temperature ${id(q.sampling?.temperature, "temperature")} (${id(q.sampling?.source, "sampling source")})`,
+    `  review/retry: self-review ${id(q.reviewRetry?.selfReview, "self-review")} · max attempts ${id(q.reviewRetry?.maxAttempts, "max attempts")} · transient retries ${id(q.reviewRetry?.transientRetries, "transient retries")} · completion-repair bound ${id(q.reviewRetry?.completionRepairBound, "completion-repair bound")}`,
+    `  limits: max steps ${fmtVal(q.limits?.maxSteps)} · max output tokens ${fmtVal(q.limits?.maxOutputTokens)} · chat timeout ${fmtVal(q.limits?.chatTimeoutMs)}ms · run timeout ${fmtVal(q.limits?.runTimeoutMs)}ms · task timeout ${fmtVal(q.limits?.taskTimeoutMs)}ms`,
+    `  routing: pinned ${id(q.routing?.pinned, "pinned")} · fallback ${q.routing?.fallbackAllowed ? "allowed" : "off"} · capability router ${q.routing?.capabilityRouter ? "on" : "off"} · endpoint class ${id(q.routing?.endpointClass, "endpoint class")}`,
+    `  completion: ${resolvedRenderJoin(q.completion?.criteria, "completion criterion", "; ")}`,
+    `  settings: window ${id(q.settings?.contextLimits?.windowSource, "window source")}${q.settings?.contextLimits?.givenWindowTokens !== null && q.settings?.contextLimits?.givenWindowTokens !== undefined ? ` (${id(q.settings.contextLimits.givenWindowTokens, "given window tokens")})` : ""} · output ${id(q.settings?.contextLimits?.outputSource, "output source")}${q.settings?.contextLimits?.sentOutputTokens !== null && q.settings?.contextLimits?.sentOutputTokens !== undefined ? ` (${id(q.settings.contextLimits.sentOutputTokens, "sent output tokens")})` : ""} · compaction ${id(q.settings?.compactionPolicy?.kind, "compaction kind")}/${id(q.settings?.compactionPolicy?.trigger, "compaction trigger")} · summary model ${fmtVal(q.settings?.compactionPolicy?.summaryModel)}`,
+    `  settings: sampling top_p ${fmtVal(q.settings?.samplingExtra?.topP)} · top_k ${fmtVal(q.settings?.samplingExtra?.topK)} · seed ${fmtVal(q.settings?.samplingExtra?.seed)} · reasoning-in-history ${id(q.settings?.reasoningInHistory, "reasoning in history")} · stationarity ${id(q.settings?.stationarity, "stationarity")} · disabled ${fmtVal(q.settings?.disabledFeatures)}`,
+    `  settings: permissions approval ${id(q.settings?.permissions?.approval, "approval")} · sandbox ${id(q.settings?.permissions?.sandbox, "sandbox")} · network ${id(q.settings?.permissions?.network, "network")} · loop max-steps ${id(q.settings?.loopBounds?.maxStepsSource, "max-steps source")} · caps ${id(q.settings?.loopBounds?.capsSource, "caps source")} (tokens ${fmtVal(q.settings?.loopBounds?.tokenCapTokens)}, cost $${fmtVal(q.settings?.loopBounds?.costCapUsd)})`,
   ];
   return lines.join("\n");
 }
 
 /** Plain-text config diff (CLI). Empty diff says so, never blank. */
 export function formatConfigDiff(a: ResolvedConfig, b: ResolvedConfig, changes = diffResolvedConfigs(a, b)): string {
-  const head = `config diff: ${a.profileId} → ${b.profileId} at ${b.servedModel} (${changes.length} field${changes.length === 1 ? "" : "s"} differ)`;
-  if (!changes.length) return `${head}\n  no differences — the resolved configs are identical`;
-  return [head, ...changes.map((c) => `  ${c.field}: ${fmtVal(c.from)} → ${fmtVal(c.to)}`)].join("\n");
+  const list = resolvedRenderArr(changes);
+  const id = (t: unknown, l: string) => boundResolvedRender(t, l, RESOLVED_RENDER_ID_MAX_CHARS);
+  const head = `config diff: ${id((a as any)?.profileId, "profile id")} → ${id((b as any)?.profileId, "profile id")} at ${id((b as any)?.servedModel, "served model")} (${list.length} field${list.length === 1 ? "" : "s"} differ)`;
+  if (!list.length) return `${head}\n  no differences — the resolved configs are identical`;
+  const rows = list.slice(0, RESOLVED_RENDER_ROWS_MAX).map((ch: any) => `  ${id(ch?.field, "diff field")}: ${fmtVal(ch?.from)} → ${fmtVal(ch?.to)}`);
+  if (list.length > RESOLVED_RENDER_ROWS_MAX) rows.push(`  ${list.length - RESOLVED_RENDER_ROWS_MAX} more diff row(s) omitted in render (${RESOLVED_RENDER_ROWS_MAX}-row cap)`);
+  return [head, ...rows].join("\n");
 }
 
 /** One-line stage timings (CLI/bench summary). Absent stages omitted. */
 export function formatStageTimings(t: StageTimings): string {
-  const parts = STAGES.filter((s) => t[s]).map((s) => `${s} ${t[s]!.ms}ms×${t[s]!.calls}`);
+  const q: any = t ?? {};
+  const id = (x: unknown, l: string) => boundResolvedRender(x, l, RESOLVED_RENDER_ID_MAX_CHARS);
+  const parts = STAGES.filter((s) => q[s]).map((s) => `${s} ${id(q[s]?.ms, "stage ms")}ms×${id(q[s]?.calls, "stage calls")}`);
   return parts.length ? parts.join(" · ") : "no stages measured";
 }

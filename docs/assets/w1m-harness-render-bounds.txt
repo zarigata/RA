@@ -1,0 +1,50 @@
+W1-m harness render bounds — measured proof
+2026-12-22 loop iteration 0146Z. Offline/mocked only, no model calls.
+No visible Board/TUI surface changed (render seams only; normal
+output byte-identical); this measured artifact stands in for
+screenshots, stated honestly.
+
+Audit: formatAuditReport, formatGateVerdict, formatDeltaReport,
+formatProposal, formatArm, formatProfile, formatProfileList,
+formatResolvedConfig, formatConfigDiff, formatStageTimings echoed
+ids/prose/lists whole with rows uncapped, and every one threw on
+null/hostile shapes (proposal edit JSON.stringify also crashes on
+circular values).
+
+Pre-fix on 08bbddd (measured live; first at 100K-char fields:
+audit 701,340,261 chars, gate 100,602,079 — probe then scaled to
+10K-char fields / 100-item lists and rows for the full set):
+  audit:        7,134,258 chars
+  gate:         1,060,279
+  delta:        3,009,385
+  proposal:     5,103,029
+  arm:          1,020,619
+  profile:      7,093,852
+  profile list: 1,019,466
+  resolved:     5,502,239
+  config diff:  102,050,640
+  null input:   all 10 renders threw TypeError
+
+Fix PROVISIONAL: identifier 512 / prose 2,048 / rows 1,000 /
+list 100 caps mirror prior W1-m render slices; truncation and
+omission named with counts, normal output byte-identical,
+already-marked text un-re-truncated, hostile shapes (null,
+circular edit values, non-numeric deltas) render instead of
+throwing. matrix.ts helpers stay local (import-free standalone
+copy constraint preserved).
+
+Post-fix, same scaled inputs:
+  audit:        740,258 chars (100 findings + 100 warnings at caps)
+  gate:          64,030
+  delta:        338,185 (100 rows; 1,000-row hostile test shape
+                measures 3,381,085 with invalid-reason prose)
+  proposal:     918,662
+  arm:           59,578
+  profile:      895,245
+  profile list:  68,450 (100 rows; 678,651 at 1,000 rows in tests)
+  resolved:     327,120
+  config diff:  5,928,694 (100 rows x 100-item value lists at caps)
+  null input:   all 10 renders return bounded text, no throw
+
+Bounded and named, no longer input-sized; residual sizes are the
+row/list caps multiplied by the per-cell caps, as in prior slices.

@@ -359,16 +359,50 @@ export function evaluateGate(profileId: string, summaries: BenchSummary[], opts:
   };
 }
 
+
+/** W1-m harness render bounds (PROVISIONAL, 2026-12-22): gate/delta/proposal renders
+ * echoed ids/prose/lists whole, rows uncapped — hostile inputs
+ * rendered multi-MB (see docs/assets/w1m-harness-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 1,000 / list 100 mirror prior
+ * W1-m render slices; truncation/omission named, normal output
+ * byte-identical, already-marked text un-re-truncated, hostile
+ * shapes render instead of throwing. */
+export const ITERATE_RENDER_ID_MAX_CHARS = 512;
+export const ITERATE_RENDER_PROSE_MAX_CHARS = 2_048;
+export const ITERATE_RENDER_ROWS_MAX = 1_000;
+export const ITERATE_RENDER_LIST_MAX = 100;
+const ITERATE_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundIterateRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || ITERATE_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function iterateRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
+function iterateRenderJson(v: unknown, label: string): string {
+  let s: string;
+  try { s = JSON.stringify(v) ?? String(v); } catch { s = "[unserializable value omitted in render]"; }
+  return boundIterateRender(s, label, ITERATE_RENDER_PROSE_MAX_CHARS);
+}
+function iterateRenderNum(v: unknown): number { return typeof v === "number" && Number.isFinite(v) ? v : 0; }
+
 export function formatGateVerdict(v: GateVerdict): string {
+  const g: any = v ?? {};
+  const id = (t: unknown, l: string) => boundIterateRender(t, l, ITERATE_RENDER_ID_MAX_CHARS);
+  const degraded = iterateRenderArr(g.degraded);
+  const flipped = iterateRenderArr(g.flipped);
   const lines = [
-    `ra harness gate ${v.profileId}: ${v.status.toUpperCase()}${v.suite ? ` (${v.suite}, scaffold ${v.scaffoldVersion ?? "?"})` : ""}`,
-    `  ${v.reason}`,
+    `ra harness gate ${id(g.profileId, "profile id")}: ${id(String(g.status ?? "").toUpperCase(), "gate status")}${g.suite ? ` (${id(g.suite, "suite")}, scaffold ${id(g.scaffoldVersion ?? "?", "scaffold version")})` : ""}`,
+    `  ${boundIterateRender(g.reason, "gate reason", ITERATE_RENDER_PROSE_MAX_CHARS)}`,
   ];
-  if (v.latestRunId) lines.push(`  latest ${v.latestRunId}${v.previousRunId ? ` vs previous ${v.previousRunId}` : ""}`);
-  if (v.degraded.length && !v.flipped.length) lines.push(`  degraded tasks: ${v.degraded.join(", ")}`);
-  if (v.tokenWarning) {
+  if (g.latestRunId) lines.push(`  latest ${id(g.latestRunId, "latest run id")}${g.previousRunId ? ` vs previous ${id(g.previousRunId, "previous run id")}` : ""}`);
+  if (degraded.length && !flipped.length) {
+    const shown = degraded.slice(0, ITERATE_RENDER_LIST_MAX).map((t) => id(t, "degraded task")).join(", ");
+    lines.push(`  degraded tasks: ${shown}${degraded.length > ITERATE_RENDER_LIST_MAX ? `, ${degraded.length - ITERATE_RENDER_LIST_MAX} more degraded task(s) omitted in render (${ITERATE_RENDER_LIST_MAX}-item cap)` : ""}`);
+  }
+  if (g.tokenWarning) {
     lines.push(
-      `  warning: median tokens ${v.medianTokensPrevious} → ${v.medianTokensLatest} (>20% growth at equal pass@1) — efficiency regression, not a quality failure`,
+      `  warning: median tokens ${id(g.medianTokensPrevious, "median tokens")} → ${id(g.medianTokensLatest, "median tokens")} (>20% growth at equal pass@1) — efficiency regression, not a quality failure`,
     );
   }
   return lines.join("\n");
@@ -512,14 +546,19 @@ export function deltaReport(summaries: BenchSummary[]): DeltaRow[] {
   return rows.sort((a, b) => a.profileId.localeCompare(b.profileId) || a.suite.localeCompare(b.suite));
 }
 
+
 export function formatDeltaReport(rows: DeltaRow[]): string {
-  if (!rows.length) return "ra harness deltas: no paired profile-vs-generic summaries yet (run `ra bench run --profile <id> --generic`)";
+  const all = iterateRenderArr(rows);
+  if (!all.length) return "ra harness deltas: no paired profile-vs-generic summaries yet (run `ra bench run --profile <id> --generic`)";
+  const id = (t: unknown, l: string) => boundIterateRender(t, l, ITERATE_RENDER_ID_MAX_CHARS);
   const lines = ["profile · suite · pass@1 (profile vs generic) · Δpass@1 · Δmedian-tokens · Δmedian-ms"];
-  for (const r of rows) {
+  for (const r of all.slice(0, ITERATE_RENDER_ROWS_MAX)) {
+    const d = iterateRenderNum(r?.deltaPassAt1), dt = iterateRenderNum(r?.deltaMedianTokens), dm = iterateRenderNum(r?.deltaMedianWallMs);
     lines.push(
-      `${r.profileId} · ${r.suite}${r.live ? "" : " (recorded)"} · ${(r.profilePassAt1 * 100).toFixed(1)}% vs ${(r.genericPassAt1 * 100).toFixed(1)}% · Δ${r.deltaPassAt1 >= 0 ? "+" : ""}${(r.deltaPassAt1 * 100).toFixed(1)}% · Δtok ${r.deltaMedianTokens >= 0 ? "+" : ""}${r.deltaMedianTokens} · Δms ${r.deltaMedianWallMs >= 0 ? "+" : ""}${r.deltaMedianWallMs}${r.reworkFlag ? " · REWORK (≤0 on both suites)" : ""}${r.valid ? "" : ` · INVALID (${r.invalidReason})`}`,
+      `${id(r?.profileId, "profile id")} · ${id(r?.suite, "suite")}${r?.live ? "" : " (recorded)"} · ${(iterateRenderNum(r?.profilePassAt1) * 100).toFixed(1)}% vs ${(iterateRenderNum(r?.genericPassAt1) * 100).toFixed(1)}% · Δ${d >= 0 ? "+" : ""}${(d * 100).toFixed(1)}% · Δtok ${dt >= 0 ? "+" : ""}${dt} · Δms ${dm >= 0 ? "+" : ""}${dm}${r?.reworkFlag ? " · REWORK (≤0 on both suites)" : ""}${r?.valid ? "" : ` · INVALID (${boundIterateRender(r?.invalidReason, "invalid reason", ITERATE_RENDER_PROSE_MAX_CHARS)})`}`,
     );
   }
+  if (all.length > ITERATE_RENDER_ROWS_MAX) lines.push(`  ${all.length - ITERATE_RENDER_ROWS_MAX} more delta row(s) omitted in render (${ITERATE_RENDER_ROWS_MAX}-row cap)`);
   return lines.join("\n");
 }
 
@@ -660,18 +699,27 @@ export function saveProposal(p: Proposal, proposalsDir = defaultProposalsDir()):
   writeFileSync(join(proposalsDir, `${p.id}.json`), JSON.stringify(p, null, 2) + "\n");
 }
 
+
 export function formatProposal(p: Proposal): string {
+  const q: any = p ?? {};
+  const id = (t: unknown, l: string) => boundIterateRender(t, l, ITERATE_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundIterateRender(t, l, ITERATE_RENDER_PROSE_MAX_CHARS);
+  const edits = iterateRenderArr(q.edits);
+  const notes = iterateRenderArr(q.notes);
+  const counts = q.failureCounts && typeof q.failureCounts === "object" ? Object.entries(q.failureCounts) : [];
   const lines = [
-    `proposal ${p.id} — ${p.profileId} (${p.status})`,
-    `  source ${p.sourceRunId} · ${p.suite} · scaffold ${p.scaffoldVersion} · ${p.live ? "live" : "SYNTHETIC/recorded (apply needs --allow-synthetic)"}`,
-    `  failures ${p.totalFailures}: ${Object.entries(p.failureCounts).map(([k, v]) => `${k}×${v}`).join(", ") || "none"}`,
+    `proposal ${id(q.id, "proposal id")} — ${id(q.profileId, "profile id")} (${id(q.status, "proposal status")})`,
+    `  source ${id(q.sourceRunId, "source run id")} · ${id(q.suite, "suite")} · scaffold ${id(q.scaffoldVersion, "scaffold version")} · ${q.live ? "live" : "SYNTHETIC/recorded (apply needs --allow-synthetic)"}`,
+    `  failures ${id(q.totalFailures, "total failures")}: ${counts.slice(0, ITERATE_RENDER_LIST_MAX).map(([k, val]) => `${id(k, "failure class")}×${id(val, "failure count")}`).join(", ") || "none"}${counts.length > ITERATE_RENDER_LIST_MAX ? `, ${counts.length - ITERATE_RENDER_LIST_MAX} more failure class(es) omitted in render (${ITERATE_RENDER_LIST_MAX}-item cap)` : ""}`,
   ];
-  if (!p.edits.length) lines.push("  edits: none (no field-level change proposed — see notes)");
-  for (const e of p.edits) lines.push(`  edit ${e.field}: ${JSON.stringify(e.from)} → ${JSON.stringify(e.to)} — ${e.rationale}`);
-  for (const n of p.notes) lines.push(`  note: ${n}`);
-  lines.push(`  validate: ${p.benchCommand}`);
-  lines.push(`  then:     ${p.gateCommand}`);
-  lines.push(`  apply:    ra harness apply-proposal ${p.id}`);
+  if (!edits.length) lines.push("  edits: none (no field-level change proposed — see notes)");
+  for (const e of edits.slice(0, ITERATE_RENDER_LIST_MAX)) lines.push(`  edit ${id(e?.field, "edit field")}: ${iterateRenderJson(e?.from, "edit from")} → ${iterateRenderJson(e?.to, "edit to")} — ${prose(e?.rationale, "edit rationale")}`);
+  if (edits.length > ITERATE_RENDER_LIST_MAX) lines.push(`  ${edits.length - ITERATE_RENDER_LIST_MAX} more edit(s) omitted in render (${ITERATE_RENDER_LIST_MAX}-item cap)`);
+  for (const n of notes.slice(0, ITERATE_RENDER_LIST_MAX)) lines.push(`  note: ${prose(n, "proposal note")}`);
+  if (notes.length > ITERATE_RENDER_LIST_MAX) lines.push(`  ${notes.length - ITERATE_RENDER_LIST_MAX} more note(s) omitted in render (${ITERATE_RENDER_LIST_MAX}-item cap)`);
+  lines.push(`  validate: ${prose(q.benchCommand, "bench command")}`);
+  lines.push(`  then:     ${prose(q.gateCommand, "gate command")}`);
+  lines.push(`  apply:    ra harness apply-proposal ${id(q.id, "proposal id")}`);
   return lines.join("\n");
 }
 

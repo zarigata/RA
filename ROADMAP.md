@@ -3626,6 +3626,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     changed, no screenshots. Residual: next W1-m audit
     surface; CONFIG_FILE_MAX_BYTES owner call
     (director-gated); next W1-m audit surface.
+  - [x] **W1-m residual: harness report render bounds (audit +
+    gate/delta/proposal + arm/profile/list + resolved-config)**
+    (**DONE 2026-12-22 loop iteration 0146Z**): formatAuditReport,
+    formatGateVerdict, formatDeltaReport, formatProposal,
+    formatArm, formatProfile, formatProfileList,
+    formatResolvedConfig/formatConfigDiff/formatStageTimings
+    echoed ids/prose/lists whole, rows uncapped, all threw on
+    null. Proven live on 08bbddd: audit 701,340,261 chars and
+    gate 100,602,079 at 100K fields; scaled 10K set audit
+    7,134,258 / delta 3,009,385 / proposal 5,103,029 / profile
+    7,093,852 / resolved 5,502,239 / config-diff 102,050,640.
+    Fix PROVISIONAL: identifier 512, prose 2,048, rows 1,000,
+    list 100, truncation/omission named, normal output
+    byte-identical, already-marked text un-re-truncated, hostile
+    shapes (null, circular edit) no crash, matrix helpers local
+    (import-free copy constraint). Post-fix same scaled inputs:
+    740,258 / 64,030 / 338,185 / 918,662 / 59,578 / 895,245 /
+    68,450 / 327,120 / 5,928,694. Proof: +6 tests
+    ra/tests/harness-render-bounds.test.ts registered offline;
+    scoped harness set 199 pass before threshold fixes, new file
+    6/0; full ra temp-HOME offline list 5,501 pass / 4 fail
+    (415 files) — pack-inventory x2 known temp-HOME env,
+    brand-inventory drift + module-prose literal (both fixed,
+    solo brand 12/0, scoped 21/0); anubis offline list 507 pass
+    / 2 skip / 0 fail (49 files); measured proof
+    `docs/assets/w1m-harness-render-bounds.txt`. No UI surface
+    changed, no screenshots. Residual: next W1-m audit surface
+    (bench report renders unaudited); CONFIG_FILE_MAX_BYTES
+    owner call (director-gated); next W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

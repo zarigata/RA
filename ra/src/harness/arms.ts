@@ -244,15 +244,39 @@ export function validateArm(arm: HarnessArm): string[] {
   return errors;
 }
 
+
+/** W1-m harness render bounds (PROVISIONAL, 2026-12-22): formatArm
+ * echoed ids/prose/lists whole, rows uncapped — hostile inputs
+ * rendered multi-MB (see docs/assets/w1m-harness-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 1,000 / list 100 mirror prior
+ * W1-m render slices; truncation/omission named, normal output
+ * byte-identical, already-marked text un-re-truncated, hostile
+ * shapes render instead of throwing. */
+export const ARM_RENDER_ID_MAX_CHARS = 512;
+export const ARM_RENDER_PROSE_MAX_CHARS = 2_048;
+export const ARM_RENDER_ROWS_MAX = 1_000;
+export const ARM_RENDER_LIST_MAX = 100;
+const ARM_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundArmRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || ARM_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function armRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
 /** One-line arm summary (CLI). */
 export function formatArm(arm: HarnessArm): string {
-  const p = arm.profile;
+  const a: any = arm ?? {};
+  const p: any = a.profile ?? {};
+  const id = (t: unknown, l: string) => boundArmRender(t, l, ARM_RENDER_ID_MAX_CHARS);
+  const tools = armRenderArr(a.tools);
+  const shownTools = tools.slice(0, ARM_RENDER_LIST_MAX).map((t) => id(t, "tool")).join(", ");
   return [
-    `${arm.id}: ${p.model}`,
-    `  tools: ${arm.tools.join(", ")} · max steps ${arm.maxSteps} · single model, pinned`,
-    `  instruction: ${arm.singleInstruction ? "single" : "head + profile tool hint"} (${arm.systemInstruction.length} chars)`,
-    `  profile: prompt ${p.promptStyle} · tool calls ${p.toolCall.format}/${p.toolCall.repair} (repair ≤${p.toolCall.maxRepairAttempts}) · edit ${p.editFormat} · reasoning ${p.reasoning} · temperature ${p.temperature}`,
-    `  review/retry: self-review ${p.retry.selfReview} · max attempts ${p.retry.maxAttempts} · no MoA/critique/delegation · verifier deterministic-independent`,
-    `  budget: context ${p.contextBudget}/${p.contextWindow} tokens (same class as generic control)`,
+    `${id(a.id, "arm id")}: ${id(p.model, "model")}`,
+    `  tools: ${shownTools}${tools.length > ARM_RENDER_LIST_MAX ? `, ${tools.length - ARM_RENDER_LIST_MAX} more tool(s) omitted in render (${ARM_RENDER_LIST_MAX}-item cap)` : ""} · max steps ${id(a.maxSteps, "max steps")} · single model, pinned`,
+    `  instruction: ${a.singleInstruction ? "single" : "head + profile tool hint"} (${typeof a.systemInstruction === "string" ? a.systemInstruction.length : 0} chars)`,
+    `  profile: prompt ${id(p.promptStyle, "prompt style")} · tool calls ${id(p.toolCall?.format, "tool call format")}/${id(p.toolCall?.repair, "repair")} (repair ≤${id(p.toolCall?.maxRepairAttempts, "max repair attempts")}) · edit ${id(p.editFormat, "edit format")} · reasoning ${id(p.reasoning, "reasoning")} · temperature ${id(p.temperature, "temperature")}`,
+    `  review/retry: self-review ${id(p.retry?.selfReview, "self-review")} · max attempts ${id(p.retry?.maxAttempts, "max attempts")} · no MoA/critique/delegation · verifier deterministic-independent`,
+    `  budget: context ${id(p.contextBudget, "context budget")}/${id(p.contextWindow, "context window")} tokens (same class as generic control)`,
   ].join("\n");
 }

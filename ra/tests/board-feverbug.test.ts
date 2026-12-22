@@ -418,8 +418,11 @@ describe("FEVERBUG Board full theme (P12.5 slice 11)", () => {
 
   test("slice-10 residual: skills-show scripts line says FeverBug via registry", async () => {
     const cli = await Bun.file(new URL("../src/cli.ts", import.meta.url)).text();
-    expect(cli).toContain("never run by ${BRAND.proseName}");
+    const out = await Bun.file(new URL("../src/cli-output.ts", import.meta.url)).text();
+    expect(cli).toContain("formatSkillShowCli(skill, u, BRAND.proseName)");
+    expect(out).toContain("never run by ${proseName}");
     expect(cli).not.toContain("never run by RA");
+    expect(out).not.toContain("never run by RA");
   });
 });
 

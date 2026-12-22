@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
@@ -780,7 +780,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
           : undefined;
         const manifest = manifestMod.buildCommunityManifest({ version: RA_VERSION, ...(artifact ? { artifact } : {}) });
         const errors = manifestMod.validateCommunityManifest(manifest);
-        if (errors.length) { console.error(`ra bench manifest: generated manifest invalid: ${errors.join("; ")}`); process.exit(EXIT.RUNTIME); }
+        if (errors.length) { console.error(`ra bench manifest: generated manifest invalid: ${boundCliJoin(errors, "bench manifest", "; ", "errors", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
         console.log(asJson ? JSON.stringify(manifest, null, 2) : manifestMod.formatManifestSummary(manifest));
         process.exit(EXIT.OK);
       }
@@ -792,7 +792,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         catch { console.error("ra bench manifest validate: file is not valid JSON"); process.exit(EXIT.RUNTIME); }
         const errors = manifestMod.validateCommunityManifest(parsed);
         if (asJson) console.log(JSON.stringify({ valid: errors.length === 0, errors }, null, 2));
-        else console.log(errors.length ? `manifest INVALID:\n${errors.map((e) => `  - ${e}`).join("\n")}` : "manifest valid (readiness only — submission gated on director word)");
+        else console.log(errors.length ? `manifest INVALID:\n${boundCliJoin(errors.map((e) => `  - ${boundCliText(e, "error", "bench manifest", CLI_PROSE_MAX)}`), "bench manifest", "\n", "errors", CLI_PROSE_MAX + 4)}` : "manifest valid (readiness only — submission gated on director word)");
         process.exit(errors.length ? EXIT.RUNTIME : EXIT.OK);
       }
       if (msub === "dry-run") {
@@ -819,7 +819,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       if (!session) { console.error("ra bench manifest atif: session file shape unusable (no messages)"); process.exit(EXIT.RUNTIME); }
       const atif = manifestMod.sessionToAtif(session, { version: RA_VERSION });
       const errors = manifestMod.validateAtif(atif);
-      if (errors.length) { console.error(`ra bench manifest atif: export invalid: ${errors.join("; ")}`); process.exit(EXIT.RUNTIME); }
+      if (errors.length) { console.error(`ra bench manifest atif: export invalid: ${boundCliJoin(errors, "bench manifest", "; ", "errors", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
       console.log(JSON.stringify(atif, null, 2));
       process.exit(EXIT.OK);
     } catch (e) {
@@ -910,13 +910,13 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         })),
       });
       const drift = protocol.verifyManifestPins(manifest, suiteTasks.map((t) => protocol.pinTask(t)));
-      if (drift.length) { console.error(`ra bench protocol: pin drift: ${drift.join("; ")}`); process.exit(EXIT.RUNTIME); }
+      if (drift.length) { console.error(`ra bench protocol: pin drift: ${boundCliJoin(drift, "bench protocol", "; ", "drift entries", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
       const cells = protocol.planPairedOrder(manifest);
       if (psub === "plan") {
         if (asJson) { console.log(JSON.stringify({ manifest, cells }, null, 2)); process.exit(EXIT.OK); }
         console.log(`Protocol plan ${manifest.runId} · lane ${manifest.lane} (NOT live) · seed ${manifest.seed} · manifest ${manifest.manifestSha.slice(0, 12)}…`);
-        console.log(`${manifest.tasks.length} tasks × ${manifest.arms.length} arms (${manifest.arms.map((a) => a.id).join(", ")}) × ${manifest.repeats} repeats = ${cells.length} cells · deadline ${manifest.deadlineMs}ms · budget ${manifest.arms[0]!.budgetUsd === null ? "none authorized (dry-run)" : `$${manifest.arms[0]!.budgetUsd}/arm hard stop`}`);
-        console.log(`paired order (first 12): ${cells.slice(0, 12).map((c) => `${c.armId}@${c.taskId}#${c.trial}`).join(" → ")}${cells.length > 12 ? " → …" : ""}`);
+        console.log(`${manifest.tasks.length} tasks × ${manifest.arms.length} arms (${boundCliJoin(manifest.arms.map((a) => a.id), "bench protocol", ", ", "arms")}) × ${manifest.repeats} repeats = ${cells.length} cells · deadline ${manifest.deadlineMs}ms · budget ${manifest.arms[0]!.budgetUsd === null ? "none authorized (dry-run)" : `$${manifest.arms[0]!.budgetUsd}/arm hard stop`}`);
+        console.log(`paired order (first 12): ${boundCliJoin(cells.slice(0, 12).map((c) => `${boundCliText(c.armId, "armId", "bench protocol")}@${boundCliText(c.taskId, "taskId", "bench protocol")}#${c.trial}`), "bench protocol", " → ", "cells", 1100)}${cells.length > 12 ? " → …" : ""}`);
         console.log("dry-run: ra bench protocol dry-run (mock adapter, not-run rows, promotion refused)");
         process.exit(EXIT.OK);
       }
@@ -955,19 +955,19 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (args.includes("--controls")) {
           const controls = await tasks.runControls(flat);
           const ok = controls.every((c) => c.ok);
-          console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : controls.map((c) => `${c.ok ? "OK  " : "FAIL"} ${c.suite}/${c.taskId} — ${c.detail}`).join("\n") + `\ncontrols: ${controls.filter((c) => c.ok).length}/${controls.length} ok`);
+          console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : formatBenchControlsCliList(controls));
           process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
         }
         console.log(asJson
           ? JSON.stringify(flat.map((t) => t.meta), null, 2)
-          : flat.map((t) => `${t.meta.suite}/${t.meta.id.padEnd(24)} ${t.meta.difficulty.padEnd(7)} ${t.meta.title}`).join("\n"));
+          : formatBenchTaskCliList(flat));
         process.exit(EXIT.OK);
       }
       if (sub === "controls") {
         const suites = tasks.loadAllSuites(tasks.defaultTasksRoot(benchCwd));
         const controls = await tasks.runControls([...suites.tb, ...suites.pro, ...suites.ownwork]);
         const ok = controls.every((c) => c.ok);
-        console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : controls.map((c) => `${c.ok ? "OK  " : "FAIL"} ${c.suite}/${c.taskId} — ${c.detail}`).join("\n") + `\ncontrols: ${controls.filter((c) => c.ok).length}/${controls.length} ok`);
+        console.log(asJson ? JSON.stringify({ controls, ok }, null, 2) : formatBenchControlsCliList(controls));
         process.exit(ok ? EXIT.OK : EXIT.RUNTIME);
       }
       if (sub === "harvest") {
@@ -983,9 +983,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (asJson) {
           console.log(JSON.stringify(result, null, 2));
         } else {
-          console.log(`harvest from ${repo}: ${result.considered} candidates considered`);
-          for (const k of result.kept) console.log(`  KEPT ${k.id} ${k.commit.slice(0, 8)} — ${k.subject}`);
-          for (const d of result.dropped) console.log(`  dropped ${d.commit.slice(0, 8)} — ${d.reason}`);
+          console.log(formatBenchHarvestCli(repo, result));
         }
         process.exit(result.kept.length ? EXIT.OK : EXIT.RUNTIME);
       }
@@ -1003,9 +1001,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
           if (asJson) {
             console.log(JSON.stringify({ suite: "ownwork", tasks: own.map((t) => ({ id: t.meta.id, title: t.meta.title, difficulty: t.meta.difficulty, provenance: t.meta.provenance })) }, null, 2));
           } else {
-            console.log(`Own-work bench plan — ${own.length} harvested tasks (controls green at harvest)`);
-            for (const t of own) console.log(`  ${t.meta.id} [${t.meta.difficulty}] ${t.meta.title} ← ${t.meta.provenance?.commit.slice(0, 8) ?? "?"}`);
-            console.log(`run: ra bench run --suite ownwork --model <id> --profile <id> --live`);
+            console.log(formatBenchOwnworkPlanCli(own));
           }
           process.exit(EXIT.OK);
         }
@@ -1019,10 +1015,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
           if (asJson) {
             console.log(JSON.stringify(plan, null, 2));
           } else {
-            console.log(`Coder-first bench plan (scaffold ${plan.scaffoldVersion}) — ${plan.cells.length} cells · ${plan.coderProfileIds.length} coder profiles (${plan.coderProfileIds.join(", ")}) + generic legs · est. ${plan.totalEstTokens.toLocaleString()} tokens total`);
-            plan.cells.forEach((c, i) => console.log(`${String(i + 1).padStart(2)}. ${c.suite} ${c.profileId.padEnd(22)} ${c.tasks} tasks × ${c.runs} runs · est ${c.estTokens.toLocaleString()} tok · ${c.command}${i === 0 ? "  ← first live smoke" : ""}`));
-            console.log(`\nrun the subset in fire order: ra bench run --coder-first --live --runs ${plan.cells[0]?.runs ?? 3}`);
-            console.log("\n" + plan.instructions.map((i) => `- ${i}`).join("\n"));
+            console.log(formatBenchCoderPlanCli(plan));
           }
           process.exit(EXIT.OK);
         }
@@ -1030,9 +1023,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (asJson) {
           console.log(JSON.stringify(plan, null, 2));
         } else {
-          console.log(`Live bench plan (scaffold ${plan.scaffoldVersion}) — ${plan.cells.length} cells, est. ${plan.totalEstTokens.toLocaleString()} tokens total`);
-          for (const c of plan.cells) console.log(`${c.suite} ${c.profileId.padEnd(22)} ${c.tasks} tasks × ${c.runs} runs · est ${c.estTokens.toLocaleString()} tok · ${c.command}`);
-          console.log("\n" + plan.instructions.map((i) => `- ${i}`).join("\n"));
+          console.log(formatBenchLivePlanCli(plan));
         }
         process.exit(EXIT.OK);
       }
@@ -1060,14 +1051,10 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (asJson) {
           console.log(JSON.stringify({ summary, tuned: store.tuned }, null, 2));
         } else {
-          console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion} · ${summary.date}`);
-          if (summary.partial) console.log(`  PARTIAL ${summary.completedCells}/${summary.totalCells} cells — metrics cover completed cells only; resume with: ra bench run --resume ${summary.runId}${summary.live ? " --live" : ""}`);
-          for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · unexec ${s.unexecutableExact?.rate != null ? `${(s.unexecutableExact.rate * 100).toFixed(1)}% (${s.unexecutableExact.failed}/${s.unexecutableExact.total} calls, exact)` : s.unexecutable?.rate != null ? `${(s.unexecutable.rate * 100).toFixed(1)}% (${s.unexecutable.failed}/${s.unexecutable.total} rows, proxy)` : "n/a"} · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
+          console.log(formatBenchSummaryCli(summary, store.tuned));
           const { formatParetoReport, paretoFromScores } = await import("./bench/pareto.ts");
           console.log(formatParetoReport(summary.pareto ?? paretoFromScores(summary.scores, summary.model)));
-          for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
-          const tunedIds = Object.keys(store.tuned);
-          console.log(`tuned profiles: ${tunedIds.length ? tunedIds.join(", ") : "(none yet)"}`);
+          console.log(formatBenchTransitionsCli(summary.transitions, Object.keys(store.tuned)));
         }
         process.exit(EXIT.OK);
       }
@@ -2469,8 +2456,7 @@ if (args[0] === "pack") {
     console.log(
       asJson
         ? JSON.stringify({ packs: rows, failures }, null, 2)
-        : rows.map((r) => `${r.name}${r.template ? " (template)" : ""}  ${r.root}  [${r.languages.join(", ")}]  tools ${r.tools} (${r.readTools} read) · scoped suites ${r.scopedSuites} · battery ${r.battery} · inventory ${r.inventoryItems}`).join("\n") +
-            (failures.length ? `\ninvalid: ${failures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}` : ""),
+        : formatPackListCli(rows, failures),
     );
     process.exit(failures.length ? EXIT.CONFIG : EXIT.OK);
   }
@@ -2496,7 +2482,7 @@ if (args[0] === "pack") {
       console.log(
         asJson
           ? JSON.stringify(summary, null, 2)
-          : `pack init: ${summary.name} scaffolded\npack: ${summary.packPath}\nbrief: ${summary.raMdPath}\nlanguages: ${summary.languages.join(", ") || "unrecognised"} · tools ${summary.tools} · scoped suites ${summary.scopedSuites.join(", ")} · inventory items ${summary.inventoryItems}${summary.notes.length ? `\nnotes:\n${summary.notes.map((n) => `- ${n}`).join("\n")}` : ""}`,
+          : formatPackInitCli(summary),
       );
       process.exit(EXIT.OK);
     } catch (e) {
@@ -2517,7 +2503,7 @@ if (args[0] === "pack") {
       console.log(
         asJson
           ? JSON.stringify(out, null, 2)
-          : `${pack.name} v${pack.version} — ${pack.description}\nroot: ${out.resolvedRoot}\ntools: ${pack.tools.map((t) => `${t.name}(${t.class})`).join(", ")}\nscoped suites: ${pack.suites.scoped.map((s) => s.name).join(", ")}\nbattery: ${pack.suites.battery.name}\nread-only legion tools: ${out.readOnlyLegionTools.join(", ") || "none"}`,
+          : formatPackShowCli(pack, out.resolvedRoot, out.readOnlyLegionTools),
       );
       process.exit(0);
     } catch (e) {
@@ -2534,9 +2520,7 @@ if (args[0] === "pack") {
     console.log(
       asJson
         ? JSON.stringify({ ok, valid: selected.map((p) => p.name), failures: relevantFailures }, null, 2)
-        : ok
-          ? `pack validate: ${selected.map((p) => p.name).join(", ")} valid`
-          : `pack validate FAILED:\n${relevantFailures.map((f) => `${f.file}: ${f.errors.join("; ")}`).join("\n")}${name && !selected.length ? `\nunknown pack '${name}' (fix: ra pack list shows known packs)` : ""}`,
+        : formatPackValidateCli(ok, selected, relevantFailures, name),
     );
     // Unknown pack name = usage (2); a pack file that fails schema
     // validation = config (3) — docs/EXIT_CODES.md (W2 sweep).
@@ -2568,10 +2552,7 @@ if (args[0] === "pack") {
         legion: { tokens: l.tokensIn + l.tokensOut, wallMs: l.wallMs, subagents: l.subagents, cacheHits: l.cacheHits },
         report: mdPath,
       };
-      const inventoryLine = result.inventory.items
-        .filter((i) => i.count != null)
-        .map((i) => `${i.label} ${i.count!.toLocaleString("en-US")}`)
-        .join(" · ");
+      const inventoryLine = formatPackProofInventoryCli(result.inventory.items);
       console.log(
         asJson
           ? JSON.stringify(summary, null, 2)
@@ -2643,11 +2624,9 @@ if (args[0] === "hooks") {
     console.log(
       asJson
         ? JSON.stringify({ hooks: rows, errors: allErrors }, null, 2)
-        : rows.length
-          ? rows.map((r) => `${r.name}  ${r.event}  [${r.matcher}]  ${r.mode === "shadow" ? "shadow" : r.blocking ? "blocking" : "observer"}  ${r.timeoutMs}ms  ${r.command}  (${r.source})`).join("\n")
-          : "no hooks declared (add a `hooks` array to ra.json — see docs/HOOKS.md)",
+        : formatHooksListCli(rows),
     );
-    if (allErrors.length && !asJson) console.error(`invalid: ${allErrors.join("; ")}`);
+    if (allErrors.length && !asJson) console.error(`invalid: ${boundCliJoin(allErrors, "hooks list", "; ", "errors", CLI_PROSE_MAX)}`);
     process.exit(allErrors.length ? EXIT.CONFIG : EXIT.OK);
   }
   if (sub === "validate") {
@@ -2657,7 +2636,7 @@ if (args[0] === "hooks") {
         ? JSON.stringify({ ok, hooks: allHooks.map((h) => h.name), errors: allErrors }, null, 2)
         : ok
           ? `hooks validate: ${allHooks.length} hook(s) valid${packName ? ` (incl. pack ${packName})` : ""}`
-          : `hooks validate FAILED:\n${allErrors.join("\n")}`,
+          : `hooks validate FAILED:\n${boundCliJoin(allErrors, "hooks validate", "\n", "errors", CLI_PROSE_MAX)}`,
     );
     process.exit(ok ? EXIT.OK : EXIT.CONFIG);
   }
@@ -2668,7 +2647,7 @@ if (args[0] === "hooks") {
       process.exit(EXIT.USAGE);
     }
     if (allErrors.length) {
-      console.error(`hooks config invalid: ${allErrors.join("; ")}`);
+      console.error(`hooks config invalid: ${boundCliJoin(allErrors, "hooks test", "; ", "errors", CLI_PROSE_MAX)}`);
       process.exit(EXIT.CONFIG);
     }
     const toolName = flagValue("--tool") ?? "bash";
@@ -2684,10 +2663,7 @@ if (args[0] === "hooks") {
     console.log(
       asJson
         ? JSON.stringify({ event, tool: toolName, blocked: outcome.blocked, blockedBy: outcome.blockedBy, reason: outcome.reason, annotations: outcome.annotations, firings: outcome.firings }, null, 2)
-        : outcome.firings.length
-          ? outcome.firings.map((f) => `${f.hook} (${f.source}): ${f.action}${f.reason ? ` — ${f.reason}` : ""}${f.annotation ? ` — ${f.annotation}` : ""} [${f.ms}ms]`).join("\n") +
-            `\ndecision: ${outcome.blocked ? `BLOCKED by ${outcome.blockedBy}` : "allowed"}`
-          : `no hooks match ${event}${toolName ? ` for tool '${toolName}'` : ""} — allowed`,
+        : formatHooksTestCli(outcome, event, toolName),
     );
     process.exit(outcome.blocked ? EXIT.BUDGET : EXIT.OK);
   }
@@ -2730,25 +2706,7 @@ if (args[0] === "skills") {
       const withUsage = skills.map((s) => ({ ...s, usage: usageReport.counts.get(s.name) ?? null }));
       console.log(JSON.stringify({ skills: withUsage, diagnostics, usageSkippedLines: usageReport.skippedLines }, null, 2));
     } else {
-      const lines: string[] = [];
-      for (const source of ["project", "user", "bundled"] as const) {
-        const group = skills.filter((s) => s.source === source);
-        if (!group.length) continue;
-        lines.push(`${source} skills (${group.length}):`);
-        for (const s of group) {
-          lines.push(`  ${s.name} — ${s.description}`);
-          if (s.whenToUse) lines.push(`    when: ${s.whenToUse}`);
-          if (s.imported) {
-            lines.push(`    imported (untrusted) from ${s.imported.source}${s.imported.finalUrl && s.imported.finalUrl !== s.imported.source ? ` (final: ${s.imported.finalUrl})` : ""} on ${s.imported.importedAt.slice(0, 10)}${s.imported.scripts.length ? `; scripts installed inert, never run by ${APP_NAME}: ${s.imported.scripts.join(", ")}` : ""}`);
-            for (const t of s.imported.tampered) lines.push(`    ! ${t}`);
-          }
-          const u = usageReport.counts.get(s.name);
-          if (u) lines.push(`    used ${u.total} time${u.total === 1 ? "" : "s"} (last ${u.lastAt.slice(0, 10)})`);
-        }
-      }
-      if (!skills.length) lines.push("no skills found (bundled ra/skills, ~/.ra/skills, or .ra/skills in this project)");
-      for (const d of diagnostics) lines.push(`  ! ${d.name} [${d.source}] refused: ${d.problem} (${d.path})`);
-      console.log(lines.join("\n"));
+      console.log(formatSkillsListCli(APP_NAME, skills, diagnostics, usageReport.counts));
     }
     process.exit(EXIT.OK);
   }
@@ -2767,19 +2725,16 @@ if (args[0] === "skills") {
         console.error(`ra skills: skill '${name}' refused: ${refused.problem} (${refused.path}) — fix the file, then re-run`);
         process.exit(EXIT.CONFIG);
       }
-      console.error(`ra skills: unknown skill '${name}'. Known: ${skills.map((s) => s.name).join(", ") || "(none)"} — try: ra skills list`);
+      console.error(`ra skills: unknown skill '${boundCliText(name, "name", "skills show")}'. Known: ${boundCliJoin(skills.map((s) => s.name), "skills show", ", ", "skills") || "(none)"} — try: ra skills list`);
       process.exit(EXIT.USAGE);
     }
     if (sub === "show") {
       const { skillUsageCounts } = await import("./skills-usage.ts");
       const u = skillUsageCounts().counts.get(skill.name) ?? null;
-      const provLines = skill.imported
-        ? `\nimported (untrusted) from ${skill.imported.source}${skill.imported.finalUrl && skill.imported.finalUrl !== skill.imported.source ? `\nfinal URL after redirects: ${skill.imported.finalUrl}` : ""} on ${skill.imported.importedAt}${skill.imported.scripts.length ? `\nscripts (inert, never run by ${BRAND.proseName}): ${skill.imported.scripts.join(", ")}` : ""}${skill.imported.tampered.map((t) => `\n! ${t}`).join("")}`
-        : "";
       console.log(
         asJson
           ? JSON.stringify({ ...skill, usage: u }, null, 2)
-          : `${skill.name} [${skill.source}] — ${skill.description}\npath: ${skill.path}${skill.whenToUse ? `\nwhen: ${skill.whenToUse}` : ""}${provLines}\nused: ${u ? `${u.total} time${u.total === 1 ? "" : "s"} (last ${u.lastAt})` : "never yet"}\n\n${skill.body}`,
+          : formatSkillShowCli(skill, u, BRAND.proseName),
       );
       process.exit(EXIT.OK);
     }

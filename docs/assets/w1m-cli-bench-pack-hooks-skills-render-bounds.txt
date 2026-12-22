@@ -1,0 +1,18 @@
+W1-m cli.ts bench/pack/hooks/skills render bounds — measured proof 2026-12-22
+Surfaces: bench list/controls/harvest/plan(coder+live+ownwork)/summary/
+transitions, manifest+protocol error/drift/arms/paired joins, pack
+list/init/show/validate/proof-inventory, hooks list/validate/test
+(+error joins), skills list/show (+known-names join).
+Pre-fix shape: disk/config rows + inline joins rendered whole uncapped
+(5,000 x 100K hostile rows extrapolate to ~1e9 chars, same shape as
+commands/index + cli listing slices).
+Post-fix caps PROVISIONAL: identifier 512 / prose 2,048 / rows 100,
+nested per-row joins 10 rows (avoids rows x sublist blowup);
+truncation/omission named; normal output byte-identical (test-pinned);
+--json payloads untouched. Skill body in show/run is requested
+content, left whole by design.
+Measured hostile render (5,000 rows x 100K fields, post-fix):
+benchTasks 390,792 chars / 101 lines; packList 2,976,695 / 202;
+hooksList 452,292 / 101; skillsList 3,759,119 / 1,503.
+Live normal check: bench list, pack list, hooks list, skills list
+render unchanged.

@@ -235,3 +235,178 @@ export function formatAuthProviderCliList(appName: string, providers: unknown): 
   if (all.length > CLI_LIST_ROWS_MAX) lines.push(cliOmission(CLI_LIST_ROWS_MAX, all.length, "providers", "auth list"));
   return lines.join("\n");
 }
+
+/* W1-m residual (PROVISIONAL): cli.ts bench/pack/hooks/skills inline
+ * (nested per-row joins cap 10 rows, avoiding rows x sublist blowup)
+ * joins + listing renders had the same uncapped hostile disk/config
+ * shape. Identifier 512 / prose 2,048 / rows 100 mirror prior caps;
+ * truncation/omission named, normal output byte-identical, --json
+ * untouched. Skill body in show/run is requested content, left whole. */
+export const CLI_PROSE_MAX = 2048;
+export function boundCliText(v: unknown, label: string, surface: string, cap = 512): string {
+  return boundCliField(v, label, surface, cap);
+}
+const cliNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+export function boundCliJoin(values: unknown, surface: string, sep = ", ", noun = "items", cap = 512, maxRows = CLI_LIST_ROWS_MAX): string {
+  const all = cliRows(values);
+  const shown = all.slice(0, maxRows).map((v) => boundCliField(v, "item", surface, cap));
+  if (all.length <= maxRows) return shown.join(sep);
+  const note = `(${all.length - maxRows} more ${noun} omitted in ${surface} render: exceeds the ${maxRows}-row cap)`;
+  return shown.join(sep) + (sep.includes("\n") ? `\n${note}` : ` … ${note}`);
+}
+function cliBoundedLines<T>(all: T[], noun: string, surface: string, render: (row: T, i: number) => string, maxRows = CLI_LIST_ROWS_MAX): string[] {
+  const lines = all.slice(0, maxRows).map(render);
+  if (all.length > maxRows) lines.push(cliOmission(maxRows, all.length, noun, surface));
+  return lines;
+}
+
+/* --- bench --- */
+export function formatBenchTaskCliList(tasks: unknown): string {
+  const all = cliRows(tasks) as Array<{ meta?: { suite?: unknown; id?: unknown; difficulty?: unknown; title?: unknown } } | null>;
+  return cliBoundedLines(all, "tasks", "bench list", (t) =>
+    `${boundCliField(t?.meta?.suite, "suite", "bench list")}/${boundCliField(t?.meta?.id, "id", "bench list").padEnd(24)} ${boundCliField(t?.meta?.difficulty, "difficulty", "bench list").padEnd(7)} ${boundCliField(t?.meta?.title, "title", "bench list", CLI_PROSE_MAX)}`).join("\n");
+}
+export function formatBenchControlsCliList(controls: unknown): string {
+  const all = cliRows(controls) as Array<{ ok?: unknown; suite?: unknown; taskId?: unknown; detail?: unknown } | null>;
+  const lines = cliBoundedLines(all, "controls", "bench controls", (c) =>
+    `${c?.ok ? "OK  " : "FAIL"} ${boundCliField(c?.suite, "suite", "bench controls")}/${boundCliField(c?.taskId, "taskId", "bench controls")} — ${boundCliField(c?.detail, "detail", "bench controls", CLI_PROSE_MAX)}`);
+  lines.push(`controls: ${all.filter((c) => c?.ok).length}/${all.length} ok`);
+  return lines.join("\n");
+}
+export function formatBenchHarvestCli(repo: string, result: { considered?: unknown; kept?: unknown; dropped?: unknown }): string {
+  const kept = cliRows(result?.kept) as Array<{ id?: unknown; commit?: unknown; subject?: unknown } | null>;
+  const dropped = cliRows(result?.dropped) as Array<{ commit?: unknown; reason?: unknown } | null>;
+  return [`harvest from ${repo}: ${cliNum(result?.considered)} candidates considered`,
+    ...cliBoundedLines(kept, "kept tasks", "bench harvest", (k) => `  KEPT ${boundCliField(k?.id, "id", "bench harvest")} ${boundCliField(k?.commit, "commit", "bench harvest").slice(0, 8)} — ${boundCliField(k?.subject, "subject", "bench harvest", CLI_PROSE_MAX)}`),
+    ...cliBoundedLines(dropped, "dropped candidates", "bench harvest", (d) => `  dropped ${boundCliField(d?.commit, "commit", "bench harvest").slice(0, 8)} — ${boundCliField(d?.reason, "reason", "bench harvest", CLI_PROSE_MAX)}`)].join("\n");
+}
+export function formatBenchOwnworkPlanCli(tasks: unknown): string {
+  const all = cliRows(tasks) as Array<{ meta?: { id?: unknown; difficulty?: unknown; title?: unknown; provenance?: { commit?: unknown } | null } } | null>;
+  return [`Own-work bench plan — ${all.length} harvested tasks (controls green at harvest)`,
+    ...cliBoundedLines(all, "tasks", "bench plan", (t) => `  ${boundCliField(t?.meta?.id, "id", "bench plan")} [${boundCliField(t?.meta?.difficulty, "difficulty", "bench plan")}] ${boundCliField(t?.meta?.title, "title", "bench plan", CLI_PROSE_MAX)} ← ${t?.meta?.provenance?.commit != null ? boundCliField(t.meta.provenance.commit, "commit", "bench plan").slice(0, 8) : "?"}`),
+    "run: ra bench run --suite ownwork --model <id> --profile <id> --live"].join("\n");
+}
+type BenchPlanCell = { suite?: unknown; profileId?: unknown; tasks?: unknown; runs?: unknown; estTokens?: unknown; command?: unknown } | null;
+function benchPlanCellLine(c: BenchPlanCell, prefix: string, suffix = ""): string {
+  return `${prefix}${boundCliField(c?.suite, "suite", "bench plan")} ${boundCliField(c?.profileId, "profileId", "bench plan").padEnd(22)} ${cliNum(c?.tasks)} tasks × ${cliNum(c?.runs)} runs · est ${cliNum(c?.estTokens).toLocaleString()} tok · ${boundCliField(c?.command, "command", "bench plan", CLI_PROSE_MAX)}${suffix}`;
+}
+export function formatBenchCoderPlanCli(plan: { scaffoldVersion?: unknown; cells?: unknown; coderProfileIds?: unknown; totalEstTokens?: unknown; instructions?: unknown }): string {
+  const cells = cliRows(plan?.cells) as BenchPlanCell[];
+  const ids = cliRows(plan?.coderProfileIds);
+  return [`Coder-first bench plan (scaffold ${boundCliField(plan?.scaffoldVersion, "scaffoldVersion", "bench plan")}) — ${cells.length} cells · ${ids.length} coder profiles (${boundCliJoin(ids, "bench plan", ", ", "profiles")}) + generic legs · est. ${cliNum(plan?.totalEstTokens).toLocaleString()} tokens total`,
+    ...cliBoundedLines(cells, "cells", "bench plan", (c, i) => benchPlanCellLine(c, `${String(i + 1).padStart(2)}. `, i === 0 ? "  ← first live smoke" : "")),
+    `\nrun the subset in fire order: ra bench run --coder-first --live --runs ${cliNum((cells[0] as { runs?: unknown } | null)?.runs) || 3}`,
+    "\n" + boundCliJoin(cliRows(plan?.instructions).map((i) => `- ${boundCliField(i, "instruction", "bench plan", CLI_PROSE_MAX)}`), "bench plan", "\n", "instructions", CLI_PROSE_MAX + 2)].join("\n");
+}
+export function formatBenchLivePlanCli(plan: { scaffoldVersion?: unknown; cells?: unknown; totalEstTokens?: unknown; instructions?: unknown }): string {
+  const cells = cliRows(plan?.cells) as BenchPlanCell[];
+  return [`Live bench plan (scaffold ${boundCliField(plan?.scaffoldVersion, "scaffoldVersion", "bench plan")}) — ${cells.length} cells, est. ${cliNum(plan?.totalEstTokens).toLocaleString()} tokens total`,
+    ...cliBoundedLines(cells, "cells", "bench plan", (c) => benchPlanCellLine(c, "")),
+    "\n" + boundCliJoin(cliRows(plan?.instructions).map((i) => `- ${boundCliField(i, "instruction", "bench plan", CLI_PROSE_MAX)}`), "bench plan", "\n", "instructions", CLI_PROSE_MAX + 2)].join("\n");
+}
+export function formatBenchSummaryCli(summary: any, tuned: unknown): string {
+  const s = summary ?? {};
+  const lines = [`${boundCliField(s.runId, "runId", "bench summary")} · ${boundCliField(s.suite, "suite", "bench summary")} · ${boundCliField(s.model, "model", "bench summary")} · ${s.live ? "live" : "recorded"} · scaffold ${boundCliField(s.scaffoldVersion, "scaffoldVersion", "bench summary")} · ${boundCliField(s.date, "date", "bench summary")}`];
+  if (s.partial) lines.push(`  PARTIAL ${cliNum(s.completedCells)}/${cliNum(s.totalCells)} cells — metrics cover completed cells only; resume with: ra bench run --resume ${boundCliField(s.runId, "runId", "bench summary")}${s.live ? " --live" : ""}`);
+  const scores = cliRows(s.scores) as Array<any>;
+  lines.push(...cliBoundedLines(scores, "score rows", "bench summary", (r) =>
+    `  ${boundCliField(r?.profileId, "profileId", "bench summary").padEnd(22)} pass@1 ${(cliNum(r?.passAt1) * 100).toFixed(1)}% · pass@${cliNum(r?.runsPerTask)} ${(cliNum(r?.passAtK) * 100).toFixed(1)}% · unexec ${r?.unexecutableExact?.rate != null ? `${(cliNum(r.unexecutableExact.rate) * 100).toFixed(1)}% (${cliNum(r.unexecutableExact.failed)}/${cliNum(r.unexecutableExact.total)} calls, exact)` : r?.unexecutable?.rate != null ? `${(cliNum(r.unexecutable.rate) * 100).toFixed(1)}% (${cliNum(r.unexecutable.failed)}/${cliNum(r.unexecutable.total)} rows, proxy)` : "n/a"} · median ${cliNum(r?.medianTokens)} tok / ${cliNum(r?.medianWallMs)}ms · $${cliNum(r?.totalCostUsd).toFixed(4)}`));
+  return lines.join("\n");
+}
+export function formatBenchTransitionsCli(transitions: unknown, tunedIds: unknown): string {
+  const all = cliRows(transitions) as Array<{ profileId?: unknown; tuned?: unknown; reason?: unknown } | null>;
+  const ids = cliRows(tunedIds);
+  return [...cliBoundedLines(all, "transitions", "bench summary", (t) =>
+    `  tuned[${boundCliField(t?.profileId, "profileId", "bench summary")}]: ${t?.tuned ? "YES" : "no"} — ${boundCliField(t?.reason, "reason", "bench summary", CLI_PROSE_MAX)}`),
+    `tuned profiles: ${ids.length ? boundCliJoin(ids, "bench summary", ", ", "profiles") : "(none yet)"}`].join("\n");
+}
+
+/* --- pack --- */
+type PackFailure = { file?: unknown; errors?: unknown } | null;
+function packFailureLines(failures: unknown, surface: string): string[] {
+  return cliBoundedLines(cliRows(failures) as PackFailure[], "failures", surface, (f) =>
+    `${boundCliField(f?.file, "file", surface)}: ${boundCliJoin(f?.errors, surface, "; ", "errors", CLI_PROSE_MAX, 10)}`);
+}
+export function formatPackListCli(rows: unknown, failures: unknown): string {
+  const all = cliRows(rows) as Array<any>;
+  const lines = cliBoundedLines(all, "packs", "pack list", (r) =>
+    `${boundCliField(r?.name, "name", "pack list")}${r?.template ? " (template)" : ""}  ${boundCliField(r?.root, "root", "pack list")}  [${boundCliJoin(r?.languages, "pack list", ", ", "languages", 512, 10)}]  tools ${cliNum(r?.tools)} (${cliNum(r?.readTools)} read) · scoped suites ${cliNum(r?.scopedSuites)} · battery ${boundCliField(r?.battery, "battery", "pack list")} · inventory ${cliNum(r?.inventoryItems)}`);
+  const fails = packFailureLines(failures, "pack list");
+  return lines.join("\n") + (fails.length ? `\ninvalid: ${fails.join("\n")}` : "");
+}
+export function formatPackInitCli(summary: any): string {
+  const s = summary ?? {};
+  const notes = cliRows(s.notes);
+  return `pack init: ${boundCliField(s.name, "name", "pack init")} scaffolded\npack: ${boundCliField(s.packPath, "packPath", "pack init")}\nbrief: ${boundCliField(s.raMdPath, "raMdPath", "pack init")}\nlanguages: ${boundCliJoin(s.languages, "pack init", ", ", "languages") || "unrecognised"} · tools ${cliNum(s.tools)} · scoped suites ${boundCliJoin(s.scopedSuites, "pack init", ", ", "suites")} · inventory items ${cliNum(s.inventoryItems)}${notes.length ? `\nnotes:\n${boundCliJoin(notes.map((n) => `- ${boundCliField(n, "note", "pack init", CLI_PROSE_MAX)}`), "pack init", "\n", "notes", CLI_PROSE_MAX + 2)}` : ""}`;
+}
+export function formatPackShowCli(pack: any, resolvedRoot: unknown, readOnlyLegionTools: unknown): string {
+  const p = pack ?? {};
+  const tools = cliRows(p.tools).map((t: any) => `${boundCliField(t?.name, "name", "pack show")}(${boundCliField(t?.class, "class", "pack show")})`);
+  const suites = cliRows(p.suites?.scoped).map((s: any) => boundCliField(s?.name, "name", "pack show"));
+  return `${boundCliField(p.name, "name", "pack show")} v${boundCliField(p.version, "version", "pack show")} — ${boundCliField(p.description, "description", "pack show", CLI_PROSE_MAX)}\nroot: ${boundCliField(resolvedRoot, "root", "pack show")}\ntools: ${boundCliJoin(tools, "pack show", ", ", "tools", 1100)}\nscoped suites: ${boundCliJoin(suites, "pack show", ", ", "suites", 1100)}\nbattery: ${boundCliField(p.suites?.battery?.name, "battery", "pack show")}\nread-only legion tools: ${boundCliJoin(readOnlyLegionTools, "pack show", ", ", "tools") || "none"}`;
+}
+export function formatPackValidateCli(ok: boolean, selected: unknown, failures: unknown, name?: string): string {
+  if (ok) return `pack validate: ${boundCliJoin(cliRows(selected).map((p: any) => p?.name), "pack validate", ", ", "packs")} valid`;
+  const sel = cliRows(selected);
+  return `pack validate FAILED:\n${packFailureLines(failures, "pack validate").join("\n")}${name && !sel.length ? `\nunknown pack '${boundCliField(name, "name", "pack validate")}' (fix: ra pack list shows known packs)` : ""}`;
+}
+export function formatPackProofInventoryCli(items: unknown): string {
+  const all = (cliRows(items) as Array<any>).filter((i) => i?.count != null);
+  return boundCliJoin(all.map((i) => `${boundCliField(i?.label, "label", "pack proof")} ${cliNum(i?.count).toLocaleString("en-US")}`), "pack proof", " · ", "inventory items", 1100);
+}
+
+/* --- hooks --- */
+export function formatHooksListCli(rows: unknown): string {
+  const all = cliRows(rows) as Array<any>;
+  if (!all.length) return "no hooks declared (add a `hooks` array to ra.json — see docs/HOOKS.md)";
+  return cliBoundedLines(all, "hooks", "hooks list", (r) =>
+    `${boundCliField(r?.name, "name", "hooks list")}  ${boundCliField(r?.event, "event", "hooks list")}  [${boundCliField(r?.matcher, "matcher", "hooks list")}]  ${r?.mode === "shadow" ? "shadow" : r?.blocking ? "blocking" : "observer"}  ${cliNum(r?.timeoutMs)}ms  ${boundCliField(r?.command, "command", "hooks list", CLI_PROSE_MAX)}  (${boundCliField(r?.source, "source", "hooks list")})`).join("\n");
+}
+export function formatHooksTestCli(outcome: any, event: string, toolName: string): string {
+  const firings = cliRows(outcome?.firings) as Array<any>;
+  if (!firings.length) return `no hooks match ${event}${toolName ? ` for tool '${boundCliField(toolName, "tool", "hooks test")}'` : ""} — allowed`;
+  const lines = cliBoundedLines(firings, "firings", "hooks test", (f) =>
+    `${boundCliField(f?.hook, "hook", "hooks test")} (${boundCliField(f?.source, "source", "hooks test")}): ${boundCliField(f?.action, "action", "hooks test")}${f?.reason ? ` — ${boundCliField(f.reason, "reason", "hooks test", CLI_PROSE_MAX)}` : ""}${f?.annotation ? ` — ${boundCliField(f.annotation, "annotation", "hooks test", CLI_PROSE_MAX)}` : ""} [${cliNum(f?.ms)}ms]`);
+  lines.push(`decision: ${outcome?.blocked ? `BLOCKED by ${boundCliField(outcome.blockedBy, "blockedBy", "hooks test")}` : "allowed"}`);
+  return lines.join("\n");
+}
+
+/* --- skills --- */
+type SkillRow = any;
+function skillImportedLine(s: SkillRow, appName: string, surface: string): string {
+  const imp = s.imported;
+  return `    imported (untrusted) from ${boundCliField(imp?.source, "source", surface)}${imp?.finalUrl && imp.finalUrl !== imp.source ? ` (final: ${boundCliField(imp.finalUrl, "finalUrl", surface)})` : ""} on ${boundCliField(imp?.importedAt, "importedAt", surface).slice(0, 10)}${cliRows(imp?.scripts).length ? `; scripts installed inert, never run by ${appName}: ${boundCliJoin(imp.scripts, surface, ", ", "scripts", 512, 10)}` : ""}`;
+}
+export function formatSkillsListCli(appName: string, skills: unknown, diagnostics: unknown, usage: Map<string, { total: number; lastAt: string }>): string {
+  const all = cliRows(skills) as SkillRow[];
+  const lines: string[] = [];
+  for (const source of ["project", "user", "bundled"] as const) {
+    const group = all.filter((s) => s?.source === source);
+    if (!group.length) continue;
+    lines.push(`${source} skills (${group.length}):`);
+    for (const s of group.slice(0, CLI_LIST_ROWS_MAX)) {
+      lines.push(`  ${boundCliField(s?.name, "name", "skills list")} — ${boundCliField(s?.description, "description", "skills list", CLI_PROSE_MAX)}`);
+      if (s?.whenToUse) lines.push(`    when: ${boundCliField(s.whenToUse, "whenToUse", "skills list", CLI_PROSE_MAX)}`);
+      if (s?.imported) {
+        lines.push(skillImportedLine(s, appName, "skills list"));
+        lines.push(...cliBoundedLines(cliRows(s.imported.tampered), "tamper notes", "skills list", (t) => `    ! ${boundCliField(t, "tampered", "skills list", CLI_PROSE_MAX)}`, 10));
+      }
+      const u = typeof s?.name === "string" ? usage?.get(s.name) : undefined;
+      if (u) lines.push(`    used ${cliNum(u.total)} time${u.total === 1 ? "" : "s"} (last ${boundCliField(u.lastAt, "lastAt", "skills list").slice(0, 10)})`);
+    }
+    if (group.length > CLI_LIST_ROWS_MAX) lines.push(cliOmission(CLI_LIST_ROWS_MAX, group.length, `${source} skills`, "skills list"));
+  }
+  if (!all.length) lines.push("no skills found (bundled ra/skills, ~/.ra/skills, or .ra/skills in this project)");
+  lines.push(...cliBoundedLines(cliRows(diagnostics) as Array<any>, "diagnostics", "skills list", (d) =>
+    `  ! ${boundCliField(d?.name, "name", "skills list")} [${boundCliField(d?.source, "source", "skills list")}] refused: ${boundCliField(d?.problem, "problem", "skills list", CLI_PROSE_MAX)} (${boundCliField(d?.path, "path", "skills list")})`));
+  return lines.join("\n");
+}
+export function formatSkillShowCli(skill: any, usage: { total: number; lastAt: string } | null, proseName: string): string {
+  const s = skill ?? {};
+  const imp = s.imported;
+  const prov = imp
+    ? `\nimported (untrusted) from ${boundCliField(imp.source, "source", "skills show")}${imp.finalUrl && imp.finalUrl !== imp.source ? `\nfinal URL after redirects: ${boundCliField(imp.finalUrl, "finalUrl", "skills show")}` : ""} on ${boundCliField(imp.importedAt, "importedAt", "skills show")}${cliRows(imp.scripts).length ? `\nscripts (inert, never run by ${proseName}): ${boundCliJoin(imp.scripts, "skills show", ", ", "scripts")}` : ""}${cliBoundedLines(cliRows(imp.tampered), "tamper notes", "skills show", (t) => `\n! ${boundCliField(t, "tampered", "skills show", CLI_PROSE_MAX)}`).join("")}`
+    : "";
+  const body = typeof s.body === "string" ? s.body : "";
+  return `${boundCliField(s.name, "name", "skills show")} [${boundCliField(s.source, "source", "skills show")}] — ${boundCliField(s.description, "description", "skills show", CLI_PROSE_MAX)}\npath: ${boundCliField(s.path, "path", "skills show")}${s.whenToUse ? `\nwhen: ${boundCliField(s.whenToUse, "whenToUse", "skills show", CLI_PROSE_MAX)}` : ""}${prov}\nused: ${usage ? `${cliNum(usage.total)} time${usage.total === 1 ? "" : "s"} (last ${boundCliField(usage.lastAt, "lastAt", "skills show")})` : "never yet"}\n\n${body}`;
+}

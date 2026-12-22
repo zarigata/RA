@@ -1,0 +1,5 @@
+W1-m cli warm/status delegate render bounds proof 2026-12-22T18:32Z
+audit already bounded (pinned in test): cli warm/status echoes, formatRaStatus fields + usage delegate cap 65536 named, formatReport rows/fields, lane state sanitised, formatProviderReported
+fixed: profileSummary candidateId/selectionReason echoed hostile model whole (proven 200,528 chars -> ~3,074) + hostile shapes threw; buildReport null usage/entry threw, string/NaN counters + non-string profile passed whole into status/cost --json; keepAliveMs non-string threw raw TypeError, absurd digits yielded Infinity (JSON null in warm body); warmOllama hostile model/env raw TypeErrors -> named refusal / bounded provider error
+caps PROVISIONAL identifier 512 / prose 2,048, truncation named, normal output byte-identical, --json data whole (harness summary capped inside)
+tests: scoped new 7/0; full ra temp-HOME chunk0 3539 pass/2 skip/2 fail + chunk1 2622 pass/1 fail = 6161/3 raw (pack-inventory temp-HOME x2 solo real-HOME 7/0, brand-inventory drift regen solo 12/0); anubis 524 pass/5 skip/0 fail

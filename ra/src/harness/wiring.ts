@@ -167,21 +167,33 @@ export function profileSummary(r: ResolvedHarness): {
   /** P6.4 effort surface: profile reasoning + how it maps to the provider. */
   effort: { level: ReasoningLevel; applied: string; supported: boolean };
 } {
-  const p = r.profile;
+  // W1-m warm/status delegates (2026-12-22): this is the display-ready
+  // summary behind `ra status`/Board, yet a hostile model id rode
+  // whole in candidateId/selectionReason (proven 200,528 chars) and
+  // hostile shapes threw. Cap identifier 512 / prose 2,048 with named
+  // truncation (PROVISIONAL, mirrors cli renders); normal summaries
+  // byte-identical. Selection data itself is untouched.
+  const cap = (v: unknown, label: string, max = 512): string => {
+    const str = typeof v === "string" ? v : "";
+    return str.length <= max ? str : `${str.slice(0, max)}… [${label} truncated in status render: ${str.length} chars exceeds the ${max}-char cap]`;
+  };
+  const safe = r && typeof r === "object" ? r : ({} as ResolvedHarness);
+  const p = (safe.profile && typeof safe.profile === "object" ? safe.profile : {}) as ResolvedHarness["profile"];
+  const sel = (safe.selection && typeof safe.selection === "object" ? safe.selection : {}) as ResolvedHarness["selection"];
   const params = providerEffortParams({ level: p.reasoning, workClass: "volume", label: p.reasoning }, providerKindForProfile(p));
   return {
-    profileId: p.id,
-    tier: p.tier,
-    evalStatus: p.evalStatus,
-    source: r.source,
-    editFormat: p.editFormat,
-    repair: p.toolCall.repair,
-    contextBudget: p.contextBudget,
-    candidateId: r.selection.candidateId,
-    experimental: r.selection.experimental,
-    selectionReason: r.selection.reason,
-    fingerprint: r.selection.fingerprint,
-    effort: { level: p.reasoning, applied: params.label, supported: params.supported },
+    profileId: cap(p.id, "profile"),
+    tier: cap(p.tier, "tier"),
+    evalStatus: cap(p.evalStatus, "eval status"),
+    source: (typeof safe.source === "string" ? safe.source : "inferred") as HarnessResolutionSource,
+    editFormat: cap(p.editFormat, "edit format"),
+    repair: cap(p.toolCall?.repair, "repair"),
+    contextBudget: typeof p.contextBudget === "number" && Number.isFinite(p.contextBudget) ? p.contextBudget : 0,
+    candidateId: cap(sel.candidateId, "candidate"),
+    experimental: sel.experimental === true,
+    selectionReason: cap(sel.reason, "selection reason", 2048),
+    fingerprint: cap(sel.fingerprint, "fingerprint"),
+    effort: { level: p.reasoning, applied: cap(params.label, "effort applied"), supported: params.supported },
   };
 }
 

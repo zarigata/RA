@@ -233,13 +233,23 @@ export interface CostReport {
 }
 
 export function buildReport(usage: Record<string, UsageEntry>): CostReport[] {
-  return Object.entries(usage).map(([model, u]) => ({
-    model,
-    inputTokens: u.inputTokens,
-    outputTokens: u.outputTokens,
-    cost: estimateCost(model, u.inputTokens, u.outputTokens),
-    ...(u.profile ? { profile: u.profile } : {}),
-  }));
+  // W1-m warm/status delegates (2026-12-22): hostile ledger shapes
+  // (null usage/entry, string/NaN counters) threw or passed whole
+  // into status/cost renders + --json. Normalize like loadUsageJson;
+  // normal ledgers byte-identical.
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return [];
+  return Object.entries(usage).map(([model, raw]) => {
+    const u = (raw && typeof raw === "object" ? raw : {}) as Partial<UsageEntry>;
+    const inputTokens = finiteNonNeg(u.inputTokens);
+    const outputTokens = finiteNonNeg(u.outputTokens);
+    return {
+      model,
+      inputTokens,
+      outputTokens,
+      cost: estimateCost(model, inputTokens, outputTokens),
+      ...(typeof u.profile === "string" && u.profile ? { profile: u.profile } : {}),
+    };
+  });
 }
 
 export function formatReport(reports: CostReport[], now: number = Date.now()): string {

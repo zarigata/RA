@@ -259,12 +259,16 @@ export function parseSSEFrame(
 
 /** Split `keepAlive` like "30m" / "1h" / "600s" into Ollama's milliseconds form. */
 export function keepAliveMs(keepAlive?: string): number | undefined {
-  if (!keepAlive) return undefined;
+  // W1-m warm/status delegates (2026-12-22): non-string env/config
+  // values threw raw TypeErrors; absurd digit counts yielded
+  // Infinity (JSON null in the warm body). Both read as unset.
+  if (typeof keepAlive !== "string" || !keepAlive) return undefined;
   const m = keepAlive.trim().match(/^(\d+)\s*(ms|s|m|h)?$/i);
   if (!m) return undefined;
   const n = Number(m[1]);
   const unit = (m[2] ?? "s").toLowerCase();
-  return unit === "ms" ? n : unit === "s" ? n * 1000 : unit === "m" ? n * 60_000 : n * 3_600_000;
+  const ms = unit === "ms" ? n : unit === "s" ? n * 1000 : unit === "m" ? n * 60_000 : n * 3_600_000;
+  return Number.isFinite(ms) ? ms : undefined;
 }
 
 /**
@@ -1393,8 +1397,13 @@ export async function warmOllama(
   preferredModel?: string,
   keepAlive = "30m",
 ): Promise<{ model: string; ms: number; loaded: boolean }> {
+  // Hostile config/env shapes get a named refusal, never a raw
+  // TypeError echoing internals (W1-m warm/status delegates).
+  if (preferredModel != null && typeof preferredModel !== "string") {
+    throw new Error("warm: model must be a string (check small_model / --model)");
+  }
   const configured = preferredModel ?? "ollama-lan/qwen3.8:latest";
-  const picked = await pickClientForModel(configured, env);
+  const picked = await pickClientForModel(configured, env && typeof env === "object" ? env : {});
   const client = picked.client;
   const model = picked.model;
   // P7 M2: warm-up is a provider call — it passes the gateway too.

@@ -1157,50 +1157,115 @@ export function buildProtocolReport(
   };
 }
 
+/* W1-m render bounds: hostile report objects (huge ids/prose,
+ * uncapped rows/lists) rendered multi-MB-to-GB (see
+ * docs/assets/w1m-bench-render-bounds.txt). Identifier 512 / prose
+ * 2,048 / rows 1,000 / list 100 mirror prior W1-m render slices;
+ * truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render
+ * instead of throwing. */
+export const PROTOCOL_RENDER_ID_MAX_CHARS = 512;
+export const PROTOCOL_RENDER_PROSE_MAX_CHARS = 2_048;
+export const PROTOCOL_RENDER_ROWS_MAX = 1_000;
+export const PROTOCOL_RENDER_LIST_MAX = 100;
+const PROTOCOL_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundProtocolRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || PROTOCOL_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function protocolRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+function protocolRenderNum(v: unknown): number { return typeof v === "number" ? v : Number.NaN; }
+function boundProtocolList(items: unknown, label: string, sep = ", "): string {
+  const arr = protocolRenderArr(items);
+  const shown = arr.slice(0, PROTOCOL_RENDER_LIST_MAX).map((x) => boundProtocolRender(x, label, PROTOCOL_RENDER_ID_MAX_CHARS)).join(sep);
+  return arr.length > PROTOCOL_RENDER_LIST_MAX
+    ? `${shown}${sep}+${arr.length - PROTOCOL_RENDER_LIST_MAX} more ${label}(s) omitted in render (${PROTOCOL_RENDER_LIST_MAX}-item cap)`
+    : shown;
+}
+/* Heavy multi-line rows and lists nested inside rows multiply, so
+ * they take tighter caps (PROVISIONAL): 100 heavy rows, nested
+ * lists/taxonomies 50 items x 128 chars. */
+export const PROTOCOL_RENDER_HEAVY_ROWS_MAX = 100;
+export const PROTOCOL_RENDER_NESTED_LIST_MAX = 50;
+export const PROTOCOL_RENDER_NESTED_ID_MAX_CHARS = 128;
+function boundProtocolNestedList(items: unknown, label: string, sep = ", "): string {
+  const arr = protocolRenderArr(items);
+  const shown = arr.slice(0, PROTOCOL_RENDER_NESTED_LIST_MAX)
+    .map((x) => boundProtocolRender(x, label, PROTOCOL_RENDER_NESTED_ID_MAX_CHARS)).join(sep);
+  return arr.length > PROTOCOL_RENDER_NESTED_LIST_MAX
+    ? `${shown}${sep}+${arr.length - PROTOCOL_RENDER_NESTED_LIST_MAX} more ${label}(s) omitted in render (${PROTOCOL_RENDER_NESTED_LIST_MAX}-item cap)`
+    : shown;
+}
+function boundProtocolTaxonomy(tax: unknown, label: string): string {
+  const entries = tax && typeof tax === "object" ? Object.entries(tax as Record<string, unknown>) : [];
+  const shown = entries.slice(0, PROTOCOL_RENDER_NESTED_LIST_MAX)
+    .map(([k, v]) => `${boundProtocolRender(k, label, PROTOCOL_RENDER_NESTED_ID_MAX_CHARS)}=${boundProtocolRender(v, label, PROTOCOL_RENDER_NESTED_ID_MAX_CHARS)}`).join(" ");
+  const out = entries.length > PROTOCOL_RENDER_NESTED_LIST_MAX
+    ? `${shown} +${entries.length - PROTOCOL_RENDER_NESTED_LIST_MAX} more ${label}(s) omitted in render (${PROTOCOL_RENDER_NESTED_LIST_MAX}-item cap)`
+    : shown;
+  return out || "none";
+}
+
 export function formatProtocolReport(report: ProtocolReport): string {
-  const pct = (v: number | null): string => (v === null ? "n/a" : `${(v * 100).toFixed(1)}%`);
+  const r: any = report ?? {};
+  const id = (t: unknown, l: string) => boundProtocolRender(t, l, PROTOCOL_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundProtocolRender(t, l, PROTOCOL_RENDER_PROSE_MAX_CHARS);
+  const pct = (v: unknown): string => (v === null || v === undefined ? "n/a" : `${(protocolRenderNum(v) * 100).toFixed(1)}%`);
   const lines = [
-    `Protocol ${report.runId} · lane ${report.lane} (NOT live) · seed ${report.seed} · manifest ${report.manifestSha.slice(0, 12)}…`,
-    `promotion: REFUSED — ${report.promotionRefusal}`,
+    `Protocol ${id(r.runId, "run id")} · lane ${id(r.lane, "lane")} (NOT live) · seed ${id(r.seed, "seed")} · manifest ${String(r.manifestSha ?? "").slice(0, 12)}…`,
+    `promotion: REFUSED — ${prose(r.promotionRefusal, "promotion refusal")}`,
   ];
-  if (report.unmatchedArms.length) {
-    lines.push(`unmatched models: ${report.unmatchedArms.join(", ")} — scaffold-superiority inference refused`);
+  const unmatchedArms = protocolRenderArr(r.unmatchedArms);
+  if (unmatchedArms.length) {
+    lines.push(`unmatched models: ${boundProtocolList(unmatchedArms, "unmatched model")} — scaffold-superiority inference refused`);
   }
-  for (const a of report.arms) {
-    const tax = Object.entries(a.failureTaxonomy).map(([k, v]) => `${k}=${v}`).join(" ") || "none";
+  const arms = protocolRenderArr(r.arms);
+  for (const a of arms.slice(0, PROTOCOL_RENDER_HEAVY_ROWS_MAX)) {
+    const tax = boundProtocolTaxonomy(a?.failureTaxonomy, "failure class");
     lines.push(
-      `  ${a.arm.padEnd(24)} all-started ${a.verifiedPasses}/${a.started} (${pct(a.allStartedRate)}) · paired-clean ${pct(a.pairedCleanRate)} over ${a.pairedCleanCells} cells · p50 ${a.p50ElapsedMs ?? "n/a"}ms p95 ${a.p95ElapsedMs ?? "n/a"}ms · cost/solve ${a.costPerVerifiedSolveUsd === null ? "unknown" : `$${a.costPerVerifiedSolveUsd.toFixed(4)}`} · failures: ${tax}`,
+      `  ${id(a?.arm, "arm").padEnd(24)} all-started ${id(a?.verifiedPasses, "verified passes")}/${id(a?.started, "started")} (${pct(a?.allStartedRate)}) · paired-clean ${pct(a?.pairedCleanRate)} over ${id(a?.pairedCleanCells, "paired-clean cells")} cells · p50 ${a?.p50ElapsedMs ?? "n/a"}ms p95 ${a?.p95ElapsedMs ?? "n/a"}ms · cost/solve ${a?.costPerVerifiedSolveUsd == null ? "unknown" : `$${protocolRenderNum(a.costPerVerifiedSolveUsd).toFixed(4)}`} · failures: ${tax}`,
     );
-    const infraTax = Object.entries(a.infra.byClass).map(([k, v]) => `${k}=${v}`).join(" ") || "none";
-    const rel = a.reliability;
+    const infraTax = boundProtocolTaxonomy(a?.infra?.byClass, "infra class");
+    const rel: any = a?.reliability ?? {};
     lines.push(
-      `  ${"".padEnd(24)} judgeable ${pct(a.judgeableRate)} over ${a.judgeableAttempts} attempts · infra excluded+reported ${a.infra.attempts} (${pct(a.infra.share)}: ${infraTax}) · pass-all-${rel.k} ${pct(rel.passAllK)} pass-any-${rel.k} ${pct(rel.passAnyK)}${rel.partialTasks ? ` (${rel.partialTasks} partial task(s))` : ""} · rerun-flip ${pct(a.flipRate.rate)} over ${a.flipRate.rerunTasks} rerun task(s)${a.cheatingCells ? ` · CHEATING cells ${a.cheatingCells} (scored fail)` : ""}`,
+      `  ${"".padEnd(24)} judgeable ${pct(a?.judgeableRate)} over ${id(a?.judgeableAttempts, "judgeable attempts")} attempts · infra excluded+reported ${id(a?.infra?.attempts, "infra attempts")} (${pct(a?.infra?.share)}: ${infraTax}) · pass-all-${id(rel.k, "reliability k")} ${pct(rel.passAllK)} pass-any-${id(rel.k, "reliability k")} ${pct(rel.passAnyK)}${rel.partialTasks ? ` (${id(rel.partialTasks, "partial tasks")} partial task(s))` : ""} · rerun-flip ${pct(a?.flipRate?.rate)} over ${id(a?.flipRate?.rerunTasks, "rerun tasks")} rerun task(s)${a?.cheatingCells ? ` · CHEATING cells ${id(a.cheatingCells, "cheating cells")} (scored fail)` : ""}`,
     );
-    const ci = (w: WilsonInterval): string =>
-      w.rate === null ? "n/a" : `${pct(w.rate)} [${pct(w.ciLow)}, ${pct(w.ciHigh)}] n=${w.n}`;
-    const iv = a.interventions;
+    const ci = (w: any): string =>
+      !w || w.rate === null || w.rate === undefined ? "n/a" : `${pct(w.rate)} [${pct(w.ciLow)}, ${pct(w.ciHigh)}] n=${id(w.n, "CI n")}`;
+    const iv: any = a?.interventions ?? {};
     lines.push(
-      `  ${"".padEnd(24)} Wilson 95% CI all-started ${ci(a.allStartedCI)} · judgeable ${ci(a.judgeableCI)} · paired-clean ${ci(a.pairedCleanCI)}`,
+      `  ${"".padEnd(24)} Wilson 95% CI all-started ${ci(a?.allStartedCI)} · judgeable ${ci(a?.judgeableCI)} · paired-clean ${ci(a?.pairedCleanCI)}`,
     );
+    const neverGreen = protocolRenderArr(a?.neverGreenTasks);
     lines.push(
-      `  ${"".padEnd(24)} time-to-green: ${a.greenTasks}/${a.timeToGreen.length} task(s) green · median first-green ${a.medianTimeToGreenMs ?? "n/a"}ms (cumulative ${a.medianCumulativeToGreenMs ?? "n/a"}ms)${a.neverGreenTasks.length ? ` · never green: ${a.neverGreenTasks.join(", ")}` : ""} · interventions ${iv.total === null ? `not fully recorded (recorded ${iv.recordedTotal ?? "none"} over ${iv.recordedRows}/${a.started} rows${iv.invalidRows ? `, ${iv.invalidRows} invalid nulled` : ""})` : `${iv.total} total (${iv.perStartedCell?.toFixed(2)}/cell)`}`,
+      `  ${"".padEnd(24)} time-to-green: ${id(a?.greenTasks, "green tasks")}/${protocolRenderArr(a?.timeToGreen).length} task(s) green · median first-green ${a?.medianTimeToGreenMs ?? "n/a"}ms (cumulative ${a?.medianCumulativeToGreenMs ?? "n/a"}ms)${neverGreen.length ? ` · never green: ${boundProtocolNestedList(neverGreen, "never-green task")}` : ""} · interventions ${iv.total == null ? `not fully recorded (recorded ${iv.recordedTotal ?? "none"} over ${id(iv.recordedRows, "recorded rows")}/${id(a?.started, "started")} rows${iv.invalidRows ? `, ${id(iv.invalidRows, "invalid rows")} invalid nulled` : ""})` : `${id(iv.total, "interventions total")} total (${iv.perStartedCell == null ? "n/a" : protocolRenderNum(iv.perStartedCell).toFixed(2)}/cell)`}`,
     );
-    if (a.costAccounting.mixed) {
+    if (a?.costAccounting?.mixed) {
       lines.push(
-        `  ${"".padEnd(24)} cost accounting MIXED sources — external $${a.costAccounting.external?.toFixed(4) ?? "unknown"} vs harness-self-reported $${a.costAccounting.selfReported?.toFixed(4) ?? "unknown"} (never merged into one total)`,
+        `  ${"".padEnd(24)} cost accounting MIXED sources — external ${a.costAccounting.external == null ? "unknown" : `$${protocolRenderNum(a.costAccounting.external).toFixed(4)}`} vs harness-self-reported ${a.costAccounting.selfReported == null ? "unknown" : `$${protocolRenderNum(a.costAccounting.selfReported).toFixed(4)}`} (never merged into one total)`,
       );
     }
   }
-  if (report.tieBrackets.length) {
+  if (arms.length > PROTOCOL_RENDER_HEAVY_ROWS_MAX) lines.push(`  ${arms.length - PROTOCOL_RENDER_HEAVY_ROWS_MAX} more arm(s) omitted in render (${PROTOCOL_RENDER_HEAVY_ROWS_MAX}-row cap)`);
+  const tieBrackets = protocolRenderArr(r.tieBrackets);
+  if (tieBrackets.length) {
+    const shown = tieBrackets.slice(0, PROTOCOL_RENDER_HEAVY_ROWS_MAX)
+      .map((b: any) => `#${id(b?.rank, "tie rank")} [${boundProtocolNestedList(b?.arms, "tie arm")}]`).join(" · ");
     lines.push(
-      `tie brackets (paired bootstrap, seed ${report.bootstrapSeed}; CI covering 0 = shared rank): ${report.tieBrackets.map((b) => `#${b.rank} [${b.arms.join(", ")}]`).join(" · ")}`,
+      `tie brackets (paired bootstrap, seed ${id(r.bootstrapSeed, "bootstrap seed")}; CI covering 0 = shared rank): ${shown}${tieBrackets.length > PROTOCOL_RENDER_HEAVY_ROWS_MAX ? ` · +${tieBrackets.length - PROTOCOL_RENDER_HEAVY_ROWS_MAX} more tie bracket(s) omitted in render (${PROTOCOL_RENDER_HEAVY_ROWS_MAX}-row cap)` : ""}`,
     );
   }
-  for (const p of report.pairwiseVsReference) {
-    lines.push(`  vs reference ${p.arm}: ${p.bootstrap.verdict} — ${p.bootstrap.reason}`);
+  const pairwise = protocolRenderArr(r.pairwiseVsReference);
+  for (const p of pairwise.slice(0, PROTOCOL_RENDER_HEAVY_ROWS_MAX)) {
+    lines.push(`  vs reference ${id(p?.arm, "reference arm")}: ${id(p?.bootstrap?.verdict, "bootstrap verdict")} — ${prose(p?.bootstrap?.reason, "bootstrap reason")}`);
   }
-  if (report.pairedExclusions.length) {
-    lines.push(`paired-clean exclusions: ${report.pairedExclusions.length} block(s) — ${report.pairedExclusions.map((e) => `${e.taskId}#${e.trial} dirty:${e.dirtyArms.join("+")}`).join("; ")}`);
+  if (pairwise.length > PROTOCOL_RENDER_HEAVY_ROWS_MAX) lines.push(`  ${pairwise.length - PROTOCOL_RENDER_HEAVY_ROWS_MAX} more pairwise comparison(s) omitted in render (${PROTOCOL_RENDER_HEAVY_ROWS_MAX}-row cap)`);
+  const exclusions = protocolRenderArr(r.pairedExclusions);
+  if (exclusions.length) {
+    const shown = exclusions.slice(0, PROTOCOL_RENDER_HEAVY_ROWS_MAX)
+      .map((e: any) => `${id(e?.taskId, "exclusion task")}#${id(e?.trial, "exclusion trial")} dirty:${boundProtocolNestedList(e?.dirtyArms, "dirty arm", "+")}`).join("; ");
+    lines.push(`paired-clean exclusions: ${exclusions.length} block(s) — ${shown}${exclusions.length > PROTOCOL_RENDER_HEAVY_ROWS_MAX ? `; +${exclusions.length - PROTOCOL_RENDER_HEAVY_ROWS_MAX} more exclusion(s) omitted in render (${PROTOCOL_RENDER_HEAVY_ROWS_MAX}-row cap)` : ""}`);
   }
   return lines.join("\n");
 }

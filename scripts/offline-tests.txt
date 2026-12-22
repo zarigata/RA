@@ -459,3 +459,4 @@ ra/tests/diff-render-bounds.test.ts
 ra/tests/prompt-status-render-bounds.test.ts
 ra/tests/report-render-bounds.test.ts
 ra/tests/harness-render-bounds.test.ts
+ra/tests/bench-render-bounds.test.ts

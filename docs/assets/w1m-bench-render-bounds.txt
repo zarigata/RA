@@ -1,0 +1,56 @@
+W1-m bench render bounds — measured proof
+2026-12-22 loop iteration 0216Z. Offline/mocked only, no model calls.
+No visible Board/TUI surface changed (render seams only; normal
+output byte-identical); this measured artifact stands in for
+screenshots, stated honestly.
+
+Audit: the bench report renders named as the residual of the
+harness-render slice — formatParetoReport, formatProtocolReport,
+formatManifestSummary, formatExternalBar,
+formatExternalBarEvaluation, formatHybridSummary,
+formatHybridPlan — echoed ids/prose/lists whole with rows
+uncapped, and every one threw on null. formatExternalBar also
+threw when the rows carried no score-bar/efficiency-bar row
+(scoreBarRow(...)! dereference).
+
+Pre-fix on 7101d5d (measured live; 10K-char fields, 100-1000
+rows/lists per surface):
+  pareto:          20,057,112 chars
+  protocol:     1,270,320,590
+  manifest:        20,145,110
+  externalBar:     THREW (no score-bar row in hostile rows)
+  externalEval:    30,093,323
+  hybridSummary: 1,040,874,488
+  hybridPlan:      50,047,668
+  all seven:       THREW on null
+
+Fix PROVISIONAL (mirrors prior W1-m render slices): identifier
+512, prose 2,048, rows 1,000, list 100; heavy multi-line rows
+(protocol arms/pairwise/exclusions/tie brackets, hybrid metric
+rows) 100 and lists/taxonomies nested inside rows 50 items x 128
+chars, because nested lists multiply (first pass still rendered
+protocol 64M / hybrid summary 65M). Truncation/omission named,
+normal output byte-identical, already-marked text
+un-re-truncated, hostile shapes render instead of throwing.
+Hostile-only honesty fixes: mixed cost accounting with a null
+source printed "$unknown", now "unknown"; null deltaMacro
+printed "undefined", now "n/a"; missing external-bar rows render
+"not reported (null, never zero)" instead of throwing.
+
+Post-fix, same hostile inputs:
+  pareto:           1,215,710 chars
+  protocol:         1,884,741
+  manifest:           132,236
+  externalBar:        750,639
+  externalEval:     6,422,810
+  hybridSummary:    3,537,930
+  hybridPlan:       3,428,481
+  all seven:        render on null/{} (35-670 chars)
+
+Proof: ra/tests/bench-render-bounds.test.ts 6/0 registered in
+scripts/offline-tests.txt (normal shape, hostile bounds +
+omission naming per surface, marked-text, null/hostile shapes);
+negative control on pre-fix HEAD in a clean worktree 1 pass /
+5 fail (only the normal-shape test passes, as expected);
+neighbours pareto+protocol+manifest+external-bar+hybrid 88/0.
+Full-suite numbers in ROADMAP.md (W1-m bench render bounds).

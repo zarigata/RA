@@ -1045,48 +1045,96 @@ export function selectHybridSummary(cwd = RA_ROOT, runsDir?: string): HybridSumm
   return { summary: all[0], skipped: skipped.slice(1) };
 }
 
+/* W1-m render bounds: hostile report objects (huge ids/prose,
+ * uncapped rows/lists) rendered multi-MB-to-GB (see
+ * docs/assets/w1m-bench-render-bounds.txt). Identifier 512 / prose
+ * 2,048 / rows 1,000 / list 100 mirror prior W1-m render slices;
+ * truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render
+ * instead of throwing. */
+export const HYBRID_RENDER_ID_MAX_CHARS = 512;
+export const HYBRID_RENDER_PROSE_MAX_CHARS = 2_048;
+export const HYBRID_RENDER_ROWS_MAX = 1_000;
+export const HYBRID_RENDER_LIST_MAX = 100;
+const HYBRID_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundHybridRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || HYBRID_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function hybridRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+function hybridRenderNum(v: unknown): number { return typeof v === "number" ? v : Number.NaN; }
+function boundHybridList(items: unknown, label: string, sep = ", "): string {
+  const arr = hybridRenderArr(items);
+  const shown = arr.slice(0, HYBRID_RENDER_LIST_MAX).map((x) => boundHybridRender(x, label, HYBRID_RENDER_ID_MAX_CHARS)).join(sep);
+  return arr.length > HYBRID_RENDER_LIST_MAX
+    ? `${shown}${sep}+${arr.length - HYBRID_RENDER_LIST_MAX} more ${label}(s) omitted in render (${HYBRID_RENDER_LIST_MAX}-item cap)`
+    : shown;
+}
+
+/* Heavy metric rows (each repeats in the cell-errors pass) take a
+ * tighter row cap and nested cell-error lists 50 x 128 chars
+ * (PROVISIONAL), so nested lists cannot multiply the render. */
+export const HYBRID_RENDER_HEAVY_ROWS_MAX = 100;
+export const HYBRID_RENDER_NESTED_LIST_MAX = 50;
+export const HYBRID_RENDER_NESTED_ID_MAX_CHARS = 128;
+
 export function formatHybridSummary(summary: HybridSummary): string {
+  const s: any = summary ?? {};
+  const id = (t: unknown, l: string) => boundHybridRender(t, l, HYBRID_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundHybridRender(t, l, HYBRID_RENDER_PROSE_MAX_CHARS);
+  const seedTaskIds = hybridRenderArr(s.seedTaskIds);
+  const evalTaskIds = hybridRenderArr(s.evalTaskIds);
+  const controls = hybridRenderArr(s.controls);
+  const metrics = hybridRenderArr(s.metrics);
   const lines: string[] = [];
-  lines.push(`Hybrid bench (§18) — ${summary.lane} lane · suite ${summary.suite} · local ${summary.localModel} · cloud ${summary.cloudModel} · ${summary.runId}`);
-  if (summary.localEndpointClass === "local") {
+  lines.push(`Hybrid bench (§18) — ${id(s.lane, "lane")} lane · suite ${id(s.suite, "suite")} · local ${id(s.localModel, "local model")} · cloud ${id(s.cloudModel, "cloud model")} · ${id(s.runId, "run id")}`);
+  if (s.localEndpointClass === "local") {
     lines.push(`endpoint class: local model designated local-class-via-gateway (self-hosted behind a remote gateway — not true-local; bytes leave the machine to the operator's gateway)`);
-  } else if (summary.localEndpointClass === "external") {
+  } else if (s.localEndpointClass === "external") {
     lines.push(`endpoint class: local model designated external`);
   }
-  lines.push(`held-out split: ${summary.seedTaskIds.length} seed tasks (experience seeding only) · ${summary.evalTaskIds.length} eval tasks · controls ${summary.controls.filter((c) => c.ok).length}/${summary.controls.length} ok`);
-  if (summary.partial) {
-    lines.push(`PARTIAL: ${summary.completedCells ?? 0}/${summary.totalCells ?? "?"} eval cells checkpointed (${summary.completedSeedCells ?? 0}/${summary.seedTaskIds.length} seed) — metrics cover completed cells only, never a full measurement`);
-    lines.push(`resume: ra bench hybrid run --resume ${summary.runId}${summary.lane === "live" ? " --live" : ""}`);
+  lines.push(`held-out split: ${seedTaskIds.length} seed tasks (experience seeding only) · ${evalTaskIds.length} eval tasks · controls ${controls.filter((c: any) => c?.ok).length}/${controls.length} ok`);
+  if (s.partial) {
+    lines.push(`PARTIAL: ${id(s.completedCells ?? 0, "completed cells")}/${id(s.totalCells ?? "?", "total cells")} eval cells checkpointed (${id(s.completedSeedCells ?? 0, "completed seed cells")}/${seedTaskIds.length} seed) — metrics cover completed cells only, never a full measurement`);
+    lines.push(`resume: ra bench hybrid run --resume ${id(s.runId, "run id")}${s.lane === "live" ? " --live" : ""}`);
   }
-  if (summary.resumed) lines.push(`completed via --resume after an interruption (checkpointed cells not re-run)`);
+  if (s.resumed) lines.push(`completed via --resume after an interruption (checkpointed cells not re-run)`);
   lines.push("");
   lines.push("arm | verified | local-only | cloud-assisted | local-exec share | cloud calls/done | cloud tok/done | cost/done | mean wall | retries | regressions | memory useful | repeat resolved | ctx util");
-  for (const m of summary.metrics) {
+  for (const m of metrics.slice(0, HYBRID_RENDER_HEAVY_ROWS_MAX)) {
     lines.push([
-      m.arm,
-      m.verifiedCompletionRate.toFixed(3),
-      m.localOnlyCompletion.toFixed(3),
-      m.cloudAssistedCompletion.toFixed(3),
-      m.localExecutionShare.toFixed(3),
-      m.cloudCallsPerCompleted?.toFixed(2) ?? "—",
-      m.cloudTokensPerCompleted != null ? Math.round(m.cloudTokensPerCompleted).toLocaleString() : "—",
-      m.costPerCompletedUsd != null ? `$${m.costPerCompletedUsd.toFixed(4)}` : "—",
-      `${Math.round(m.meanWallMs)}ms`,
-      String(m.totalRetries),
-      String(m.regressions),
-      m.memoryUsefulness != null ? m.memoryUsefulness.toFixed(3) : "n/a",
-      m.repeatedProblemResolution != null ? m.repeatedProblemResolution.toFixed(3) : "n/a",
-      m.meanContextUtilization.toFixed(3),
+      id(m?.arm, "arm"),
+      hybridRenderNum(m?.verifiedCompletionRate).toFixed(3),
+      hybridRenderNum(m?.localOnlyCompletion).toFixed(3),
+      hybridRenderNum(m?.cloudAssistedCompletion).toFixed(3),
+      hybridRenderNum(m?.localExecutionShare).toFixed(3),
+      m?.cloudCallsPerCompleted == null ? "—" : hybridRenderNum(m.cloudCallsPerCompleted).toFixed(2),
+      m?.cloudTokensPerCompleted == null ? "—" : Math.round(hybridRenderNum(m.cloudTokensPerCompleted)).toLocaleString(),
+      m?.costPerCompletedUsd == null ? "—" : `$${hybridRenderNum(m.costPerCompletedUsd).toFixed(4)}`,
+      `${Math.round(hybridRenderNum(m?.meanWallMs))}ms`,
+      id(m?.totalRetries, "total retries"),
+      id(m?.regressions, "regressions"),
+      m?.memoryUsefulness == null ? "n/a" : hybridRenderNum(m.memoryUsefulness).toFixed(3),
+      m?.repeatedProblemResolution == null ? "n/a" : hybridRenderNum(m.repeatedProblemResolution).toFixed(3),
+      hybridRenderNum(m?.meanContextUtilization).toFixed(3),
     ].join(" | "));
   }
-  for (const m of summary.metrics) {
-    const classes = Object.entries(m.cellErrors);
+  if (metrics.length > HYBRID_RENDER_HEAVY_ROWS_MAX) lines.push(`${metrics.length - HYBRID_RENDER_HEAVY_ROWS_MAX} more metric row(s) omitted in render (${HYBRID_RENDER_HEAVY_ROWS_MAX}-row cap)`);
+  for (const m of metrics.slice(0, HYBRID_RENDER_HEAVY_ROWS_MAX)) {
+    const classes = m?.cellErrors && typeof m.cellErrors === "object" ? Object.entries(m.cellErrors) : [];
     if (classes.length) {
-      lines.push(`cell errors ${m.arm}: ${classes.map(([c, n]) => `${c}×${n}`).join(" · ")} — first: ${m.firstCellError ?? ""}`);
+      const shown = classes.slice(0, HYBRID_RENDER_NESTED_LIST_MAX)
+        .map(([c, n]) => `${boundHybridRender(c, "cell error class", HYBRID_RENDER_NESTED_ID_MAX_CHARS)}×${boundHybridRender(n, "cell error count", HYBRID_RENDER_NESTED_ID_MAX_CHARS)}`).join(" · ");
+      const more = classes.length > HYBRID_RENDER_NESTED_LIST_MAX
+        ? ` · +${classes.length - HYBRID_RENDER_NESTED_LIST_MAX} more cell error class(es) omitted in render (${HYBRID_RENDER_NESTED_LIST_MAX}-item cap)` : "";
+      lines.push(`cell errors ${id(m?.arm, "arm")}: ${shown}${more} — first: ${prose(m?.firstCellError ?? "", "first cell error")}`);
     }
   }
   lines.push("");
-  for (const h of summary.honesty) lines.push(`honesty: ${h}`);
+  const honesty = hybridRenderArr(s.honesty);
+  for (const h of honesty.slice(0, HYBRID_RENDER_ROWS_MAX)) lines.push(`honesty: ${prose(h, "honesty note")}`);
+  if (honesty.length > HYBRID_RENDER_ROWS_MAX) lines.push(`${honesty.length - HYBRID_RENDER_ROWS_MAX} more honesty note(s) omitted in render (${HYBRID_RENDER_ROWS_MAX}-row cap)`);
   return lines.join("\n");
 }
 
@@ -1292,13 +1340,19 @@ export function buildHybridPlan(suite: BenchSuite | "all" = "all", cwd = RA_ROOT
 }
 
 export function formatHybridPlan(plan: HybridPlan): string {
+  const p: any = plan ?? {};
+  const id = (t: unknown, l: string) => boundHybridRender(t, l, HYBRID_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundHybridRender(t, l, HYBRID_RENDER_PROSE_MAX_CHARS);
+  const evalTaskIds = hybridRenderArr(p.evalTaskIds);
+  const arms = hybridRenderArr(p.arms);
   const lines = [
-    `Hybrid bench plan (§18) — suite ${plan.suite}: ${plan.cells} cells (4 arms × ${plan.evalTaskIds.length} eval tasks), est ~${plan.estTokensPerArm.toLocaleString()} tokens/arm`,
-    `held-out split: seed [${plan.seedTaskIds.join(", ")}]`,
-    `eval: [${plan.evalTaskIds.join(", ")}]`,
+    `Hybrid bench plan (§18) — suite ${id(p.suite, "suite")}: ${id(p.cells, "cells")} cells (4 arms × ${evalTaskIds.length} eval tasks), est ~${hybridRenderNum(p.estTokensPerArm).toLocaleString()} tokens/arm`,
+    `held-out split: seed [${boundHybridList(p.seedTaskIds, "seed task")}]`,
+    `eval: [${boundHybridList(evalTaskIds, "eval task")}]`,
     "arms:",
-    ...plan.arms.map((a) => `  ${a.arm}: mode=${a.mode} memory=${a.memoryEnabled ? "on" : "off"} — ${a.description}`),
-    plan.note,
+    ...arms.slice(0, HYBRID_RENDER_ROWS_MAX).map((a: any) => `  ${id(a?.arm, "arm")}: mode=${id(a?.mode, "arm mode")} memory=${a?.memoryEnabled ? "on" : "off"} — ${prose(a?.description, "arm description")}`),
+    ...(arms.length > HYBRID_RENDER_ROWS_MAX ? [`  ${arms.length - HYBRID_RENDER_ROWS_MAX} more arm(s) omitted in render (${HYBRID_RENDER_ROWS_MAX}-row cap)`] : []),
+    prose(p.note, "plan note"),
     "recorded: ra bench hybrid run --suite all",
     "live (captain): ra bench hybrid run --suite all --live --local-model <local-id> --cloud-model <cloud-id> [--local-endpoint-class local|external]",
     "  --local-endpoint-class local designates a self-hosted model behind a remote gateway as local-class (labelled local-class-via-gateway, never true-local); default is URL-derived",

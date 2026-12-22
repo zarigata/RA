@@ -467,13 +467,49 @@ export function dryRunHeadless(taskText: string, opts: BuildManifestOptions): He
   };
 }
 
+/* W1-m render bounds: hostile report objects (huge ids/prose,
+ * uncapped rows/lists) rendered multi-MB-to-GB (see
+ * docs/assets/w1m-bench-render-bounds.txt). Identifier 512 / prose
+ * 2,048 / rows 1,000 / list 100 mirror prior W1-m render slices;
+ * truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render
+ * instead of throwing. */
+export const MANIFEST_RENDER_ID_MAX_CHARS = 512;
+export const MANIFEST_RENDER_PROSE_MAX_CHARS = 2_048;
+export const MANIFEST_RENDER_ROWS_MAX = 1_000;
+export const MANIFEST_RENDER_LIST_MAX = 100;
+const MANIFEST_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundManifestRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || MANIFEST_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function manifestRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+function manifestRenderNum(v: unknown): number { return typeof v === "number" ? v : Number.NaN; }
+function boundManifestList(items: unknown, label: string, sep = ", "): string {
+  const arr = manifestRenderArr(items);
+  const shown = arr.slice(0, MANIFEST_RENDER_LIST_MAX).map((x) => boundManifestRender(x, label, MANIFEST_RENDER_ID_MAX_CHARS)).join(sep);
+  return arr.length > MANIFEST_RENDER_LIST_MAX
+    ? `${shown}${sep}+${arr.length - MANIFEST_RENDER_LIST_MAX} more ${label}(s) omitted in render (${MANIFEST_RENDER_LIST_MAX}-item cap)`
+    : shown;
+}
+
 export function formatManifestSummary(m: CommunityManifest): string {
+  const x: any = m ?? {};
+  const id = (t: unknown, l: string) => boundManifestRender(t, l, MANIFEST_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundManifestRender(t, l, MANIFEST_RENDER_PROSE_MAX_CHARS);
+  const envEntries = x.env && typeof x.env === "object" ? Object.entries(x.env) : [];
+  const envShown = envEntries.slice(0, MANIFEST_RENDER_LIST_MAX)
+    .map(([k, v]) => `${id(k, "env placeholder name")}=${id(v, "env placeholder value")}`).join(" ");
+  const envLine = envEntries.length > MANIFEST_RENDER_LIST_MAX
+    ? `${envShown} +${envEntries.length - MANIFEST_RENDER_LIST_MAX} more env placeholder(s) omitted in render (${MANIFEST_RENDER_LIST_MAX}-item cap)`
+    : envShown;
   return [
-    `community manifest: ${m.name} ${m.version} · wire_api ${m.wire_api} · key_env ${m.key_env}`,
-    `install: ${m.install.kind} · artifact ${m.install.artifact ?? "none"} · sha256 ${m.install.sha256 ?? "null (UNPINNED PROVISIONAL)"}`,
-    `env placeholders: ${Object.entries(m.env).map(([k, v]) => `${k}=${v}`).join(" ")}`,
-    `run: ${m.run_command}`,
-    `version: ${m.version_command} · trajectory: ${m.trajectory.format} (${m.trajectory.schema_version}) -> ${m.trajectory.path}`,
-    `readiness: submission ${m.readiness.submission} · live run ${m.readiness.live_run} — readiness only, nothing submitted, no model called`,
+    `community manifest: ${id(x.name, "manifest name")} ${id(x.version, "manifest version")} · wire_api ${id(x.wire_api, "wire_api")} · key_env ${id(x.key_env, "key_env")}`,
+    `install: ${id(x.install?.kind, "install kind")} · artifact ${x.install?.artifact == null ? "none" : id(x.install.artifact, "install artifact")} · sha256 ${x.install?.sha256 == null ? "null (UNPINNED PROVISIONAL)" : id(x.install.sha256, "install sha256")}`,
+    `env placeholders: ${envLine}`,
+    `run: ${prose(x.run_command, "run command")}`,
+    `version: ${prose(x.version_command, "version command")} · trajectory: ${id(x.trajectory?.format, "trajectory format")} (${id(x.trajectory?.schema_version, "trajectory schema version")}) -> ${prose(x.trajectory?.path, "trajectory path")}`,
+    `readiness: submission ${id(x.readiness?.submission, "submission readiness")} · live run ${id(x.readiness?.live_run, "live-run readiness")} — readiness only, nothing submitted, no model called`,
   ].join("\n");
 }

@@ -133,16 +133,43 @@ export function efficiencyBarRow(bar: ExternalBar = QWEN4_BAR): ExternalBarRow {
   return bar.rows.find((r) => r.role === "efficiency-bar")!;
 }
 
+/* W1-m render bounds: hostile report objects (huge ids/prose,
+ * uncapped rows/lists) rendered multi-MB-to-GB (see
+ * docs/assets/w1m-bench-render-bounds.txt). Identifier 512 / prose
+ * 2,048 / rows 1,000 / list 100 mirror prior W1-m render slices;
+ * truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render
+ * instead of throwing. */
+export const EXTERNAL_BAR_RENDER_ID_MAX_CHARS = 512;
+export const EXTERNAL_BAR_RENDER_PROSE_MAX_CHARS = 2_048;
+export const EXTERNAL_BAR_RENDER_ROWS_MAX = 1_000;
+export const EXTERNAL_BAR_RENDER_LIST_MAX = 100;
+const EXTERNAL_BAR_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundExternalBarRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || EXTERNAL_BAR_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function externalBarRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+function externalBarRenderNum(v: unknown): number { return typeof v === "number" ? v : Number.NaN; }
+function boundExternalBarList(items: unknown, label: string, sep = ", "): string {
+  const arr = externalBarRenderArr(items);
+  const shown = arr.slice(0, EXTERNAL_BAR_RENDER_LIST_MAX).map((x) => boundExternalBarRender(x, label, EXTERNAL_BAR_RENDER_ID_MAX_CHARS)).join(sep);
+  return arr.length > EXTERNAL_BAR_RENDER_LIST_MAX
+    ? `${shown}${sep}+${arr.length - EXTERNAL_BAR_RENDER_LIST_MAX} more ${label}(s) omitted in render (${EXTERNAL_BAR_RENDER_LIST_MAX}-item cap)`
+    : shown;
+}
+
 function fmtRate(v: number | null): string {
-  return v === null ? "not reported (null, never zero)" : v.toFixed(3);
+  return v === null || v === undefined ? "not reported (null, never zero)" : externalBarRenderNum(v).toFixed(3);
 }
 
 function fmtCost(v: number | null): string {
-  return v === null ? "cost not reported (null, never zero)" : `$${v.toFixed(3)}`;
+  return v === null || v === undefined ? "cost not reported (null, never zero)" : `$${externalBarRenderNum(v).toFixed(3)}`;
 }
 
 function fmtTokens(v: number | null): string {
-  return v === null ? "tokens not reported" : `${(v / 1_000_000).toFixed(1)}M tok`;
+  return v === null || v === undefined ? "tokens not reported" : `${(externalBarRenderNum(v) / 1_000_000).toFixed(1)}M tok`;
 }
 
 /**
@@ -150,20 +177,27 @@ function fmtTokens(v: number | null): string {
  * row line, and the footer — no number is ever printed bare.
  */
 export function formatExternalBar(bar: ExternalBar = qwen4ExternalBar()): string {
+  const b: any = bar ?? {};
+  const id = (t: unknown, l: string) => boundExternalBarRender(t, l, EXTERNAL_BAR_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundExternalBarRender(t, l, EXTERNAL_BAR_RENDER_PROSE_MAX_CHARS);
+  const rows = externalBarRenderArr(b.rows);
   const lines: string[] = [
     `Qwen4 external bar — ${EXTERNAL_LABEL}`,
-    `source: ${bar.source.board} (${bar.source.url}), data generated ${bar.source.dataGenerated} — ${EXTERNAL_LABEL}`,
-    `model: ${bar.model.boardVariant}, effort ${bar.model.effort}; ${bar.method.benchmarks.join(" + ")} via ${bar.method.runner}, ${bar.method.attemptsPerTask} attempts/task, ${bar.method.metric}; cost ${bar.method.costAccounting}`,
+    `source: ${prose(b.source?.board, "source board")} (${prose(b.source?.url, "source url")}), data generated ${id(b.source?.dataGenerated, "data generated")} — ${EXTERNAL_LABEL}`,
+    `model: ${id(b.model?.boardVariant, "board variant")}, effort ${id(b.model?.effort, "effort")}; ${boundExternalBarList(b.method?.benchmarks, "benchmark", " + ")} via ${prose(b.method?.runner, "runner")}, ${id(b.method?.attemptsPerTask, "attempts per task")} attempts/task, ${prose(b.method?.metric, "metric")}; cost ${prose(b.method?.costAccounting, "cost accounting")}`,
   ];
-  for (const r of bar.rows) {
-    const tag = r.role === "context" ? "context" : r.role;
+  for (const r of rows.slice(0, EXTERNAL_BAR_RENDER_ROWS_MAX)) {
+    const tag = r?.role === "context" ? "context" : id(r?.role, "row role");
     lines.push(
-      `  ${r.harness} [${tag}]: macro ${fmtRate(r.macroResolve)} · ${fmtCost(r.costUsdReported)} · ${fmtTokens(r.tokensReported)} · pass-all-3 ${fmtRate(r.passAll3)} — ${EXTERNAL_LABEL}`,
+      `  ${id(r?.harness, "harness")} [${tag}]: macro ${fmtRate(r?.macroResolve)} · ${fmtCost(r?.costUsdReported)} · ${fmtTokens(r?.tokensReported)} · pass-all-3 ${fmtRate(r?.passAll3)} — ${EXTERNAL_LABEL}`,
     );
   }
+  if (rows.length > EXTERNAL_BAR_RENDER_ROWS_MAX) lines.push(`  ${rows.length - EXTERNAL_BAR_RENDER_ROWS_MAX} more row(s) omitted in render (${EXTERNAL_BAR_RENDER_ROWS_MAX}-row cap)`);
+  const scoreRow = rows.find((r: any) => r?.role === "score-bar");
+  const effRow = rows.find((r: any) => r?.role === "efficiency-bar");
   lines.push(
-    `target: match/beat ${bar.scoreBarHarness} macro ${fmtRate(scoreBarRow(bar).macroResolve)} (${EXTERNAL_LABEL}); ` +
-    `efficiency bar ${bar.efficiencyBarHarness} ${fmtCost(efficiencyBarRow(bar).costUsdReported)} (${EXTERNAL_LABEL}). ` +
+    `target: match/beat ${id(b.scoreBarHarness, "score-bar harness")} macro ${fmtRate(scoreRow?.macroResolve ?? null)} (${EXTERNAL_LABEL}); ` +
+    `efficiency bar ${id(b.efficiencyBarHarness, "efficiency-bar harness")} ${fmtCost(effRow?.costUsdReported ?? null)} (${EXTERNAL_LABEL}). ` +
     `Live attempt gated on director budget; suite-equivalence is declared, not verified.`,
   );
   return lines.join("\n");
@@ -432,20 +466,29 @@ export function evaluateExternalBar(input: unknown, bar: ExternalBar = QWEN4_BAR
 
 /** Human-readable evaluation; external label rides every bar number. */
 export function formatExternalBarEvaluation(ev: ExternalBarEvaluation): string {
+  const e: any = ev ?? {};
+  const id = (t: unknown, l: string) => boundExternalBarRender(t, l, EXTERNAL_BAR_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundExternalBarRender(t, l, EXTERNAL_BAR_RENDER_PROSE_MAX_CHARS);
   const lines: string[] = [
-    `external-bar verdict: ${ev.verdict} (vs ${ev.scoreBar.harness} macro ${fmtRate(ev.scoreBar.macroResolve)} — ${EXTERNAL_LABEL})`,
+    `external-bar verdict: ${id(e.verdict, "verdict")} (vs ${id(e.scoreBar?.harness, "score-bar harness")} macro ${fmtRate(e.scoreBar?.macroResolve)} — ${EXTERNAL_LABEL})`,
   ];
-  if (ev.comparable) {
+  if (e.comparable) {
     lines.push(
-      `candidate macro ${fmtRate(ev.candidate.macroResolve)} (live, ${ev.candidate.model}, effort ${ev.candidate.effort}, ${ev.candidate.taskCount} tasks × ${ev.candidate.attemptsPerTask}) delta ${ev.deltaMacro !== null && ev.deltaMacro >= 0 ? "+" : ""}${ev.deltaMacro?.toFixed(3)} vs bar (${EXTERNAL_LABEL})`,
+      `candidate macro ${fmtRate(e.candidate?.macroResolve)} (live, ${id(e.candidate?.model, "candidate model")}, effort ${id(e.candidate?.effort, "candidate effort")}, ${id(e.candidate?.taskCount, "task count")} tasks × ${id(e.candidate?.attemptsPerTask, "attempts per task")}) delta ${e.deltaMacro !== null && e.deltaMacro !== undefined && externalBarRenderNum(e.deltaMacro) >= 0 ? "+" : ""}${e.deltaMacro == null ? "n/a" : externalBarRenderNum(e.deltaMacro).toFixed(3)} vs bar (${EXTERNAL_LABEL})`,
     );
   }
-  for (const r of ev.reasons) lines.push(`  not-comparable: ${r}`);
+  const reasons = externalBarRenderArr(e.reasons);
+  for (const r of reasons.slice(0, EXTERNAL_BAR_RENDER_ROWS_MAX)) lines.push(`  not-comparable: ${prose(r, "not-comparable reason")}`);
+  if (reasons.length > EXTERNAL_BAR_RENDER_ROWS_MAX) lines.push(`  ${reasons.length - EXTERNAL_BAR_RENDER_ROWS_MAX} more not-comparable reason(s) omitted in render (${EXTERNAL_BAR_RENDER_ROWS_MAX}-row cap)`);
   lines.push(
-    `efficiency: ${ev.efficiency.verdict} (candidate ${fmtCost(ev.efficiency.candidateCostUsd)} vs ${ev.efficiency.barHarness} ${fmtCost(ev.efficiency.barCostUsd)} — ${EXTERNAL_LABEL})`,
+    `efficiency: ${id(e.efficiency?.verdict, "efficiency verdict")} (candidate ${fmtCost(e.efficiency?.candidateCostUsd)} vs ${id(e.efficiency?.barHarness, "efficiency-bar harness")} ${fmtCost(e.efficiency?.barCostUsd)} — ${EXTERNAL_LABEL})`,
   );
-  for (const r of ev.efficiency.reasons) lines.push(`  efficiency: ${r}`);
-  for (const n of ev.notes) lines.push(`  note: ${n}`);
-  lines.push(`provenance: ${ev.provenance} — ${EXTERNAL_LABEL}`);
+  const effReasons = externalBarRenderArr(e.efficiency?.reasons);
+  for (const r of effReasons.slice(0, EXTERNAL_BAR_RENDER_ROWS_MAX)) lines.push(`  efficiency: ${prose(r, "efficiency reason")}`);
+  if (effReasons.length > EXTERNAL_BAR_RENDER_ROWS_MAX) lines.push(`  ${effReasons.length - EXTERNAL_BAR_RENDER_ROWS_MAX} more efficiency reason(s) omitted in render (${EXTERNAL_BAR_RENDER_ROWS_MAX}-row cap)`);
+  const notes = externalBarRenderArr(e.notes);
+  for (const n of notes.slice(0, EXTERNAL_BAR_RENDER_ROWS_MAX)) lines.push(`  note: ${prose(n, "note")}`);
+  if (notes.length > EXTERNAL_BAR_RENDER_ROWS_MAX) lines.push(`  ${notes.length - EXTERNAL_BAR_RENDER_ROWS_MAX} more note(s) omitted in render (${EXTERNAL_BAR_RENDER_ROWS_MAX}-row cap)`);
+  lines.push(`provenance: ${prose(e.provenance, "provenance")} — ${EXTERNAL_LABEL}`);
   return lines.join("\n");
 }

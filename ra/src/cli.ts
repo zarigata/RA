@@ -3523,7 +3523,7 @@ if (args[0] === "demo") {
   const { join } = await import("node:path");
   const { tmpdir } = await import("node:os");
   const cwd = mkdtempSync(join(tmpdir(), "ra-demo-"));
-  console.log(`${APP_NAME} demo → ${cwd}`);
+  console.log(`${APP_NAME} demo → ${boundCliText(cwd, "cwd", "demo", CLI_PROSE_MAX)}`);
   const { runFullDevTask } = await import("../../anubis/src/runner.ts");
   const result = await runFullDevTask("write a hello world function in one file", {
     root: ANUBIS_HOME,

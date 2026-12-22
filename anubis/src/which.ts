@@ -6,9 +6,10 @@ import { profileNotableRegex } from "./ping.ts";
 import { capRenderField, capRenderList } from "./truncate.ts";
 
 export async function formatRaWhich(
-  env: Record<string, string | undefined>,
+  envIn: Record<string, string | undefined>,
   configured?: { small_model?: string; model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
 ): Promise<string> {
+  const env = envIn && typeof envIn === "object" ? envIn : {};
   try {
     const small = await pickOllamaEndpoint(env);
     const host = hostTag(small.baseURL, small.kind);

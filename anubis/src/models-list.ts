@@ -6,9 +6,11 @@ import { BRAND } from "../../ra/src/brand.ts";
 import { capRenderField, capRenderList } from "./truncate.ts";
 
 export async function formatRaModels(
-  cfg: { model?: string; small_model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
-  env: Record<string, string | undefined>,
+  cfgIn: { model?: string; small_model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
+  envIn: Record<string, string | undefined>,
 ): Promise<string> {
+  const cfg = cfgIn && typeof cfgIn === "object" ? cfgIn : {};
+  const env = envIn && typeof envIn === "object" ? envIn : {};
   // W1-m delegated render bounds (PROVISIONAL): config/provider
   // model ids, notables rows and probe errors echoed whole; cap
   // 512 id / 2,048 prose, rows 10/100 with named omission, normal

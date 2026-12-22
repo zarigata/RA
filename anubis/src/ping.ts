@@ -17,17 +17,26 @@ export interface PingResult {
 }
 
 /** Notable-model regex derived from the configured profile models + gemma fallback. */
+/* W1-m bounds (PROVISIONAL): hostile config model ids / provider
+ * model keys built an unbounded regex (proven: 100k-char model ->
+ * 100,006-char source; 5,000 keys -> 562,785). Family tokens cap
+ * at 128 chars, token count at 100; real model families are far
+ * under both, so normal matching is byte-identical. */
+export const NOTABLE_TOKEN_MAX_CHARS = 128;
+export const NOTABLE_TOKENS_MAX = 100;
+
 export function notableRegex(...configuredModels: Array<string | undefined>): RegExp {
   const tokens = new Set(["gemma"]);
   for (const m of configuredModels) {
-    if (!m) continue;
+    if (typeof m !== "string" || !m) continue;
+    if (tokens.size >= NOTABLE_TOKENS_MAX) break;
     const bare = m.includes("/") ? m.split("/").pop()! : m;
-    const family = bare.split(":")[0]!;
+    const family = bare.split(":")[0]!.slice(0, NOTABLE_TOKEN_MAX_CHARS);
     if (!family) continue;
     tokens.add(family);
     // Coarse family for compound names: "qwen3-coder-30b-a3b-…" → "qwen3-coder"
     const parts = family.split("-");
-    if (parts.length > 1) tokens.add(parts.slice(0, 2).join("-"));
+    if (parts.length > 1 && tokens.size < NOTABLE_TOKENS_MAX) tokens.add(parts.slice(0, 2).join("-"));
   }
   const pattern = [...tokens].map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   return new RegExp(pattern, "i");
@@ -37,7 +46,8 @@ export function notableRegex(...configuredModels: Array<string | undefined>): Re
 export function profileNotableRegex(
   cfg?: { small_model?: string; model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
 ): RegExp {
-  const lanModels = Object.keys(cfg?.provider?.["ollama-lan"]?.models ?? {});
+  const models = cfg?.provider?.["ollama-lan"]?.models;
+  const lanModels = models && typeof models === "object" && !Array.isArray(models) ? Object.keys(models) : [];
   return notableRegex(cfg?.small_model, cfg?.model, ...lanModels);
 }
 
@@ -79,9 +89,11 @@ export async function pingCloud(baseURL: string, apiKey: string, timeoutMs = 500
   }
 }
 
-export async function pingAll(env: Record<string, string | undefined>, configured?: { small_model?: string; model?: string; provider?: Record<string, { models?: Record<string, unknown> }> }): Promise<PingResult[]> {
-  const lan = env.OLLAMA_LAN_URL ?? "http://localhost:11434";
-  const local = env.OLLAMA_LOCAL_URL ?? "http://localhost:11434";
+export async function pingAll(envIn: Record<string, string | undefined>, configured?: { small_model?: string; model?: string; provider?: Record<string, { models?: Record<string, unknown> }> }): Promise<PingResult[]> {
+  const env = envIn && typeof envIn === "object" ? envIn : {};
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+  const lan = str(env.OLLAMA_LAN_URL) ?? "http://localhost:11434";
+  const local = str(env.OLLAMA_LOCAL_URL) ?? "http://localhost:11434";
   const notable = profileNotableRegex(configured);
   const lanTag = lanTagOf(lan);
   const out: PingResult[] = [
@@ -91,7 +103,7 @@ export async function pingAll(env: Record<string, string | undefined>, configure
     out.push(await pingUrl("local", local, 3000, notable));
   }
   if (env.OLLAMA_API_KEY) {
-    out.push(await pingCloud(env.OLLAMA_BASE_URL ?? "https://ollama.com/v1", env.OLLAMA_API_KEY));
+    out.push(await pingCloud(str(env.OLLAMA_BASE_URL) ?? "https://ollama.com/v1", env.OLLAMA_API_KEY));
   }
   if (env.ANTHROPIC_API_KEY) {
     out.push(await pingAnthropic(env, configured?.provider));

@@ -4462,6 +4462,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     no screenshots. Residual: next W1-m audit surface (remaining
     delegated renders e.g. completions/selfcheck/demo result
     text); CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: completions/selfcheck/demo render bounds**
+    (**DONE 2026-12-22 loop iteration 1716Z**): audit found
+    completions static scripts, selfcheck delegates (pings/which/
+    lanes/models/last-run lines) and cli verify-line renders
+    already bounded — pinned as evidence. Genuinely unbounded:
+    verifyLastRun error/path echoes + uncapped file rows (proven
+    520,645,091 chars) + hostile-shape throws, formatSelfcheck/
+    models/which/pingAll cfg+env shape throws, notableRegex
+    hostile config regex (100,006 / 562,785-char sources), cli
+    demo cwd echo. Fix PROVISIONAL prose 2,048 / rows 100 /
+    notable token 128x100; truncation/omission named, omitted
+    files ok=false (not verified), normal output byte-identical,
+    result/--json data whole. Proof: +6 tests
+    ra/tests/cli-completions-selfcheck-demo-render-bounds.test.ts
+    registered offline (hostile 100k, normal byte-identical pins,
+    spawned completions/selfcheck, demo wiring negative control,
+    already-bounded evidence); scoped new+verify+ping 15/0; full
+    ra temp-HOME chunk0 3,899 pass/2 skip/2 fail + chunk1 2,248
+    pass/1 fail = 6,147/3 raw (pack-inventory temp-HOME x2 +
+    brand-inventory drift, regen applied; solo reruns 19/0);
+    anubis 524 pass/5 skip/0 fail; measured proof
+    `docs/assets/w1m-cli-completions-selfcheck-demo-render-bounds.txt`.
+    No visible surface changed (caps only bite hostile sizes),
+    no screenshots. Residual: next W1-m audit surface (remaining
+    delegated renders e.g. again/history/result text);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

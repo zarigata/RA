@@ -8,9 +8,13 @@ import { loadLastRun, formatLaneLine, formatPreferLine } from "./last-run.ts";
 import { BRAND } from "../../ra/src/brand.ts";
 
 export async function formatSelfcheck(
-  cfg: { model?: string; small_model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
-  env: Record<string, string | undefined>,
+  cfgIn: { model?: string; small_model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
+  envIn: Record<string, string | undefined>,
 ): Promise<{ ok: boolean; text: string }> {
+  // W1-m: hostile cfg/env shapes threw (cfg null / env null proven);
+  // delegates already bound field echoes, so normalize shape only.
+  const cfg = cfgIn && typeof cfgIn === "object" ? cfgIn : {};
+  const env = envIn && typeof envIn === "object" ? envIn : {};
   const pings = await pingAll(env, cfg);
   const parts = [
     renderSplash(),
@@ -20,7 +24,7 @@ export async function formatSelfcheck(
     await formatRaModels(cfg, env),
   ];
   const last = loadLastRun();
-  if (last?.timings?.length) {
+  if (Array.isArray(last?.timings) && last.timings.length) {
     parts.push(formatLaneLine(last));
     parts.push(formatPreferLine(last));
   }

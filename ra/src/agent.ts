@@ -267,7 +267,7 @@ export interface FallbackEvent {
  *   section so the model knows it can call them via `MCP <server.tool>`.
  */
 export function buildToolHint(
-  allowed?: string[],
+  allowed?: readonly string[],
   mcpTools?: Array<McpTool & { server: string }>,
   profile?: HarnessProfile,
   subset?: ToolSubset,

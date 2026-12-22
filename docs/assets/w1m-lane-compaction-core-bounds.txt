@@ -1,0 +1,25 @@
+W1-m lane/compaction core bounds — measured proof 2026-12-22T22:56Z
+Probe: hostile shapes against classifyLane/resolveLane/assistantCapabilities/ASSISTANT_TOOLS/resolveAssistantModel/assistantSystemPrompt, planCompactionV2/extractVerbatimRules/extractFilesTouched/extractErrorsAndFixes/parseNarrativeSections/parseStructuredSummary/assembleStructuredSummary/buildReinjectionSet/resolveCompactionPolicy/pruneToolOutputs (recorded/local only, no model calls)
+
+Pre-fix throws/misbehaviour (probe 22:48Z):
+- classifyLane null/number => raw TypeError; huge single token backtracked quadratically in FILE_TOKEN_RE (16K chars = 622ms, 262K effectively hung the test run)
+- resolveLane null env / RA_LANE=123 / throwing getter => raw throw
+- resolveAssistantModel null => raw TypeError; empty-string pin "" won over small_model; numeric pin returned as model
+- assistantCapabilities null config => raw TypeError; ASSISTANT_TOOLS accepted a pushed "bash"
+- assistantSystemPrompt null cwd => raw throw (and undefined would fall through to loaders' process.cwd() default)
+- planCompactionV2 null messages/opts/null entry => raw TypeError; NaN threshold folded anyway; NaN verbatimTail => null plan
+- extractVerbatimRules null => raw throw, cap=0 still returned 1 rule; extractFilesTouched string filesWritten char-split into ["a","b","c",".","t","s"], null entries threw; extractErrorsAndFixes cap=0 returned every error (slice(-0)), cap=-1 dropped the first
+- parseNarrative/parseStructured null coerced to "null" text (Symbol would throw); assemble null plan/narrative threw
+- buildReinjectionSet null opts threw; string editedFiles char-split into fake paths ["a","b"]; null entry threw in path join
+- resolveCompactionPolicy throwing toString escaped as raw "boom" instead of the named refusal; COMPACTION_POLICY_KINDS/COMPACTION_SECTIONS accepted pushed poison
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- lane: non-string text = empty (assistant, write-gated), scan capped 65,536 chars, FILE_TOKEN_RE segments bounded {1,255}; unreadable env = auto; only non-empty string model names count (pin > small > main > ""); unreadable config = done-only read-only, still parent-narrowed; ASSISTANT_TOOLS frozen (buildToolHint param widened to readonly); unreadable cwd = base prompt only, no process.cwd() memory leak
+- compaction: unreadable messages/entries skipped (prune keeps positions), unreadable/NaN threshold never folds, NaN tail = 2, Infinity tail = no fold; caps clamp (0 means 0, NaN the default, max 1,000); filesWritten/editedFiles array-of-strings only; parsers non-string = null, bullets capped 1,000/section; assemble unreadable plan/narrative degrades schemaOk=false; reinjection unreadable opts/cwd = [], maxFiles capped 100; policy refusal names unreadable values safely; registries frozen
+- normal behaviour byte-identical (neighbour suites green)
+
+Tests: ra/tests/lane-compaction-core-bounds.test.ts 12 pass/0 fail (90 expects); negative control pre-fix 0 pass/12 fail; registered offline
+Neighbours: assistant-lane+compaction-contract/policy/read-bounds+decision-lane+router-lanes+plan-compaction-render+lanes-usage+decision-cache-knee 111 pass/0 fail (548 expects); brand-inventory regen'd 12/0
+full ra offline: 6,231 pass/2 skip/3 fail (505 files, 568.76s) — all 3 fails timing flakes under fleet load (session persistence, sessions-v2 fork, cli harness bounds; 6-10s each), scoped re-run of the 3 files 20 pass/0 fail. Counting-method discrepancy (5,654 vs 6,161) unchanged, not reconciled here.
+anubis full: 524 pass/5 skip/0 fail (53 files)
+No visible surface changed, no screenshots.

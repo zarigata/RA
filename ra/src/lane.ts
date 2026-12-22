@@ -23,7 +23,9 @@ export const EDIT_INTENT_RE = /\b(create|write|make|build|implement|add|edit|mod
 /** File-attachment pattern: a path/extension present means repo context matters. */
 // ponytail: extension whitelist, not "any token with a dot" — avoids false
 // coding classification of "what is example.com" (no listed extension).
-const FILE_TOKEN_RE = /(?:[\w@.-]+[/\\])*[\w.-]+\.(?:ts|tsx|js|jsx|py|go|rs|java|rb|php|c|cpp|h|cs|swift|kt|scala|sh|bash|zsh|sql|json|ya?ml|toml|ini|env|html|css|scss|vue|svelte|md|txt|csv)\b/i;
+// Segment lengths bounded {1,255} (W1-m): unbounded [\w.-]+ backtracked
+// quadratically on a huge single token (16K chars = 622ms, 262K hung).
+const FILE_TOKEN_RE = /(?:[\w@.-]{1,255}[/\\])*[\w.-]{1,255}\.(?:ts|tsx|js|jsx|py|go|rs|java|rb|php|c|cpp|h|cs|swift|kt|scala|sh|bash|zsh|sql|json|ya?ml|toml|ini|env|html|css|scss|vue|svelte|md|txt|csv)\b/i;
 
 export interface LaneDecision {
   lane: Lane;
@@ -37,8 +39,24 @@ export interface LaneDecision {
  * a misrouted question just costs the heavier pipeline, a misrouted edit in
  * the assistant lane would be write-gated).
  */
+/** W1-m core bounds (PROVISIONAL, 2026-12-22): null/non-string text,
+ *  hostile env (non-string RA_LANE, throwing getter), empty/non-string
+ *  model pins, and null config crashed or poisoned the lane core
+ *  (empty pin won over small_model; ASSISTANT_TOOLS accepted a pushed
+ *  "bash"). Deny/default: unreadable input reads as empty (assistant
+ *  lane is write-gated), unreadable env as auto, only non-empty string
+ *  model names count, unreadable config denies to done-only read-only,
+ *  tool list frozen. Normal behaviour byte-identical. */
+const LANE_SCAN_MAX_CHARS = 65_536; // intent cues live up front; bounds worst-case regex scan
+const safeGet = (obj: unknown, key: string): unknown => {
+  try { return obj && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+};
+const nonEmptyString = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() ? v : undefined;
+
 export function classifyLane(text: string): LaneDecision {
-  const t = text.trim();
+  const t = (typeof text === "string" ? text.slice(0, LANE_SCAN_MAX_CHARS) : "").trim();
   if (!t) return { lane: "assistant", reason: "empty input" };
   if (EDIT_INTENT_RE.test(t)) {
     // "how do I fix X" asks for an explanation, not an edit: question intent
@@ -68,7 +86,8 @@ export function classifyLane(text: string): LaneDecision {
 /** Resolve the effective lane for a request: RA_LANE env (assistant|coding|auto,
  *  default auto) overrides the heuristic. Pure — reads env once per call. */
 export function resolveLane(text: string, env: Record<string, string | undefined> = process.env): LaneDecision {
-  const override = (env.RA_LANE ?? "auto").trim().toLowerCase();
+  const rawOverride = safeGet(env, "RA_LANE");
+  const override = (typeof rawOverride === "string" ? rawOverride : "auto").trim().toLowerCase();
   if (override === "assistant") return { lane: "assistant", reason: "RA_LANE=assistant" };
   if (override === "coding") return { lane: "coding", reason: "RA_LANE=coding" };
   return classifyLane(text);
@@ -85,9 +104,22 @@ export function resolveLane(text: string, env: Record<string, string | undefined
  * (websearch must STAY — it is the assistant lane's core research tool).
  */
 export function assistantCapabilities(config: RaConfig, parent?: AgentCapabilities): AgentCapabilities {
+  if (!config || typeof config !== "object") {
+    // Unreadable config: deny/default — done-only, read-only, and
+    // still narrowed by a valid parent (never widened past it).
+    const parentTools = parent && parent.tools instanceof Set ? parent.tools : undefined;
+    const tools = new Set(["done"].filter((v) => !parentTools || parentTools.has(v)));
+    const bashLayers = parent && Array.isArray(parent.bashLayers) ? [...parent.bashLayers] : [];
+    return { tools, readOnly: true, bashLayers };
+  }
   // diagnose/test are bash-class in the permission engine, so denying bash
   // covers them; the keep-set filter below drops anything else not read-only.
-  const readOnlyBase = resolveCapabilities(config, { edit: "deny", bash: "deny", mcp: "deny" }, undefined, [], parent);
+  let readOnlyBase: AgentCapabilities;
+  try {
+    readOnlyBase = resolveCapabilities(config, { edit: "deny", bash: "deny", mcp: "deny" }, undefined, [], parent);
+  } catch {
+    return assistantCapabilities(null as never, parent);
+  }
   const keep = new Set(["read", "outline", "glob", "grep", "repomap", "webfetch", "websearch", "skill", "done"]);
   // ponytail: set-filter instead of a second permission grammar — the coding
   // pipeline's resolveCapabilities stays the single source of truth.
@@ -96,7 +128,7 @@ export function assistantCapabilities(config: RaConfig, parent?: AgentCapabiliti
 }
 
 /** Tool-grammar hint for the assistant lane (read-only verbs only). */
-export const ASSISTANT_TOOLS = ["read", "outline", "glob", "grep", "repomap", "webfetch", "websearch", "skill"];
+export const ASSISTANT_TOOLS: readonly string[] = Object.freeze(["read", "outline", "glob", "grep", "repomap", "webfetch", "websearch", "skill"]);
 
 /**
  * Resolve the general/assistant-lane model (F5, Wave 3c). Priority mirrors
@@ -106,7 +138,12 @@ export const ASSISTANT_TOOLS = ["read", "outline", "glob", "grep", "repomap", "w
  * silently ignoring the forced model while reporting it elsewhere.
  */
 export function resolveAssistantModel(config: { agent?: Record<string, { model?: string }>; small_model?: string; model: string }): string {
-  return config.agent?.general?.model ?? config.small_model ?? config.model;
+  const agent = safeGet(config, "agent");
+  const general = safeGet(agent, "general");
+  return nonEmptyString(safeGet(general, "model"))
+    ?? nonEmptyString(safeGet(config, "small_model"))
+    ?? nonEmptyString(safeGet(config, "model"))
+    ?? "";
 }
 
 /** Assistant-lane system prompt (exported for the i18n directive test).
@@ -114,8 +151,12 @@ export function resolveAssistantModel(config: { agent?: Record<string, { model?:
  *  agent.ts ↔ lane.ts import cycle. */
 export function assistantSystemPrompt(cwd: string): string {
   const parts: string[] = [];
-  for (const m of loadMemoryChain(cwd)) parts.push(`Project memory (${m.name}):\n${m.body}`);
-  for (const r of loadRules(cwd)) parts.push(`Rule (${r.name}${r.paths.length ? `, paths: ${r.paths.join(", ")}` : ""}):\n${r.body}`);
+  // Unreadable cwd: base prompt only — never fall through to the
+  // loaders' process.cwd() default and leak another project's memory.
+  if (typeof cwd === "string" && cwd) {
+    try { for (const m of loadMemoryChain(cwd)) parts.push(`Project memory (${m.name}):\n${m.body}`); } catch { /* memory is best-effort */ }
+    try { for (const r of loadRules(cwd)) parts.push(`Rule (${r.name}${r.paths.length ? `, paths: ${r.paths.join(", ")}` : ""}):\n${r.body}`); } catch { /* rules are best-effort */ }
+  }
   const memory = parts.length ? `\n\n${parts.join("\n\n")}` : "";
   return `You are RA, a general-purpose assistant. Answer the user's question directly and concisely; this is a conversation, not a coding task. When source material helps (a file, a web page, search results), use the read-only tools below to ground the answer — otherwise answer from knowledge. Never claim to have read a file or page you did not fetch. Do not create, edit, or run anything.${languageDirective()}${memory}`;
 }

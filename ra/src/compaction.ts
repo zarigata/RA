@@ -52,12 +52,43 @@ export interface CompactionPlanV2 {
  * under threshold or there is no middle span worth folding (head +
  * verbatim tail already cover everything).
  */
+/** W1-m core bounds (PROVISIONAL, 2026-12-22): null messages/opts/
+ *  entries crashed plan/extract/prune/assemble/reinjection; a NaN
+ *  threshold folded anyway; cap=0 still returned a row (rules) or
+ *  every row (errors, slice(-0)); a string filesWritten/editedFiles
+ *  char-split into fake paths; a throwing toString escaped the
+ *  policy refusal; COMPACTION_SECTIONS/POLICY_KINDS accepted pushed
+ *  poison. Deny/default: unreadable shapes read as empty, an
+ *  unreadable threshold never folds, caps clamp (0 means 0, NaN the
+ *  default), registries frozen. Normal behaviour byte-identical. */
+const isMsg = (m: unknown): m is CompactionMessage =>
+  !!m && typeof m === "object"
+  && typeof (m as CompactionMessage).role === "string"
+  && typeof (m as CompactionMessage).content === "string";
+const safeMessages = (v: unknown): CompactionMessage[] =>
+  Array.isArray(v) ? v.filter(isMsg) : [];
+const safeCap = (v: unknown, dflt: number, max: number): number =>
+  typeof v !== "number" || Number.isNaN(v) ? dflt
+    : Math.min(max, Math.max(0, Math.floor(v)));
+const safeTail = (v: unknown): number =>
+  v === Infinity ? Infinity
+    : typeof v !== "number" || Number.isNaN(v) ? 2
+    : Math.max(2, Math.floor(v));
+const safeGetC = (obj: unknown, key: string): unknown => {
+  try { return obj && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+};
+
 export function planCompactionV2(
   messages: CompactionMessage[],
   opts: { thresholdChars: number; verbatimTail: number },
 ): CompactionPlanV2 | null {
-  const total = messages.reduce((n, m) => n + m.content.length, 0);
-  if (total <= opts.thresholdChars) return null;
+  const msgs = safeMessages(messages);
+  const threshold = safeGetC(opts, "thresholdChars");
+  if (typeof threshold !== "number" || Number.isNaN(threshold)) return null;
+  const total = msgs.reduce((n, m) => n + m.content.length, 0);
+  if (total <= threshold) return null;
+  messages = msgs;
   const head: CompactionMessage[] = [];
   let idx = 0;
   if (messages[0]?.role === "system") {
@@ -71,7 +102,7 @@ export function planCompactionV2(
     head.push(messages[firstUser]!);
     idx = firstUser + 1;
   }
-  const tailCount = Math.max(2, opts.verbatimTail);
+  const tailCount = safeTail(safeGetC(opts, "verbatimTail"));
   const tailStart = Math.max(idx, messages.length - tailCount);
   const verbatimTail = messages.slice(tailStart);
   const summarize = messages.slice(idx, tailStart);
@@ -92,6 +123,9 @@ const RULE_MARK_RE = /\b(never|always|must|must not|do not|don't|only|instead|re
  * "the test is not passing" does not (no imperative verb).
  */
 export function extractVerbatimRules(messages: CompactionMessage[], cap = 20): string[] {
+  cap = safeCap(cap, 20, 1_000);
+  if (cap === 0) return [];
+  messages = safeMessages(messages);
   const out: string[] = [];
   const seen = new Set<string>();
   for (const m of messages) {
@@ -119,16 +153,18 @@ export function extractFilesTouched(messages: CompactionMessage[], filesWritten:
   // Capped at the 200 most recent so the folded summary stays
   // bounded no matter how many files a session touched.
   const order = new Map<string, true>();
-  const touch = (p: string) => {
+  const touch = (p: unknown) => {
+    if (typeof p !== "string" || p.length > 8_192) return;
     const clean = p.replace(/^["'`]|["'`]$/g, "");
+    if (!clean) return;
     order.delete(clean);
     order.set(clean, true);
   };
-  for (const m of messages) {
+  for (const m of safeMessages(messages)) {
     if (m.role !== "assistant") continue;
     for (const match of m.content.matchAll(EDIT_VERB_RE)) touch(match[2]!);
   }
-  for (const f of filesWritten) touch(f);
+  for (const f of Array.isArray(filesWritten) ? filesWritten : []) touch(f);
   return [...order.keys()].slice(-200);
 }
 
@@ -139,9 +175,11 @@ export interface ErrorFix {
 
 /** Tool errors in the span, and whether a later tool result succeeded. */
 export function extractErrorsAndFixes(messages: CompactionMessage[], cap = 10): ErrorFix[] {
+  cap = safeCap(cap, 10, 1_000);
+  if (cap === 0) return [];
   const out: ErrorFix[] = [];
   let lastErrorIdx = -1;
-  messages.forEach((m, i) => {
+  safeMessages(messages).forEach((m, i) => {
     if (m.role !== "user" || !m.content.startsWith("Tool result:")) return;
     const errLine = m.content.split("\n").find((l) => l.startsWith("Error:"));
     if (errLine) {
@@ -157,7 +195,7 @@ export function extractErrorsAndFixes(messages: CompactionMessage[], cap = 10): 
 
 // ------------------------------------------------------------ summary schema
 
-export const COMPACTION_SECTIONS = ["Intent", "Decisions", "Files touched", "Errors and fixes", "Pending", "Verbatim rules"] as const;
+export const COMPACTION_SECTIONS = Object.freeze(["Intent", "Decisions", "Files touched", "Errors and fixes", "Pending", "Verbatim rules"] as const);
 
 export interface StructuredSummary {
   intent: string;
@@ -191,11 +229,12 @@ function sectionBody(text: string, name: string): string | null {
 }
 
 function bulletLines(body: string): string[] {
-  return body.split("\n").map((l) => l.trim().replace(/^[-*]\s+/, "")).filter(Boolean);
+  return body.split("\n").map((l) => l.trim().replace(/^[-*]\s+/, "")).filter(Boolean).slice(0, 1_000);
 }
 
 /** Parse the model's three narrative sections. Null when any is missing. */
 export function parseNarrativeSections(text: string): { intent: string; decisions: string[]; pending: string[] } | null {
+  if (typeof text !== "string") return null;
   const intent = sectionBody(text, "Intent");
   const decisions = sectionBody(text, "Decisions");
   const pending = sectionBody(text, "Pending");
@@ -257,6 +296,7 @@ export function renderStructuredSummary(s: StructuredSummary): string {
 
 /** Validate a rendered summary carries all six schema sections. */
 export function parseStructuredSummary(text: string): StructuredSummary | null {
+  if (typeof text !== "string") return null;
   const intent = sectionBody(text, "Intent");
   const decisions = sectionBody(text, "Decisions");
   const files = sectionBody(text, "Files touched");
@@ -286,14 +326,15 @@ export function assembleStructuredSummary(
   filesWritten: string[] = [],
 ): { summary: StructuredSummary; text: string; schemaOk: boolean } {
   const narrative = parseNarrativeSections(narrativeText);
-  const errors = extractErrorsAndFixes(plan.summarize);
+  const summarize = safeMessages(safeGetC(plan, "summarize"));
+  const errors = extractErrorsAndFixes(summarize);
   const summary: StructuredSummary = {
-    intent: narrative?.intent ?? narrativeText.trim().slice(0, 2000),
+    intent: narrative?.intent ?? (typeof narrativeText === "string" ? narrativeText.trim().slice(0, 2000) : ""),
     decisions: narrative?.decisions ?? [],
-    filesTouched: extractFilesTouched(plan.summarize, filesWritten),
+    filesTouched: extractFilesTouched(summarize, filesWritten),
     errorsAndFixes: errors.map((e) => `${e.error}${e.fixed ? " — fixed (later tool result succeeded)" : " — unresolved at fold time"}`),
     pending: narrative?.pending ?? [],
-    verbatimRules: extractVerbatimRules(plan.summarize),
+    verbatimRules: extractVerbatimRules(summarize),
   };
   return { summary, text: renderStructuredSummary(summary), schemaOk: narrative != null };
 }
@@ -338,6 +379,10 @@ const clampCap = (v: number | undefined, dflt: number, max: number) =>
   v === undefined || !Number.isFinite(v) ? dflt : Math.min(max, Math.max(0, Math.floor(v)));
 
 export function buildReinjectionSet(opts: ReinjectionOptions): ReinjectionItem[] {
+  if (!opts || typeof opts !== "object" || typeof opts.cwd !== "string" || !opts.cwd) return [];
+  const editedFiles = (Array.isArray(opts.editedFiles) ? opts.editedFiles : [])
+    .filter((f): f is string => typeof f === "string" && !!f && f.length <= 8_192);
+  opts = { ...opts, editedFiles };
   const items: ReinjectionItem[] = [];
   const perFile = clampCap(opts.charCapPerFile, 4_000, COMPACTION_PER_FILE_CHAR_CAP_MAX);
   let instructionBudget = clampCap(opts.instructionCap, 16_000, COMPACTION_INSTRUCTION_CHAR_CAP_MAX);
@@ -378,7 +423,7 @@ export function buildReinjectionSet(opts: ReinjectionOptions): ReinjectionItem[]
   } else if (plan.reason === "unreadable") {
     items.push({ kind: "plan", name: ".ra/plan.md", body: "(unreadable at re-injection time)" });
   }
-  const maxFiles = Number.isFinite(opts.maxFiles) ? Math.max(0, Math.floor(opts.maxFiles)) : 0;
+  const maxFiles = Number.isFinite(opts.maxFiles) ? Math.min(100, Math.max(0, Math.floor(opts.maxFiles))) : 0;
   const recent = maxFiles ? [...new Set(opts.editedFiles)].slice(-maxFiles) : [];
   for (const rel of recent) {
     const head = readTextFileHead(join(opts.cwd, rel), perFile * 4);
@@ -451,7 +496,7 @@ export interface CompactionEvent {
 
 /** Compaction policy kinds a run can enforce (P11.3). */
 export type CompactionPolicyKind = "auto-threshold" | "none" | "prune";
-export const COMPACTION_POLICY_KINDS: readonly CompactionPolicyKind[] = ["auto-threshold", "none", "prune"];
+export const COMPACTION_POLICY_KINDS: readonly CompactionPolicyKind[] = Object.freeze(["auto-threshold", "none", "prune"]);
 
 /**
  * Validate an opt-in compaction policy by name. Unset resolves to
@@ -462,8 +507,11 @@ export const COMPACTION_POLICY_KINDS: readonly CompactionPolicyKind[] = ["auto-t
 export function resolveCompactionPolicy(value: unknown): CompactionPolicyKind {
   if (value === undefined) return "auto-threshold";
   if (value === "auto-threshold" || value === "none" || value === "prune") return value;
+  let shown: string;
+  try { shown = JSON.stringify(String(value)).slice(0, 80); }
+  catch { shown = `<unreadable ${typeof value}>`; }
   throw new Error(
-    `Invalid compactionPolicy: ${JSON.stringify(String(value)).slice(0, 80)} (expected "auto-threshold" | "none" | "prune")`,
+    `Invalid compactionPolicy: ${shown} (expected "auto-threshold" | "none" | "prune")`,
   );
 }
 
@@ -502,16 +550,17 @@ export function pruneToolOutputs(
   messages: CompactionMessage[],
   opts: { verbatimTail: number },
 ): PruneResult | null {
+  if (!Array.isArray(messages)) return null;
   let idx = 0;
-  if (messages[0]?.role === "system") idx = 1;
-  const firstUser = messages.findIndex((m, i) => i >= idx && m.role === "user");
+  if (isMsg(messages[0]) && messages[0].role === "system") idx = 1;
+  const firstUser = messages.findIndex((m, i) => i >= idx && isMsg(m) && m.role === "user");
   if (firstUser >= 0) idx = firstUser + 1;
-  const tailCount = Math.max(2, opts.verbatimTail);
+  const tailCount = safeTail(safeGetC(opts, "verbatimTail"));
   const tailStart = Math.max(idx, messages.length - tailCount);
   let pruned = 0;
   let charsRemoved = 0;
   const out = messages.map((m, i) => {
-    if (i < idx || i >= tailStart) return m;
+    if (i < idx || i >= tailStart || !isMsg(m)) return m;
     if (m.role !== "user" || !m.content.startsWith("Tool result:\n")) return m;
     if (m.content.length <= PRUNE_MIN_TOOL_RESULT_CHARS) return m;
     if (m.content.startsWith("Tool result:\n[pruned")) return m;

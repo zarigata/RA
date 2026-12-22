@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
   statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -452,7 +452,8 @@ describe("CLI surface", () => {
     const dir = sourceSkill(f.src, "alpha");
     const r = runCli(f.home, f.proj, "skills", "import", dir, "--project", "--json");
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.out).installedPath).toBe(join(f.proj, ".ra", "skills", "alpha", "SKILL.md"));
+    // The CLI anchors at process.cwd(), which the OS reports canonical (macOS /var → /private/var).
+    expect(JSON.parse(r.out).installedPath).toBe(join(realpathSync(f.proj), ".ra", "skills", "alpha", "SKILL.md"));
   });
 });
 

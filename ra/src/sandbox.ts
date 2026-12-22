@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { readTextFileHead } from "./server/bounded-json.ts";
-import { dirname, join, resolve, relative, sep, delimiter } from "node:path";
+import { basename, dirname, join, resolve, relative, sep, delimiter } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { RA_ROOT } from "./paths.ts";
@@ -201,9 +201,23 @@ export function resolveCredentialOptIn(entry: string, home?: string): string {
   if (entry.startsWith("~/")) return join(credentialHome(home), entry.slice(2));
   return resolve(entry);
 }
-function optedIn(path: string, allow: string[] | undefined, home?: string): boolean {
-  return (allow ?? []).some(entry => typeof entry === "string" && entry.length > 0
-    && within(resolveCredentialOptIn(entry, home), path));
+/** Canonical form for comparisons only (macOS /var → /private/var): a
+ *  realpath'd path must still match a logical home, cwd, or opt-in path.
+ *  A missing tail is kept, resolved from its nearest existing ancestor. */
+function canonical(p: string): string {
+  let ancestor = resolve(p), tail = "";
+  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) { tail = join(basename(ancestor), tail); ancestor = dirname(ancestor); }
+  try { return join(realpathSync(ancestor), tail); } catch { return resolve(p); }
+}
+function optedIn(path: string, allow: string[] | undefined, home?: string, cwd?: string): boolean {
+  return (allow ?? []).some(entry => {
+    if (typeof entry !== "string" || entry.length === 0) return false;
+    const target = resolveCredentialOptIn(entry, home);
+    // Below cwd an entry stays lexical: an agent can replace it with a symlink
+    // to a store in the workspace, and realpath would follow it.
+    const base = (cwd ? [resolve(cwd), canonical(cwd)] : []).find(c => within(c, target));
+    return within(base ? join(canonical(base), relative(base, target)) : canonical(target), canonical(path));
+  });
 }
 /**
  * The credential store containing `path`, or undefined. Returns the store
@@ -217,10 +231,14 @@ export function credentialStoreFor(path: string, home?: string): string | undefi
     if (i >= 0) return parts.slice(0, i + 1).join(sep) || sep;
   }
   const root = credentialHome(home);
-  if (within(root, abs)) {
+  const realAbs = canonical(abs);
+  // Lexical OR canonical: a store symlinked outside home (~/.kube -> /mnt/kube)
+  // resolves away from the canonical root and must still be named, or a
+  // write into it fails open.
+  if (within(root, abs) || within(canonical(root), realAbs)) {
     for (const rel of CREDENTIAL_HOME_RELPATHS) {
       const store = join(root, rel);
-      if (within(store, abs)) return store;
+      if (within(store, abs) || within(canonical(store), realAbs)) return store;
     }
   }
   return undefined;
@@ -228,12 +246,12 @@ export function credentialStoreFor(path: string, home?: string): string | undefi
 /** Existing credential stores to mask inside the OS sandbox. */
 export function credentialMaskPaths(opts: { home?: string; cwd?: string; allow?: string[] } = {}): Array<{ path: string; kind: "dir" | "file" }> {
   const root = credentialHome(opts.home);
-  const cwd = opts.cwd ? resolve(opts.cwd) : undefined;
+  const cwd = opts.cwd ? canonical(resolve(opts.cwd)) : undefined;
   const out: Array<{ path: string; kind: "dir" | "file" }> = [];
   const consider = (path: string, kind: "dir" | "file") => {
     if (!existsSync(path)) return;
     const real = (() => { try { return realpathSync(path); } catch { return path; } })();
-    if (optedIn(real, opts.allow, opts.home) || optedIn(path, opts.allow, opts.home)) return;
+    if (optedIn(real, opts.allow, opts.home, opts.cwd) || optedIn(path, opts.allow, opts.home, opts.cwd)) return;
     // Never mask the workspace itself: if cwd lives inside a store, the
     // workspace bind wins and file tools still guard credential reads.
     if (cwd && within(real, cwd)) return;
@@ -254,10 +272,10 @@ export function isControlRelPath(rel: string): boolean {
 export function assertFileAccess(path: string, write: boolean, cwd?: string, opts: { allowCredentialPaths?: string[]; home?: string } = {}): void {
   if (existsSync(path)) path = realpathSync(path);
   const store = credentialStoreFor(path, opts.home);
-  if (store && !optedIn(path, opts.allowCredentialPaths, opts.home)) {
+  if (store && !optedIn(path, opts.allowCredentialPaths, opts.home, cwd)) {
     throw new Error(`Access to credential store ${store} is blocked by default; opt in per path with sandbox.allow_credential_paths: ["${store}"] in ra.json, or provide a redacted example instead`);
   }
-  if (!optedIn(path, opts.allowCredentialPaths, opts.home) && secretPath.test(path)) throw new Error("Access to credential files is blocked; provide a redacted example instead");
+  if (!optedIn(path, opts.allowCredentialPaths, opts.home, cwd) && secretPath.test(path)) throw new Error("Access to credential files is blocked; provide a redacted example instead");
   if (write && (controlPath.test(cwd ? relative(realpathSync(cwd), path) : path) || within(realpathSync(RA_ROOT), path))) throw new Error(`Agent writes to Git metadata, policy files, or the installed ${BRAND.proseName} runtime are blocked`);
 }
 

@@ -114,6 +114,14 @@ export function safePath(cwd: string, p: string): string {
   return resolve(realAncestor, relative(ancestor, abs));
 }
 
+/** Caller-form path for tool result strings: relative to the caller's cwd
+ *  when inside it, else absolute. The comparison canonicalizes cwd only
+ *  (macOS /var → /private/var) so a resolved path still reads "a.txt". */
+function displayPath(cwd: string, abs: string): string {
+  const rel = relative(realpathSync(cwd), abs);
+  return rel.startsWith("..") ? abs : rel;
+}
+
 /** Run diagnostics (compiler/linter) on a file and return errors/warnings. */
 export async function toolDiagnose(ctx: ToolContext, path: string): Promise<string> {
   safePath(ctx.cwd, path);
@@ -231,7 +239,7 @@ export function toolWrite(ctx: ToolContext, path: string, content: string): stri
   recordWrittenFingerprint(ctx, abs, safe);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
-  return `Wrote ${relative(ctx.cwd, abs)} (${safe.length} bytes)`;
+  return `Wrote ${displayPath(ctx.cwd, abs)} (${safe.length} bytes)`;
 }
 
 export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr: string): string {
@@ -254,7 +262,7 @@ export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr:
   recordWrittenFingerprint(ctx, abs, edited);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
-  return `Edited ${relative(ctx.cwd, abs)}`;
+  return `Edited ${displayPath(ctx.cwd, abs)}`;
 }
 
 export interface EditOp {
@@ -290,7 +298,7 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
   recordWrittenFingerprint(ctx, abs, edited);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
-  return `Edited ${relative(ctx.cwd, abs)}`;
+  return `Edited ${displayPath(ctx.cwd, abs)}`;
 }
 
 /**
@@ -321,7 +329,7 @@ export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): st
   recordWrittenFingerprint(ctx, abs, edited);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
-  return `Edited ${relative(ctx.cwd, abs)} (${ops.length} edits)`;
+  return `Edited ${displayPath(ctx.cwd, abs)} (${ops.length} edits)`;
 }
 
 
@@ -378,7 +386,7 @@ export function toolMove(
   recordFingerprintValue(ctx, destAbs, movedFingerprint);
   if (ctx.mutations) ctx.mutations.count++;
   if (ctx.filesWritten && !ctx.filesWritten.includes(destAbs)) ctx.filesWritten.push(destAbs);
-  return `Moved ${relative(ctx.cwd, srcAbs)} -> ${relative(ctx.cwd, destAbs)}`;
+  return `Moved ${displayPath(ctx.cwd, srcAbs)} -> ${displayPath(ctx.cwd, destAbs)}`;
 }
 
 // ------------------------------------------------------------------

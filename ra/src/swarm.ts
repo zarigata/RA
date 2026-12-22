@@ -152,7 +152,9 @@ function readManifest(repo: string, root: string, id: string): SwarmManifest {
   const bounded = readJsonFileBounded(path, SWARM_MANIFEST_MAX_BYTES);
   if (!bounded.ok) throw new Error(`Invalid swarm manifest${bounded.reason === "too_large" ? `: ${bounded.size} bytes, over the ${SWARM_MANIFEST_MAX_BYTES}-byte read cap` : ` (${bounded.reason})`}`);
   const manifest = bounded.value as SwarmManifest;
-  if (manifest.id !== id || manifest.repo !== repo || !Array.isArray(manifest.results)) throw new Error("Invalid swarm manifest");
+  // repo is canonical (discoverRepository); a stored repo may be a logical
+  // path (macOS /var → /private/var), so compare canonical forms.
+  if (manifest.id !== id || typeof manifest.repo !== "string" || canonical(manifest.repo) !== repo || !Array.isArray(manifest.results)) throw new Error("Invalid swarm manifest");
   return manifest;
 }
 export function loadSwarm(cwd: string, id: string): SwarmManifest {

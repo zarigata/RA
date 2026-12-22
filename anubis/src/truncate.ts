@@ -38,7 +38,7 @@ export const renderNum = (v: unknown): number =>
 export function capRenderField(v: unknown, max = RENDER_FIELD_MAX_CHARS): string {
   const text = renderStr(v);
   if (text.length <= max) return text;
-  if (/\[truncated in render: \d+ chars total\]$/.test(text)) return text;
+  if (text.length <= 8192 && /\[truncated in render: \d+ chars total\]$/.test(text)) return text;
   return `${text.slice(0, max)}… [truncated in render: ${text.length} chars total]`;
 }
 

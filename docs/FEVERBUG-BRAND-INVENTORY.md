@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4303 tracked text files (plus filename matches);
-52429 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4305 tracked text files (plus filename matches);
+52440 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 8974 |
-| internal-id | 7132 |
+| brand-label | 8980 |
+| internal-id | 7137 |
 | historical | 36287 |
 | gated | 36 |
 
@@ -49,13 +49,13 @@ single count.
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2248 | 2524 | 377 | 0 | 5149 |
+| social-release-assets | 2250 | 2524 | 377 | 0 | 5151 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
-| tests | 3433 | 1542 | 0 | 11 | 4986 |
+| tests | 3437 | 1546 | 0 | 11 | 4994 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1160 | 1067 | 0 | 2 | 2229 |
-| other | 92 | 495 | 0 | 0 | 587 |
+| other | 92 | 496 | 0 | 0 | 588 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,10 +66,10 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34073 |
-| anubis | 4730 |
+| ra | 34081 |
+| anubis | 4732 |
 | legacyPath | 4438 |
-| raEnv | 4068 |
+| raEnv | 4069 |
 | egyptian | 3001 |
 | anubisEnv | 1340 |
 | filename | 504 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 419 |
+| `scripts/offline-tests.txt` | 420 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

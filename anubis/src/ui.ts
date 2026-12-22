@@ -6,6 +6,7 @@ import { readTextFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadUiOptIns, type UiOptInConfig } from "./config.ts";
+import { capRenderField, renderOmitted, renderStr } from "./truncate.ts";
 
 export type { UiOptInConfig };
 
@@ -329,7 +330,7 @@ export function loadUserThemes(opts: UserThemeOptions = {}): UserThemesResult {
 }
 
 export function getPalette(name: string, opts: UserThemeOptions = {}): ColorPalette {
-  const id = name.toLowerCase();
+  const id = renderStr(name).toLowerCase();
   if (PALETTES[id]) return PALETTES[id];
   return loadUserThemes(opts).themes.find((t) => t.name.toLowerCase() === id) ?? PALETTES["stone"]!;
 }
@@ -338,7 +339,22 @@ export function listPalettes(opts: UserThemeOptions = {}): ColorPalette[] {
   return [...Object.values(PALETTES), ...loadUserThemes(opts).themes];
 }
 
+/** Box render bounds (W1-m residual, PROVISIONAL): title/content were
+ *  echoed whole and every line padded to the widest, so one 10K line
+ *  among 1,000 short ones rendered 10,035,016 chars (proven live
+ *  2026-12-22). Title caps at the shared 512 field cap, lines at
+ *  4,096 chars x 200 lines; truncation/omission named, normal boxes
+ *  byte-identical, hostile shapes render. */
+export const BOX_LINE_MAX_CHARS = 4096;
+export const BOX_LINES_MAX = 200;
+
 export function formatBox(title: string, content: string, style: UiConfig["borderStyle"] = "rounded"): string {
+  title = capRenderField(title);
+  const rawLines = renderStr(content).split("\n");
+  const lines = rawLines.slice(0, BOX_LINES_MAX).map((l) => capRenderField(l, BOX_LINE_MAX_CHARS));
+  const omitted = renderOmitted(rawLines.length, lines.length, "lines");
+  if (omitted) lines.push(omitted);
+  content = lines.join("\n");
   if (style === "none") return `[${title}]\n${content}`;
   const h = style === "double" ? "═" : style === "single" ? "─" : "─";
   const tl = style === "double" ? "╔" : style === "rounded" ? "╭" : "┌";
@@ -347,7 +363,6 @@ export function formatBox(title: string, content: string, style: UiConfig["borde
   const br = style === "double" ? "╝" : style === "rounded" ? "╯" : "┘";
   const v = style === "double" ? "║" : "│";
 
-  const lines = content.split("\n");
   const maxLen = Math.max(title.length + 2, ...lines.map((l) => l.length));
   const top = `${tl} ${title} ` + h.repeat(Math.max(0, maxLen - title.length - 1)) + ` ${tr}`;
   const body = lines.map((l) => `${v} ${l.padEnd(maxLen)} ${v}`).join("\n");
@@ -430,6 +445,7 @@ export function roleDisplayName(
   env: Record<string, string | undefined> = process.env,
   config?: UiOptInConfig | null,
 ): string {
+  role = renderStr(role);
   if (egyptianStylingEnabled(env, config)) return role;
   return ROLE_DISPLAY_NAMES[role.toLowerCase()] ?? role;
 }
@@ -483,6 +499,7 @@ export function levelDisplayName(
   env: Record<string, string | undefined> = process.env,
   config?: UiOptInConfig | null,
 ): string {
+  level = renderStr(level);
   if (egyptianStylingEnabled(env, config)) return level;
   return LEVEL_DISPLAY_NAMES[level.toLowerCase()] ?? level;
 }

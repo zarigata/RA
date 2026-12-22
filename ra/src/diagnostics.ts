@@ -31,6 +31,7 @@ export const DIAGNOSTIC_MESSAGE_MAX = 500;
 const DIAGNOSTIC_EXCERPT_MAX = 450;
 
 function capDiagnosticMessage(message: string): string {
+  if (typeof message !== "string") return "";
   if (message.length <= DIAGNOSTIC_MESSAGE_MAX) return message;
   return `${message.slice(0, DIAGNOSTIC_MESSAGE_MAX)}… [message truncated: ${message.length} chars total]`;
 }
@@ -139,11 +140,29 @@ export async function diagnoseFile(cwd: string, file: string, context: CommandCo
 }
 
 /** Format diagnostics for agent context. */
+/** File-field cap (W1-m residual, PROVISIONAL): the message was
+ *  capped but file/severity/line echoed whole — 1,065,751 chars on
+ *  101 x 10K-char files, proven live 2026-12-22. */
+export const DIAGNOSTIC_FILE_MAX = 512;
+
+function capDiagnosticField(value: unknown, max: number, label: string): string {
+  const text = typeof value === "string" ? value : "";
+  if (text.length <= max) return text;
+  if (text.length <= 8192 && /\[truncated in render: \d+ chars total\]$/.test(text)) return text;
+  return `${text.slice(0, max)}… [${label} truncated in render: ${text.length} chars total]`;
+}
+
 export function formatDiagnostics(diags: Diagnostic[]): string {
-  if (!diags.length) return "(no diagnostics)";
-  const shown = diags.slice(0, DIAGNOSTICS_MAX + 1);
-  const lines = shown.map((d) => `${d.file}${d.line ? `:${d.line}` : ""}: ${d.severity}: ${capDiagnosticMessage(d.message)}`);
-  if (diags.length > shown.length) lines.push(`…and ${diags.length - shown.length} more diagnostics not shown.`);
+  const list = (Array.isArray(diags) ? diags : []).filter(
+    (d) => !!d && typeof d === "object",
+  );
+  if (!list.length) return "(no diagnostics)";
+  const shown = list.slice(0, DIAGNOSTICS_MAX + 1);
+  const lines = shown.map(
+    (d) =>
+      `${capDiagnosticField(d.file, DIAGNOSTIC_FILE_MAX, "file")}${typeof d.line === "number" && Number.isFinite(d.line) && d.line ? `:${d.line}` : ""}: ${capDiagnosticField(d.severity, 32, "severity")}: ${capDiagnosticMessage(d.message)}`,
+  );
+  if (list.length > shown.length) lines.push(`…and ${list.length - shown.length} more diagnostics not shown.`);
   return lines.join("\n");
 }
 

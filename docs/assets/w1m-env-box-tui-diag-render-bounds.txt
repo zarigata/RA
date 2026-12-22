@@ -1,0 +1,28 @@
+W1-m render bounds — measured 2026-12-22 (loop iteration 0646Z)
+Surfaces: formatRaEnv (ra-env.ts), formatBox/roleDisplayName/
+levelDisplayName/getPalette (ui.ts), hostTag/preferLine/
+renderSplash/renderStageProgress/renderTaskComplete (tui.ts),
+formatDiagnostics (ra diagnostics.ts), formatProviderReported
+(ra usage-lanes.ts). Env/config/store/provider fields echoed
+whole; hostile shapes threw (.replace/.split/.startsWith/.map on
+non-strings, null entries); NaN/Infinity rendered as numbers.
+Hostile input: 10,000-char fields, 100 stages / 101 diagnostics.
+Pre-fix (145d734): task-complete 13,004,031 chars; formatBox pad
+amplification (1,000 short lines + one 10K line) 10,035,016;
+formatBox 100 x 10K lines 1,020,715; diagnostics 1,065,751;
+stage-progress 120,163; ra-env 40,151; preferLine 10,050;
+provider-reported 10,041.
+Fix PROVISIONAL: shared field cap 512 (host tag 256 — DNS max
+253; observedAt 128; severity 32), box lines 4,096 x 200,
+stages 100, composed meta lines 2,048; truncation/omission
+named, normal output byte-identical (diff-verified vs 145d734
+worktree, 27 normal cases), already-marked text un-re-truncated
+(crafted already-marked mega-fields >8,192 chars no longer
+bypass the cap), hostile shapes render, non-finite provider
+numbers never render. renderSplash now passes its env to
+preferLine (was process.env — hermeticity leak; default-env
+output identical).
+Post-fix same inputs: task-complete 53,860; formatBox
+422,587; pad case 8,527; diagnostics 112,210; stage 6,811;
+ra-env 2,111; preferLine 348; provider-reported 211.
+No UI surface changed (terminal text bounds only), no screenshots.

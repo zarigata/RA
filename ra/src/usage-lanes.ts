@@ -560,12 +560,21 @@ export function fmtResetIn(ms: number): string {
  * unlabelled (ROADMAP 517).
  */
 export function formatProviderReported(s: LaneState): string | null {
-  const pr = s.providerReported;
-  if (!pr) return null;
+  const pr = s && typeof s === "object" ? s.providerReported : null;
+  if (!pr || typeof pr !== "object") return null;
+  // W1-m: observedAt echoed whole (10,041 chars proven) and hostile
+  // numbers rendered "NaN tok left · resets in Infinityh NaNm".
+  // Only finite numbers render; observedAt caps at 128 (ISO stamps
+  // are ~24), truncation named, normal output byte-identical.
+  const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
   const parts: string[] = [];
-  if (pr.remainingTokens != null) parts.push(`${pr.remainingTokens.toLocaleString()} tok left`);
-  if (pr.remainingRequests != null) parts.push(`${pr.remainingRequests.toLocaleString()} req left`);
-  if (pr.resetInMs != null) parts.push(`resets in ${fmtResetIn(pr.resetInMs)}`);
+  if (finite(pr.remainingTokens)) parts.push(`${pr.remainingTokens.toLocaleString()} tok left`);
+  if (finite(pr.remainingRequests)) parts.push(`${pr.remainingRequests.toLocaleString()} req left`);
+  if (finite(pr.resetInMs)) parts.push(`resets in ${fmtResetIn(pr.resetInMs)}`);
   if (!parts.length) return null;
-  return `provider-reported: ${parts.join(" · ")} (observed ${pr.observedAt})`;
+  const observed =
+    typeof pr.observedAt === "string" && pr.observedAt
+      ? ` (observed ${pr.observedAt.length <= 128 || (pr.observedAt.length <= 192 && /\[truncated in render: \d+ chars total\]$/.test(pr.observedAt)) ? pr.observedAt : `${pr.observedAt.slice(0, 128)}… [truncated in render: ${pr.observedAt.length} chars total]`})`
+      : "";
+  return `provider-reported: ${parts.join(" · ")}${observed}`;
 }

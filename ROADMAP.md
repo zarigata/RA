@@ -4187,6 +4187,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     remaining inline renders e.g. hybrid summary reason/skipped
     lines, bench manifest dry-run lines); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m residual: cli.ts hybrid summary/manifest dry-run inline
+    render bounds** (**DONE 2026-12-22 loop iteration 1146Z**):
+    hybrid non-measurement reason lines + skipped-newer-run loop and
+    bench manifest dry-run headless/would-run/refusal lines rendered
+    disk/task-file fields whole uncapped; adjacent hybrid/manifest
+    flag echoes, resume lane, run rows line, catch error messages
+    likewise. Fix PROVISIONAL in cli-output.ts formatters
+    (formatHybridSkippedCli/formatManifestDryRunCli) + boundCliText:
+    identifier 512 / prose 2,048 / rows 100; truncation/omission
+    named, normal output byte-identical, --json untouched. Proof:
+    +4 tests ra/tests/cli-hybrid-manifest-render-bounds.test.ts
+    registered offline (incl. wiring negative control); neighbours
+    42 pass + brand-inventory drift regen (solo 12/0); full ra
+    temp-HOME offline chunk1 (240 list lines) 3,491 pass / 2 skip /
+    2 fail (known pack-inventory temp-HOME env, solo real-HOME 7/0),
+    chunk2 (241) 2,653 pass / 1 fail (5s timeout flake in prior
+    mcp/harness bounds test, solo 5/0) -> effective 6,145 pass /
+    2 skip / 0 fail excluding known env + flake; anubis not re-run
+    (ra-only change); measured proof
+    `docs/assets/w1m-cli-hybrid-manifest-render-bounds.txt`.
+    No visible surface changed (caps only bite hostile sizes), no
+    screenshots. Residual: next W1-m audit surface (cli.ts
+    remaining inline renders e.g. bench protocol/external lines);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

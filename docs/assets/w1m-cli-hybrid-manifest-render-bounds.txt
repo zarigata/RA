@@ -1,0 +1,17 @@
+W1-m cli hybrid summary + bench manifest dry-run render bounds — measured proof
+2026-12-22 loop iteration 1146Z. Recorded/mocked shapes only, no paid runs.
+
+Old inline cli.ts shape: hybrid summary non-measurement reason lines and
+the skipped-newer-run loop rendered disk summary runId/reason whole and
+uncapped (1,000 skipped x 100K-char fields = 300M chars); bench manifest
+dry-run headless/would-run/refusal lines rendered task-file taskId/format
+and manifest prose whole; adjacent hybrid/manifest flag echoes, resume
+lane, run rows line, and catch error messages likewise unbounded.
+Fix PROVISIONAL in ra/src/cli-output.ts formatters
+(formatHybridSkippedCli, formatManifestDryRunCli) + boundCliText at the
+adjacent sites: identifier 512 / prose 2,048 / rows 100; truncation/
+omission named, normal output byte-identical (pinned), --json untouched.
+Post-fix hostile renders measured: skipped (1,000 hostile rows) 338,608
+chars; manifest dry-run (100K-char fields) 6,198 chars.
+Pinned in ra/tests/cli-hybrid-manifest-render-bounds.test.ts (4 tests,
+incl. cli.ts wiring negative control).

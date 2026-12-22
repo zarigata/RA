@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli, formatBenchCoderFirstCli, formatBenchRunCli, formatInitDoctorCli, formatVerifyLinesCli } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli, formatBenchCoderFirstCli, formatBenchRunCli, formatInitDoctorCli, formatVerifyLinesCli, formatHybridSkippedCli, formatManifestDryRunCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
@@ -708,20 +708,20 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (runFlag !== undefined && !runFlag) { console.error("ra bench hybrid summary: --run needs a run id (e.g. hybrid-2026-12-07T04-57-50)"); process.exit(EXIT.USAGE); }
         if (runFlag) {
           const summary = hybrid.loadHybridSummaryByRun(runFlag, benchCwd);
-          if (!summary) { console.error(`ra bench hybrid summary: no summary for run '${runFlag}'`); process.exit(EXIT.RUNTIME); }
+          if (!summary) { console.error(`ra bench hybrid summary: no summary for run '${boundCliText(runFlag, "runId", "bench hybrid summary")}'`); process.exit(EXIT.RUNTIME); }
           const reason = hybrid.hybridNonMeasurementReason(summary);
           if (asJson) { console.log(JSON.stringify(summary, null, 2)); process.exit(EXIT.OK); }
           console.log(hybrid.formatHybridSummary(summary));
-          if (reason) console.log(`\nnon-measurement: ${reason}`);
+          if (reason) console.log(`\nnon-measurement: ${boundCliText(reason, "reason", "bench hybrid summary", CLI_PROSE_MAX)}`);
           process.exit(EXIT.OK);
         }
         const selection = hybrid.selectHybridSummary(benchCwd);
         if (!selection) { console.error("ra bench hybrid summary: no hybrid summary yet — run `ra bench hybrid run --suite all` first"); process.exit(EXIT.RUNTIME); }
         if (asJson) { console.log(JSON.stringify(selection.summary, null, 2)); process.exit(EXIT.OK); }
         console.log(hybrid.formatHybridSummary(selection.summary));
-        for (const s of selection.skipped) console.log(`\nskipped newer run ${s.runId}: ${s.reason} (inspect with --run ${s.runId})`);
+        const skippedText = formatHybridSkippedCli(selection.skipped); if (skippedText) console.log(skippedText);
         const ownReason = hybrid.hybridNonMeasurementReason(selection.summary);
-        if (ownReason) console.log(`\nnon-measurement: ${ownReason} — no measurable hybrid run on disk yet`);
+        if (ownReason) console.log(`\nnon-measurement: ${boundCliText(ownReason, "reason", "bench hybrid summary", CLI_PROSE_MAX)} — no measurable hybrid run on disk yet`);
         process.exit(EXIT.OK);
       }
       if (hsub === "run") {
@@ -736,20 +736,20 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         // Resume: the meta sidecar is authoritative; explicitly passed
         // models/class must match it or the runner refuses by name.
         const resumeMeta = resume ? hybrid.loadHybridMeta(resume, hybrid.hybridRunsDir(benchCwd)) : null;
-        if (resume && !resumeMeta) { console.error(`ra bench hybrid run: cannot resume '${resume}': no meta sidecar in benchmarks/runs/`); process.exit(EXIT.RUNTIME); }
-        if (resumeMeta && live !== (resumeMeta.lane === "live")) { console.error(`ra bench hybrid run: --resume ${resume} is a ${resumeMeta.lane}-lane run; ${resumeMeta.lane === "live" ? "pass --live" : "drop --live"} to resume it`); process.exit(EXIT.USAGE); }
+        if (resume && !resumeMeta) { console.error(`ra bench hybrid run: cannot resume '${boundCliText(resume, "runId", "bench hybrid run")}': no meta sidecar in benchmarks/runs/`); process.exit(EXIT.RUNTIME); }
+        if (resumeMeta && live !== (resumeMeta.lane === "live")) { console.error(`ra bench hybrid run: --resume ${boundCliText(resume, "runId", "bench hybrid run")} is a ${boundCliText(resumeMeta.lane, "lane", "bench hybrid run")}-lane run; ${resumeMeta.lane === "live" ? "pass --live" : "drop --live"} to resume it`); process.exit(EXIT.USAGE); }
         const suiteForRun = (flagValue("--suite") ?? resumeMeta?.suite ?? suiteFlag) as "tb" | "pro" | "ownwork" | "all";
         const { summary, rows } = live
           ? await hybrid.runHybridLive({ suite: suiteForRun, localModel: localModel ?? resumeMeta!.localModel, cloudModel: cloudModel ?? resumeMeta!.cloudModel, cwd: benchCwd, ...(localEndpointClass ? { localEndpointClass: localEndpointClass as "local" | "external" } : resumeMeta && resumeMeta.localEndpointClass !== "url-derived" ? { localEndpointClass: resumeMeta.localEndpointClass } : {}), ...(resume ? { resume } : {}) })
           : await hybrid.runHybridRecorded({ suite: suiteForRun, cwd: benchCwd, ...(localModel ? { localModel } : resumeMeta ? { localModel: resumeMeta.localModel } : {}), ...(cloudModel ? { cloudModel } : resumeMeta ? { cloudModel: resumeMeta.cloudModel } : {}), ...(resume ? { resume } : {}) });
         console.log(asJson ? JSON.stringify(summary, null, 2) : hybrid.formatHybridSummary(summary));
-        console.log(`rows: benchmarks/runs/${summary.runId}.jsonl · summary: benchmarks/runs/${summary.runId}-summary.json (${rows.length} rows)`);
+        console.log(`rows: benchmarks/runs/${boundCliText(summary.runId, "runId", "bench hybrid run")}.jsonl · summary: benchmarks/runs/${boundCliText(summary.runId, "runId", "bench hybrid run")}-summary.json (${rows.length} rows)`);
         process.exit(EXIT.OK);
       }
-      console.error(`ra bench hybrid: unknown subcommand '${hsub}'. Usage: ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id>] [--json]`);
+      console.error(`ra bench hybrid: unknown subcommand '${boundCliText(hsub, "subcommand", "bench hybrid")}'. Usage: ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id>] [--json]`);
       process.exit(EXIT.USAGE);
     } catch (e) {
-      console.error(`ra bench hybrid: ${String(e instanceof Error ? e.message : e)}`);
+      console.error(`ra bench hybrid: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench hybrid", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -761,7 +761,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     const msub = args[2] ?? "show";
     const asJson = args.includes("--json");
     if (args.includes("--live")) { console.error("ra bench manifest: live headless runs are not authorized here (director budget + live runner queued, ROADMAP P11.2); dry-run only"); process.exit(EXIT.USAGE); }
-    if (!["show", "validate", "dry-run", "atif"].includes(msub)) { console.error(`ra bench manifest: unknown subcommand '${msub}'. Usage: ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]`); process.exit(EXIT.USAGE); }
+    if (!["show", "validate", "dry-run", "atif"].includes(msub)) { console.error(`ra bench manifest: unknown subcommand '${boundCliText(msub, "subcommand", "bench manifest")}'. Usage: ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]`); process.exit(EXIT.USAGE); }
     try {
       const manifestMod = await import("./bench/manifest.ts");
       const readCapped = (path: string, what: string): string => {
@@ -801,10 +801,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         const result = manifestMod.dryRunHeadless(readCapped(taskFile, "task file"), { version: RA_VERSION });
         if (asJson) console.log(JSON.stringify(result, null, 2));
         else {
-          console.log(`headless dry-run (lane ${result.lane}, live ${result.live}): task ${result.task.taskId ?? "(unnamed)"} · format ${result.task.format} · instruction ${result.task.instruction.length} chars`);
-          console.log(manifestMod.formatManifestSummary(result.manifest));
-          console.log(`would run: ${result.wouldRun}`);
-          console.log(`refusal: ${result.refusal}`);
+          console.log(formatManifestDryRunCli(result, manifestMod.formatManifestSummary(result.manifest)));
         }
         process.exit(result.manifestErrors.length ? EXIT.RUNTIME : EXIT.OK);
       }
@@ -823,7 +820,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       console.log(JSON.stringify(atif, null, 2));
       process.exit(EXIT.OK);
     } catch (e) {
-      console.error(`ra bench manifest: ${String(e instanceof Error ? e.message : e)}`);
+      console.error(`ra bench manifest: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench manifest", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
   }

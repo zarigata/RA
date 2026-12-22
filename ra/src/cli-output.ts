@@ -671,3 +671,19 @@ export function formatVerifyLinesCli(lines: unknown): string {
   return cliBoundedLines(cliRows(lines), "verify lines", "verify", (l) =>
     boundCliField(l, "line", "verify", CLI_PROSE_MAX)).join("\n");
 }
+export function formatHybridSkippedCli(skipped: unknown): string {
+  const all = cliRows(skipped) as Array<any>;
+  if (!all.length) return "";
+  return cliBoundedLines(all, "skipped runs", "bench hybrid summary", (s) =>
+    `\nskipped newer run ${boundCliField(s?.runId, "runId", "bench hybrid summary")}: ${boundCliField(s?.reason, "reason", "bench hybrid summary", CLI_PROSE_MAX)} (inspect with --run ${boundCliField(s?.runId, "runId", "bench hybrid summary")})`).join("\n");
+}
+export function formatManifestDryRunCli(result: any, manifestSummary: string): string {
+  const r = result ?? {};
+  const instruction = r.task?.instruction;
+  return [
+    `headless dry-run (lane ${boundCliField(r.lane, "lane", "bench manifest dry-run")}, live ${r.live}): task ${boundCliField(r.task?.taskId ?? "(unnamed)", "taskId", "bench manifest dry-run")} · format ${boundCliField(r.task?.format, "format", "bench manifest dry-run")} · instruction ${typeof instruction === "string" ? instruction.length : cliNum(instruction?.length)} chars`,
+    manifestSummary,
+    `would run: ${boundCliField(r.wouldRun, "wouldRun", "bench manifest dry-run", CLI_PROSE_MAX)}`,
+    `refusal: ${boundCliField(r.refusal, "refusal", "bench manifest dry-run", CLI_PROSE_MAX)}`,
+  ].join("\n");
+}

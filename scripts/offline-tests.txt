@@ -484,3 +484,4 @@ ra/tests/cli-protocol-external-render-bounds.test.ts
 ra/tests/cli-session-mcp-render-bounds.test.ts
 ra/tests/cli-workflow-run-render-bounds.test.ts
 ra/tests/cli-undo-diff-web-daemon-render-bounds.test.ts
+ra/tests/cli-delegated-render-bounds.test.ts

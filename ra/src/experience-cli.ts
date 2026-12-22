@@ -17,6 +17,20 @@ import { EXIT } from "./exit-codes.ts";
 import { ExperienceStore, MEMORY_CLASSES, type ExperienceRecord, type MemoryClass } from "./experience-store.ts";
 import { resolveIntelligence } from "./intelligence-config.ts";
 import { ANUBIS_HOME } from "./paths.ts";
+import { boundCliJoin, boundCliText, CLI_PROSE_MAX } from "./cli-output.ts";
+
+/* W1-m delegated render bounds (PROVISIONAL): experience result
+ * text echoed store/argv fields whole with uncapped list/search
+ * rows. Identifier 512 / prose 2,048 / rows 100, truncation/
+ * omission named, normal output byte-identical, --json data and
+ * the requested training-export JSONL body untouched. */
+const id = (v: unknown, label: string) => boundCliText(v, label, "experience");
+const prose = (v: unknown, label: string) => boundCliText(v, label, "experience", CLI_PROSE_MAX);
+function boundedRecords<T>(rows: T[], render: (r: T) => string): string {
+  const shown = rows.slice(0, 100).map(render);
+  if (rows.length > 100) shown.push(`Showing 100 of ${rows.length} records (${rows.length - 100} more omitted in experience render: exceeds the 100-row cap).`);
+  return shown.join("\n\n");
+}
 
 export interface ExperienceCliResult {
   code: number;
@@ -26,18 +40,18 @@ export interface ExperienceCliResult {
 
 function formatRecord(rec: ExperienceRecord): string {
   const lines = [
-    `${rec.id} [${rec.memoryClass}] ${rec.problemCategory} — ${rec.status}`,
-    `  ${rec.description}`,
-    `  root cause: ${rec.rootCause}`,
+    `${id(rec.id, "id")} [${id(rec.memoryClass, "memory class")}] ${id(rec.problemCategory, "problem category")} — ${id(rec.status, "status")}`,
+    `  ${prose(rec.description, "description")}`,
+    `  root cause: ${prose(rec.rootCause, "root cause")}`,
   ];
-  if (rec.successfulStrategy) lines.push(`  strategy: ${rec.successfulStrategy}`);
+  if (rec.successfulStrategy) lines.push(`  strategy: ${prose(rec.successfulStrategy, "strategy")}`);
   if (rec.verifiedSolution) lines.push(`  verified solution: ${rec.verifiedSolution.slice(0, 300)}`);
-  if (rec.testProcedure) lines.push(`  test procedure: ${rec.testProcedure}`);
-  lines.push(`  confidence ${rec.confidence.toFixed(2)} · reinforced ${rec.reinforcements}× · evidence: ${rec.evidenceRefs.join(", ") || "none"}`);
-  lines.push(`  provenance: ${rec.provenance.source} · model ${rec.modelUsed} · ${rec.timestamp} · scope ${rec.projectScope}/${rec.reusability}`);
-  if (rec.fingerprint) lines.push(`  fingerprint: ${rec.fingerprint}${rec.fingerprintClass ? ` (${rec.fingerprintClass})` : ""}`);
-  if (rec.contradictions.length) lines.push(`  contradictions: ${rec.contradictions.join(", ")} (retrieval prefers stronger evidence)`);
-  if (rec.expiresAt) lines.push(`  expires: ${rec.expiresAt}`);
+  if (rec.testProcedure) lines.push(`  test procedure: ${prose(rec.testProcedure, "test procedure")}`);
+  lines.push(`  confidence ${typeof rec.confidence === "number" && Number.isFinite(rec.confidence) ? rec.confidence.toFixed(2) : "unknown"} · reinforced ${rec.reinforcements}× · evidence: ${boundCliJoin(rec.evidenceRefs, "experience", ", ", "evidence refs", 512, 10) || "none"}`);
+  lines.push(`  provenance: ${id(rec.provenance?.source, "provenance source")} · model ${id(rec.modelUsed, "model")} · ${id(rec.timestamp, "timestamp")} · scope ${id(rec.projectScope, "project scope")}/${id(rec.reusability, "reusability")}`);
+  if (rec.fingerprint) lines.push(`  fingerprint: ${id(rec.fingerprint, "fingerprint")}${rec.fingerprintClass ? ` (${id(rec.fingerprintClass, "fingerprint class")})` : ""}`);
+  if (Array.isArray(rec.contradictions) && rec.contradictions.length) lines.push(`  contradictions: ${boundCliJoin(rec.contradictions, "experience", ", ", "contradictions", 512, 10)} (retrieval prefers stronger evidence)`);
+  if (rec.expiresAt) lines.push(`  expires: ${id(rec.expiresAt, "expires")}`);
   return lines.join("\n");
 }
 
@@ -80,7 +94,7 @@ export function runExperienceCommand(
         if (eq < 0) i++;
         continue;
       }
-      return { code: EXIT.USAGE, text: `ra experience: unknown flag '${name}'. Usage: ${usage}` };
+      return { code: EXIT.USAGE, text: `ra experience: unknown flag '${id(name, "flag")}'. Usage: ${usage}` };
     }
     positional.push(a);
   }
@@ -97,10 +111,10 @@ export function runExperienceCommand(
     if (bad) return bad;
   }
   if ((sub === "list" || sub === "export") && positional.length > 1) {
-    return { code: EXIT.USAGE, text: `ra experience ${sub}: unexpected argument '${positional[1]}'. Usage: ${usage}` };
+    return { code: EXIT.USAGE, text: `ra experience ${id(sub, "subcommand")}: unexpected argument '${id(positional[1], "argument")}'. Usage: ${usage}` };
   }
   if (sub === "show" && positional.length > 2) {
-    return { code: EXIT.USAGE, text: `ra experience show: unexpected argument '${positional[2]}'. Usage: ra experience show <id> [--json]` };
+    return { code: EXIT.USAGE, text: `ra experience show: unexpected argument '${id(positional[2], "argument")}'. Usage: ra experience show <id> [--json]` };
   }
 
   let store: ExperienceStore;
@@ -113,18 +127,18 @@ export function runExperienceCommand(
       ({ store, exportEnabled } = storeFromConfig(opts.root));
     }
   } catch (e) {
-    return { code: EXIT.CONFIG, text: `ra experience: ${e instanceof Error ? e.message : String(e)}` };
+    return { code: EXIT.CONFIG, text: `ra experience: ${prose(e instanceof Error ? e.message : String(e), "error")}` };
   }
 
   if (sub === "list") {
     const cls = flagValue("--class");
     if (cls && !(MEMORY_CLASSES as readonly string[]).includes(cls)) {
-      return { code: EXIT.USAGE, text: `ra experience list: unknown --class '${cls}' (expected ${MEMORY_CLASSES.join(" | ")})` };
+      return { code: EXIT.USAGE, text: `ra experience list: unknown --class '${id(cls, "--class")}' (expected ${MEMORY_CLASSES.join(" | ")})` };
     }
     const records = store.list(cls ? { memoryClass: cls as MemoryClass } : {});
     return {
       code: EXIT.OK,
-      text: records.length ? records.map(formatRecord).join("\n\n") : "experience store is empty (verified solutions are recorded after independently-verified task completions)",
+      text: records.length ? boundedRecords(records, formatRecord) : "experience store is empty (verified solutions are recorded after independently-verified task completions)",
       data: { records },
     };
   }
@@ -133,7 +147,7 @@ export function runExperienceCommand(
     const id = positional[1];
     if (!id) return { code: EXIT.USAGE, text: "ra experience show: missing record id. Usage: ra experience show <id> [--json]" };
     const rec = store.get(id);
-    if (!rec) return { code: EXIT.RUNTIME, text: `ra experience show: no record '${id}' (ra experience list shows ids)` };
+    if (!rec) return { code: EXIT.RUNTIME, text: `ra experience show: no record '${boundCliText(id, "id", "experience")}' (ra experience list shows ids)` };
     return { code: EXIT.OK, text: formatRecord(rec), data: rec };
   }
 
@@ -152,7 +166,7 @@ export function runExperienceCommand(
     return {
       code: EXIT.OK,
       text: hits.length
-        ? hits.map((h) => `[score ${h.score.toFixed(2)} — ${h.reasons.join(", ")}]\n${formatRecord(h.record)}`).join("\n\n")
+        ? boundedRecords(hits, (h) => `[score ${typeof h.score === "number" && Number.isFinite(h.score) ? h.score.toFixed(2) : "unknown"} — ${boundCliJoin(h.reasons, "experience", ", ", "reasons", 512, 10)}]\n${formatRecord(h.record)}`)
         : "no experience records match (retrieval runs before escalation; a miss means the problem is new to this system)",
       data: { hits: hits.map((h) => ({ score: h.score, reasons: h.reasons, record: h.record })) },
     };
@@ -166,20 +180,20 @@ export function runExperienceCommand(
     try {
       jsonl = store.exportTraining({ enabled: exportEnabled });
     } catch (e) {
-      return { code: EXIT.USAGE, text: `ra experience export: ${e instanceof Error ? e.message : String(e)}` };
+      return { code: EXIT.USAGE, text: `ra experience export: ${prose(e instanceof Error ? e.message : String(e), "error")}` };
     }
     const out = flagValue("--out");
     if (out) {
       try {
         writeFileSync(out, jsonl, "utf-8");
       } catch (e) {
-        return { code: EXIT.RUNTIME, text: `ra experience export: cannot write to '${out}': ${e instanceof Error ? e.message : String(e)} (fix: pass a writable --out path)` };
+        return { code: EXIT.RUNTIME, text: `ra experience export: cannot write to '${prose(out, "--out")}': ${prose(e instanceof Error ? e.message : String(e), "error")} (fix: pass a writable --out path)` };
       }
       const count = jsonl.trim().split("\n").length - 1;
-      return { code: EXIT.OK, text: `training-data export written to ${out} (${count} verified records; header labelled: not training, no weights modified)`, data: { out, records: count } };
+      return { code: EXIT.OK, text: `training-data export written to ${prose(out, "--out")} (${count} verified records; header labelled: not training, no weights modified)`, data: { out, records: count } };
     }
     return { code: EXIT.OK, text: jsonl.trimEnd(), data: { jsonl } };
   }
 
-  return { code: EXIT.USAGE, text: `ra experience: unknown subcommand '${sub}'. Usage: ra experience list|show|search|export [--json]` };
+  return { code: EXIT.USAGE, text: `ra experience: unknown subcommand '${id(sub, "subcommand")}'. Usage: ra experience list|show|search|export [--json]` };
 }

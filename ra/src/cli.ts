@@ -1299,7 +1299,7 @@ if (args[0] === "status") {
     process.exit(0);
   }
   const harnessLine = (label: string, h: ReturnType<typeof harnessFor>) =>
-    h ? `Harness (${label}): ${h.profileId} (${h.tier}, ${h.evalStatus}, ${h.source} match · edits ${h.editFormat} · repair ${h.repair} · budget ${h.contextBudget.toLocaleString()} · effort ${h.effort.level} → ${h.effort.applied})` : null;
+    h ? `Harness (${label}): ${boundCliText(h.profileId, "profile", "status")} (${boundCliText(h.tier, "tier", "status")}, ${boundCliText(h.evalStatus, "eval status", "status")}, ${boundCliText(h.source, "source", "status")} match · edits ${boundCliText(h.editFormat, "edit format", "status")} · repair ${boundCliText(h.repair, "repair", "status")} · budget ${h.contextBudget.toLocaleString()} · effort ${boundCliText(h.effort.level, "effort", "status")} → ${boundCliText(h.effort.applied, "effort applied", "status")})` : null;
   console.log(
     [
       formatRaStatus({
@@ -1312,10 +1312,10 @@ if (args[0] === "status") {
       }),
       harnessLine("model", harness.model),
       harnessLine("small", harness.small),
-      ...(laneError ? [`Lanes: unavailable (${laneError})`] : laneStates.map((s) => {
+      ...(laneError ? [`Lanes: unavailable (${boundCliText(laneError, "error", "status", CLI_PROSE_MAX)})`] : laneStates.map((s) => {
         const pr = formatProviderReported(s);
         const left = Number.isFinite(s.remainingTokens) ? `${s.remainingTokens.toLocaleString()} tok left` : "uncapped";
-        return `Lane ${s.lane}: ledger-derived ${s.usedTokens.toLocaleString()} tok used · ${left} · ${s.requests} req${pr ? ` · ${pr}` : " · provider-reported: none observed (ledger only)"}`;
+        return `Lane ${boundCliText(s.lane, "lane", "status")}: ledger-derived ${s.usedTokens.toLocaleString()} tok used · ${left} · ${s.requests} req${pr ? ` · ${pr}` : " · provider-reported: none observed (ledger only)"}`;
       })),
     ]
       .filter(Boolean)

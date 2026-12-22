@@ -3,6 +3,7 @@ import { BRAND } from "../../ra/src/brand.ts";
 import { pickOllamaEndpoint } from "./ollama.ts";
 import { hostTag } from "./tui.ts";
 import { profileNotableRegex } from "./ping.ts";
+import { capRenderField, capRenderList } from "./truncate.ts";
 
 export async function formatRaWhich(
   env: Record<string, string | undefined>,
@@ -13,15 +14,18 @@ export async function formatRaWhich(
     const host = hostTag(small.baseURL, small.kind);
     const notable = profileNotableRegex(configured);
     const picks = small.availableModels.filter((m) => notable.test(m));
+    // W1-m delegated render bounds (PROVISIONAL): endpoint/model/
+    // error fields echoed whole; cap 512 id / 2,048 prose, rows as
+    // before (4) with named omission, normal output byte-identical.
     return [
       `${BRAND.proseName} which`,
-      `small → @${host}  ${small.baseURL.replace(/\/v1\/?$/, "")}`,
+      `small → @${host}  ${capRenderField(small.baseURL.replace(/\/v1\/?$/, ""), 2048)}`,
       picks.length
-        ? `  models: ${picks.slice(0, 4).join(", ")}`
-        : `  models: (none of the configured profile models on this host — first 4: ${small.availableModels.slice(0, 4).join(", ") || "none"})`,
+        ? `  models: ${capRenderList(picks, ", ", 4)}`
+        : `  models: (none of the configured profile models on this host — first 4: ${capRenderList(small.availableModels, ", ", 4) || "none"})`,
       `RA prefer small@${host} → ${env.OLLAMA_API_KEY ? "big@cloud" : "big@down"}`,
     ].join("\n");
   } catch (e) {
-    return `${BRAND.proseName} which\nsmall → unreachable (${String(e)})`;
+    return `${BRAND.proseName} which\nsmall → unreachable (${capRenderField(String(e), 2048)})`;
   }
 }

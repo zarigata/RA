@@ -39,6 +39,14 @@ import { formatProviderHealth, latestProviderHealth } from "./provider-health.ts
 import { routeIntelligence } from "./routing-engine.ts";
 import { formatJournalRecord, sharedRoutingJournal } from "./routing-journal.ts";
 import { sharedLaneLedger } from "./usage-lanes.ts";
+import { boundCliJoin, boundCliText, CLI_PROSE_MAX } from "./cli-output.ts";
+
+/* W1-m delegated render bounds (PROVISIONAL): intelligence result
+ * text echoed config/store/argv fields whole with uncapped rows.
+ * Identifier 512 / prose 2,048 / rows 100, truncation/omission
+ * named, normal output byte-identical, --json data untouched. */
+const id = (v: unknown, label: string) => boundCliText(v, label, "intelligence");
+const prose = (v: unknown, label: string) => boundCliText(v, label, "intelligence", CLI_PROSE_MAX);
 
 export interface IntelligenceCliResult {
   code: number;
@@ -76,19 +84,19 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
     registry: { models: number; measured: number };
   };
   const lines: string[] = [];
-  lines.push(`${BRAND.proseName} intelligence — mode: ${resolved.mode} (${resolved.modeSource})`);
-  lines.push(`cloud authorization: ${resolved.cloudAuthorized ? "yes" : "no"} (${resolved.cloudAuthorizedSource})`);
+  lines.push(`${BRAND.proseName} intelligence — mode: ${id(resolved.mode, "mode")} (${id(resolved.modeSource, "mode source")})`);
+  lines.push(`cloud authorization: ${resolved.cloudAuthorized ? "yes" : "no"} (${id(resolved.cloudAuthorizedSource, "cloud authorization source")})`);
   lines.push(`routing: ${resolved.routingEnabled ? "evidence-ranked (intelligence block present)" : "journal-only (no intelligence block; role defaults stand)"}`);
   lines.push("");
   lines.push("levels:");
   for (const level of LEVELS) {
     const slot = resolved.tiers[level];
-    lines.push(`  L${LEVEL_INDEX[level]} ${levelDisplayName(level).padEnd(11)} ${slot.model ?? "(deterministic — no model)"}  [${slot.source}]${slot.allowCloud != null ? ` allow_cloud=${slot.allowCloud}` : ""}${slot.endpointClass ? ` endpoint_class=${slot.endpointClass}${slot.endpointClass === "local" ? " (local-class-via-gateway when the URL is remote — not true-local)" : ""}` : ""}`);
+    lines.push(`  L${LEVEL_INDEX[level]} ${levelDisplayName(level).padEnd(11)} ${slot.model == null ? "(deterministic — no model)" : id(slot.model, "model")}  [${id(slot.source, "source")}]${slot.allowCloud != null ? ` allow_cloud=${slot.allowCloud}` : ""}${slot.endpointClass ? ` endpoint_class=${id(slot.endpointClass, "endpoint class")}${slot.endpointClass === "local" ? " (local-class-via-gateway when the URL is remote — not true-local)" : ""}` : ""}`);
   }
   lines.push("");
   const caps = resolved.budgets;
   const capText = Object.entries(caps).length
-    ? Object.entries(caps).map(([k, v]) => `${k}=${v}`).join(" · ")
+    ? boundCliJoin(Object.entries(caps).map(([k, v]) => `${id(k, "budget cap")}=${id(v, "budget cap value")}`), "intelligence", " · ", "budget caps", CLI_PROSE_MAX)
     : "none configured (lane windows still pace; set intelligence.budgets for hard caps)";
   lines.push(`budget caps: ${capText}`);
   const st = data.budgets.state;
@@ -99,11 +107,11 @@ function showText(config: RaConfig, resolved: ResolvedIntelligence): string {
   const s = resolved.stall;
   lines.push(`escalation (M3): repeated-failure threshold ${s.maxRepeatedFailures} · no-progress ${s.maxNoProgressCycles} cycles · reasoning-loop ${s.maxReasoningWithoutEdits} steps · regression +${s.regressionGrowthThreshold} · cap ${s.maxEscalations}/task · cooldown ${s.escalationCooldownSteps} steps · mentor direct implementation ${resolved.mentor.directImplementation ? "ON (policy-gated)" : "off (local implements)"}`);
   lines.push(`experience (M4): memory ${resolved.memory.enabled ? "enabled" : "disabled"} · retrieval threshold ${resolved.memory.retrievalThreshold} · training export ${resolved.memory.trainingExportEnabled ? "enabled" : "disabled (default)"} · weight training never automatic (ra experience list)`);
-  lines.push(`verification (M3): ${resolved.verification.command ? `command: ${resolved.verification.command}` : "no command configured (test evidence gates completion when present)"} · completion rejections tolerated ${s.maxCompletionRejections}`);
-  lines.push(`tribunal (M5): independent review ${resolved.verification.independentReview ? "ON (builder never judges own work)" : "off"} · model review ${resolved.verification.modelReview} · test-weakening ${resolved.verification.allowTestWeakening ? "WAIVED by config" : "blocked"} · visual ${resolved.verification.visualCommand ? `capture: ${resolved.verification.visualCommand}` : "not applicable (no visual surface configured)"} · formal ${resolved.verification.formalCommands.length ? `${resolved.verification.formalCommands.length} declared check(s)` : "insufficient-evidence (none declared)"} (ra intelligence tribunal)`);
+  lines.push(`verification (M3): ${resolved.verification.command ? `command: ${prose(resolved.verification.command, "verification command")}` : "no command configured (test evidence gates completion when present)"} · completion rejections tolerated ${s.maxCompletionRejections}`);
+  lines.push(`tribunal (M5): independent review ${resolved.verification.independentReview ? "ON (builder never judges own work)" : "off"} · model review ${id(resolved.verification.modelReview, "model review")} · test-weakening ${resolved.verification.allowTestWeakening ? "WAIVED by config" : "blocked"} · visual ${resolved.verification.visualCommand ? `capture: ${prose(resolved.verification.visualCommand, "visual command")}` : "not applicable (no visual surface configured)"} · formal ${resolved.verification.formalCommands.length ? `${resolved.verification.formalCommands.length} declared check(s)` : "insufficient-evidence (none declared)"} (ra intelligence tribunal)`);
   lines.push(`observability (M5): ra intelligence observe (ladder · why-this-model · escalations · budget burn · memories · tribunal · provider health · hardware)`);
   const health = latestProviderHealth();
-  lines.push(`provider health (M5): ${health.length ? health.map((h) => `${h.provider}=${h.ok ? "OK" : "DOWN"}${h.stale ? " (stale)" : ""}`).join(" · ") : "no probe records yet"} (ra intelligence providers)`);
+  lines.push(`provider health (M5): ${health.length ? boundCliJoin(health.map((h) => `${id(h.provider, "provider")}=${h.ok ? "OK" : "DOWN"}${h.stale ? " (stale)" : ""}`), "intelligence", " · ", "providers", CLI_PROSE_MAX) : "no probe records yet"} (ra intelligence providers)`);
   lines.push("modes: offline (zero external) · local-first (cloud needs authorization) · hybrid (auto within budget) · performance (quality-first) · cloud-only (explicit only)");
   return lines.join("\n");
 }
@@ -134,7 +142,7 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
         if (eq < 0) i++;
         continue;
       }
-      return { code: EXIT.USAGE, text: `ra intelligence: unknown flag '${name}'. Usage: ${usage}` };
+      return { code: EXIT.USAGE, text: `ra intelligence: unknown flag '${id(name, "flag")}'. Usage: ${usage}` };
     }
     positional.push(a);
   }
@@ -146,34 +154,34 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
   if (sub === "hardware") {
     const params = flagValues.get("--params");
     if (params !== undefined && !(Number.isFinite(Number(params)) && Number(params) > 0)) {
-      return { code: EXIT.USAGE, text: `ra intelligence hardware: --params needs a positive number of billions (got '${params}'; fix: --params 27)` };
+      return { code: EXIT.USAGE, text: `ra intelligence hardware: --params needs a positive number of billions (got '${id(params, "--params")}'; fix: --params 27)` };
     }
     const quant = flagValues.get("--quant");
     if (quant !== undefined && !["4", "8", "16"].includes(quant)) {
-      return { code: EXIT.USAGE, text: `ra intelligence hardware: --quant must be 4, 8 or 16 (got '${quant}'; fix: --quant 4)` };
+      return { code: EXIT.USAGE, text: `ra intelligence hardware: --quant must be 4, 8 or 16 (got '${id(quant, "--quant")}'; fix: --quant 4)` };
     }
     const context = flagValues.get("--context");
     if (context !== undefined && !(/^\d+$/.test(context) && Number(context) > 0)) {
-      return { code: EXIT.USAGE, text: `ra intelligence hardware: --context needs a positive token count (got '${context}'; fix: --context 8192)` };
+      return { code: EXIT.USAGE, text: `ra intelligence hardware: --context needs a positive token count (got '${id(context, "--context")}'; fix: --context 8192)` };
     }
   }
   if (sub !== "route" && sub !== "mode" && positional.length > 1) {
-    return { code: EXIT.USAGE, text: `ra intelligence: unexpected argument '${positional[1]}'. Usage: ${usage}` };
+    return { code: EXIT.USAGE, text: `ra intelligence: unexpected argument '${id(positional[1], "argument")}'. Usage: ${usage}` };
   }
   if (sub === "mode" && positional.length > 2) {
-    return { code: EXIT.USAGE, text: `ra intelligence mode: unexpected argument '${positional[2]}'. Usage: ra intelligence mode [<mode>]` };
+    return { code: EXIT.USAGE, text: `ra intelligence mode: unexpected argument '${id(positional[2], "argument")}'. Usage: ra intelligence mode [<mode>]` };
   }
   let config: RaConfig;
   try {
     config = loadRaConfig(opts.root ?? ANUBIS_HOME);
   } catch (e) {
-    return { code: EXIT.CONFIG, text: `ra intelligence: ${e instanceof Error ? e.message : String(e)}` };
+    return { code: EXIT.CONFIG, text: `ra intelligence: ${prose(e instanceof Error ? e.message : String(e), "error")}` };
   }
   let resolved: ResolvedIntelligence;
   try {
     resolved = resolveIntelligence(config);
   } catch (e) {
-    return { code: EXIT.CONFIG, text: `ra intelligence: ${e instanceof Error ? e.message : String(e)}` };
+    return { code: EXIT.CONFIG, text: `ra intelligence: ${prose(e instanceof Error ? e.message : String(e), "error")}` };
   }
 
   if (sub === "show") {
@@ -187,12 +195,12 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
       const data = { mode: resolved.mode, modeSource: resolved.modeSource, cloudAuthorized: resolved.cloudAuthorized, cloudAuthorizedSource: resolved.cloudAuthorizedSource };
       return {
         code: EXIT.OK,
-        text: `mode: ${resolved.mode} (${resolved.modeSource})\ncloud authorized: ${resolved.cloudAuthorized} (${resolved.cloudAuthorizedSource})\nchange with: ra intelligence mode <${INTELLIGENCE_MODES.join("|")}>`,
+        text: `mode: ${id(resolved.mode, "mode")} (${id(resolved.modeSource, "mode source")})\ncloud authorized: ${resolved.cloudAuthorized} (${id(resolved.cloudAuthorizedSource, "cloud authorization source")})\nchange with: ra intelligence mode <${INTELLIGENCE_MODES.join("|")}>`,
         data,
       };
     }
     if (!(INTELLIGENCE_MODES as readonly string[]).includes(target)) {
-      return { code: EXIT.USAGE, text: `ra intelligence mode: unknown mode '${target}' (expected ${INTELLIGENCE_MODES.join(" | ")})` };
+      return { code: EXIT.USAGE, text: `ra intelligence mode: unknown mode '${id(target, "mode")}' (expected ${INTELLIGENCE_MODES.join(" | ")})` };
     }
     return {
       code: EXIT.OK,
@@ -228,10 +236,12 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
     const registry = sharedCapabilityRegistry();
     const data = registry.toJSON();
     const lines = [`capability registry — ${registry.size} models (measured evidence only; sources per record)`];
-    for (const rec of registry.all()) {
-      const suites = Object.entries(rec.suites).map(([s, e]) => `${s}:${(e.cleanPassAt1 ?? e.passAt1).toFixed(3)}`).join(" ") || "unmeasured";
-      lines.push(`  ${rec.model} [${rec.costClass}] pass@1 ${suites} · tool-rel ${rec.toolCall?.reliability == null ? "unrecorded" : rec.toolCall.reliability.toFixed(3)} · ctx ${rec.contextTokens?.toLocaleString() ?? "?"} · health ${rec.health}`);
+    const allRecs = registry.all();
+    for (const rec of allRecs.slice(0, 100)) {
+      const suites = boundCliJoin(Object.entries(rec.suites).map(([s, e]) => `${id(s, "suite")}:${(e.cleanPassAt1 ?? e.passAt1).toFixed(3)}`), "intelligence", " ", "suites", 512, 10) || "unmeasured";
+      lines.push(`  ${id(rec.model, "model")} [${id(rec.costClass, "cost class")}] pass@1 ${suites} · tool-rel ${rec.toolCall?.reliability == null ? "unrecorded" : rec.toolCall.reliability.toFixed(3)} · ctx ${rec.contextTokens?.toLocaleString() ?? "?"} · health ${id(rec.health, "health")}`);
     }
+    if (allRecs.length > 100) lines.push(`Showing 100 of ${allRecs.length} models (${allRecs.length - 100} more omitted in intelligence render: exceeds the 100-row cap).`);
     return { code: EXIT.OK, text: lines.join("\n"), data };
   }
 
@@ -275,7 +285,7 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
     const records = sharedRoutingJournal().read({ kind: "tribunal", limit: 10 });
     const waivers = sharedRoutingJournal().read({ kind: "tribunal-waiver" });
     const data = { records, waivers: waivers.length, independentReview: resolved.verification.independentReview, modelReview: resolved.verification.modelReview };
-    const head = `quality tribunal (§9): independent review ${resolved.verification.independentReview ? "ON" : "off"} · model review ${resolved.verification.modelReview} · test-weakening waivers ${waivers.length}`;
+    const head = `quality tribunal (§9): independent review ${resolved.verification.independentReview ? "ON" : "off"} · model review ${id(resolved.verification.modelReview, "model review")} · test-weakening waivers ${waivers.length}`;
     return {
       code: EXIT.OK,
       text: records.length ? `${head}\n${records.map(formatJournalRecord).join("\n")}` : `${head}\nno tribunal verdicts recorded yet (verdicts land when an intelligence-configured run claims DONE)`,
@@ -309,7 +319,7 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
         if (!model) continue;
         const m = model.match(/(\d+(?:\.\d+)?)\s*b\b/i);
         if (m) targets.push({ label: `${levelDisplayName(level)} ${model}`, paramsB: Number(m[1]) });
-        else fits.push(`${levelDisplayName(level)} ${model}: parameter count not parseable from model id — use --params <B> for a fit estimate`);
+        else fits.push(`${levelDisplayName(level)} ${id(model, "model")}: parameter count not parseable from model id — use --params <B> for a fit estimate`);
       }
     }
     for (const t of targets) {
@@ -330,5 +340,5 @@ export function runIntelligenceCommand(args: string[], opts: { root?: string; cw
     };
   }
 
-  return { code: EXIT.USAGE, text: `ra intelligence: unknown subcommand '${sub}'. Usage: ra intelligence show|mode|route|registry|journal|observe|tribunal|providers|hardware [--json]` };
+  return { code: EXIT.USAGE, text: `ra intelligence: unknown subcommand '${id(sub, "subcommand")}'. Usage: ra intelligence show|mode|route|registry|journal|observe|tribunal|providers|hardware [--json]` };
 }

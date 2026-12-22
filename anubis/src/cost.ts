@@ -119,7 +119,11 @@ export function priceTableFreshness(
 const FREE_PREFIXES = ["ollama/", "ollama-lan/", "lmstudio/", "lmstudio-lan/", "llamacpp/", "llamacpp-lan/"];
 
 export function isFree(model: string): boolean {
-  return FREE_PREFIXES.some((p) => model.startsWith(p));
+  // W1-m summary/timings/cost delegates (2026-12-22): hostile
+  // model shapes (null/number from a mangled store or direct
+  // caller) threw here and in every delegate below. Non-string
+  // model = unpriced, never a throw; normal models identical.
+  return typeof model === "string" && FREE_PREFIXES.some((p) => model.startsWith(p));
 }
 
 // ---- config-driven price overrides (per-provider pricing, D2) ----
@@ -134,7 +138,19 @@ export interface PricingEntry {
 let priceOverrides: Record<string, ModelPrice> = {};
 
 export function setPriceOverrides(map: Record<string, ModelPrice>): void {
-  priceOverrides = map;
+  // Normalize at registration: a hostile map (null, string/NaN/
+  // Infinity/negative prices) previously threw in priceFor or
+  // produced NaN/Infinity costs (JSON null in cost --json).
+  const out: Record<string, ModelPrice> = {};
+  if (map && typeof map === "object" && !Array.isArray(map)) {
+    for (const [key, v] of Object.entries(map)) {
+      if (!key || !v || typeof v !== "object") continue;
+      const i = (v as ModelPrice).in, o = (v as ModelPrice).out;
+      if (typeof i === "number" && Number.isFinite(i) && i >= 0 &&
+          typeof o === "number" && Number.isFinite(o) && o >= 0) out[key] = { in: i, out: o };
+    }
+  }
+  priceOverrides = out;
 }
 
 /** Test hygiene: drop registered overrides. */
@@ -156,6 +172,7 @@ export function priceOverridesFromConfig(config: {
   pricing?: Record<string, PricingEntry>;
 }): Record<string, ModelPrice> {
   const out: Record<string, ModelPrice> = {};
+  if (!config || typeof config !== "object" || Array.isArray(config)) return out;
   const add = (key: string, i: unknown, o: unknown) => {
     const inPerM = Number(i);
     const outPerM = Number(o);
@@ -163,23 +180,27 @@ export function priceOverridesFromConfig(config: {
       out[key] = { in: inPerM, out: outPerM };
     }
   };
-  const providers = (config.provider ?? {}) as Record<string, {
+  const providers = (config.provider && typeof config.provider === "object" && !Array.isArray(config.provider)
+    ? config.provider : {}) as Record<string, {
     options?: { pricing?: PricingEntry };
     models?: Record<string, { cost?: { input?: number; output?: number } }>;
   }>;
   for (const [name, def] of Object.entries(providers)) {
     if (!def || typeof def !== "object") continue;
     const perProvider = def.options?.pricing;
-    for (const [id, model] of Object.entries(def.models ?? {})) {
+    const models = def.models && typeof def.models === "object" && !Array.isArray(def.models) ? def.models : {};
+    for (const [id, model] of Object.entries(models)) {
       if (perProvider) add(`${name}/${id}`, perProvider.input_per_m, perProvider.output_per_m);
       if (model?.cost) add(`${name}/${id}`, model.cost.input, model.cost.output);
     }
   }
-  for (const [key, p] of Object.entries(config.pricing ?? {})) add(key, p?.input_per_m, p?.output_per_m);
+  const pricing = config.pricing && typeof config.pricing === "object" && !Array.isArray(config.pricing) ? config.pricing : {};
+  for (const [key, p] of Object.entries(pricing)) add(key, p?.input_per_m, p?.output_per_m);
   return out;
 }
 
 export function priceFor(model: string): ModelPrice {
+  if (typeof model !== "string" || !model) return { in: 0, out: 0 };
   if (isFree(model)) return { in: 0, out: 0 };
   if (priceOverrides[model]) return priceOverrides[model]!;
   const table = PRICE_TABLE[model];
@@ -196,7 +217,11 @@ export function priceFor(model: string): ModelPrice {
 
 export function estimateCost(model: string, inputTokens: number, outputTokens: number): number {
   const p = priceFor(model);
-  return (inputTokens / 1e6) * p.in + (outputTokens / 1e6) * p.out;
+  // Hostile counters (string/NaN/Infinity/negative) read as 0 —
+  // never NaN/Infinity cost (JSON null, $Infinity totals); absurd
+  // price x tokens saturates finite (PROVISIONAL cap).
+  const cost = (finiteNonNeg(inputTokens) / 1e6) * p.in + (finiteNonNeg(outputTokens) / 1e6) * p.out;
+  return Number.isFinite(cost) ? Math.min(cost, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
 }
 
 /**
@@ -262,9 +287,12 @@ export function formatReport(reports: CostReport[], now: number = Date.now()): s
   const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "models");
   if (omitted) lines.push(omitted);
   const billable = all.filter((r) => !isSubscriptionCovered(r.model));
+  // A non-finite row cost or an overflowing sum must read unknown,
+  // never $Infinity or a silent 0 undercount (W1-m 2026-12-22).
+  const totalKnown = billable.every((r) => typeof r.cost === "number" && Number.isFinite(r.cost));
   const total = billable.reduce((s, r) => s + renderNum(r.cost), 0);
   const subCount = all.length - billable.length;
-  lines.push(`TOTAL: $${total.toFixed(6)}${subCount ? ` (+${subCount} subscription-covered model${subCount > 1 ? "s" : ""})` : ""}`);
+  lines.push(`TOTAL: ${totalKnown && Number.isFinite(total) ? `$${total.toFixed(6)}` : "cost unknown"}${subCount ? ` (+${subCount} subscription-covered model${subCount > 1 ? "s" : ""})` : ""}`);
   lines.push(`Costs are ${priceTableFreshness(now).label}; your provider bill is the source of truth.`);
   return lines.join("\n");
 }
@@ -433,14 +461,16 @@ export function formatSessionUsage(rows: SessionUsage[], now: number = Date.now(
   );
   const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "rows");
   if (omitted) lines.push(omitted);
+  const totalKnown = all.every((r) => typeof r.cost === "number" && Number.isFinite(r.cost));
   const total = all.reduce((s, r) => s + renderNum(r.cost), 0);
-  lines.push(`TOTAL: $${total.toFixed(6)}`);
+  lines.push(`TOTAL: ${totalKnown && Number.isFinite(total) ? `$${total.toFixed(6)}` : "cost unknown"}`);
   lines.push(`Costs are ${priceTableFreshness(now).label}; your provider bill is the source of truth.`);
   return lines.join("\n");
 }
 
 /** Tag bare model id with provider for free/paid classification */
 export function tagModel(model: string, cloud: boolean): string {
+  if (typeof model !== "string" || !model) return "";
   if (model.includes("/")) return model;
   return cloud ? `ollama-cloud/${model}` : `ollama-lan/${model}`;
 }
@@ -452,10 +482,12 @@ export function addUsage(
   usage = loadUsage(),
   profile?: string,
 ): Record<string, UsageEntry> {
-  const cur = usage[model] ?? { model, inputTokens: 0, outputTokens: 0 };
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) usage = {};
+  if (typeof model !== "string" || !model) return usage;
+  const cur = normalizeUsageEntry(model, usage[model]);
   cur.inputTokens = addTokenCounts(cur.inputTokens, inputTokens);
   cur.outputTokens = addTokenCounts(cur.outputTokens, outputTokens);
-  if (profile) cur.profile = profile;
+  if (typeof profile === "string" && profile) cur.profile = profile;
   usage[model] = cur;
   saveUsage(usage);
   return usage;
@@ -476,14 +508,16 @@ export function recordChatUsage(
   profileId?: string,
 ): void {
   const tagged = tagModel(model, cloud);
-  let inn = usage?.prompt_tokens ?? 0;
-  let out = usage?.completion_tokens ?? 0;
-  if (!inn && !out && approxChars) {
-    inn = estimateTokensFromChars(approxChars.in);
-    out = estimateTokensFromChars(approxChars.out);
+  if (!tagged) return;
+  const u = usage && typeof usage === "object" ? usage : null;
+  let inn = sanitiseTokenCount(u?.prompt_tokens);
+  let out = sanitiseTokenCount(u?.completion_tokens);
+  if (!inn && !out && approxChars && typeof approxChars === "object") {
+    inn = sanitiseTokenCount(estimateTokensFromChars(finiteNonNeg(approxChars.in)));
+    out = sanitiseTokenCount(estimateTokensFromChars(finiteNonNeg(approxChars.out)));
   }
   if (inn || out) addUsage(tagged, inn, out, loadUsage(), profileId);
-  if (session) recordSessionUsage(session, tagged, inn, out);
+  if (typeof session === "string" && session && (inn || out)) recordSessionUsage(session, tagged, inn, out);
 }
 
 const SESSION_USAGE_PATH = () => join(homedir(), ".ra", "session-usage.json");

@@ -491,3 +491,4 @@ ra/tests/cli-setup-doctor-init-render-bounds.test.ts
 ra/tests/cli-completions-selfcheck-demo-render-bounds.test.ts
 ra/tests/cli-again-history-result-render-bounds.test.ts
 ra/tests/cli-warm-status-render-bounds.test.ts
+ra/tests/cli-summary-timings-cost-render-bounds.test.ts

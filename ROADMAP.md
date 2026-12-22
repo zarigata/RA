@@ -4545,6 +4545,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (remaining delegated renders e.g. summary/timings + cost
     delegates); CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: cli summary/timings + cost delegate
+    bounds** (**DONE 2026-12-22 loop iteration 1846Z**): audit
+    found formatRaSummary/formatRaTimings/formatTimings fields+
+    rows and formatReport/formatSessionUsage rows already
+    bounded — pinned as evidence. Genuinely throwing/dishonest
+    in cost delegates: priceFor/isFree/tagModel hostile model
+    raw TypeErrors, priceOverridesFromConfig null config threw,
+    setPriceOverrides hostile map threw later / NaN-Infinity
+    prices, estimateCost string/NaN/Infinity/negative counters
+    NaN/Infinity/negative cost (JSON null), formatReport/
+    formatSessionUsage overflowing or non-finite totals printed
+    $Infinity or silent 0 undercount, addUsage null ledger /
+    hostile entry threw, recordChatUsage hostile model/usage/
+    approx/session threw or wrote junk rows. Fix: shape-normalize
+    at delegate boundary, hostile counters read 0, absurd cost
+    saturates finite (PROVISIONAL), unknown totals named
+    "cost unknown", normal output byte-identical, --json data
+    whole. Proof: +7 tests
+    ra/tests/cli-summary-timings-cost-render-bounds.test.ts
+    registered offline (hostile 100k, normal byte-identical
+    pins, spawned summary/timings/cost, wiring negative control
+    2 pass/5 fail pre-fix, already-bounded evidence); scoped
+    new+cost neighbours 91/0; full ra temp-HOME chunk0 3,635 pass/2 fail (pack-inventory temp-HOME x2, known class; rerun identical after VM reboot wiped first log) + chunk1 2,019 pass/0 fail = 5,654/2 raw by size-split halves; anubis full 524 pass/5 skip/0 fail; measured proof
+    `docs/assets/w1m-cli-summary-timings-cost-render-bounds.txt`.
+    No visible surface changed (guards only bite hostile
+    shapes), no screenshots. Residual: next W1-m audit surface
+    (remaining delegated renders e.g. env/lanes/providers/
+    models delegates); CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

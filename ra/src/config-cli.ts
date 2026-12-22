@@ -470,53 +470,111 @@ export function inspectConfig(opts: InspectOptions): ConfigInspection {
   return { searched, projectOverride, configPath: selected.exists ? selected.path : null, raw, resolved, sources, issues };
 }
 
+
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): config-show/path/
+ *  validate echoed paths/issues/keys/values/sources whole, so a
+ *  hostile config rendered 405M chars. Identifier 512 / prose 2,048
+ *  / rows 1,000 / list 100 mirror prior render slices; truncation/
+ *  omission named, normal output byte-identical, already-marked
+ *  text un-re-truncated, masked secrets stay masked. */
+export const CONFIG_RENDER_ID_MAX_CHARS = 512;
+export const CONFIG_RENDER_PROSE_MAX_CHARS = 2_048;
+export const CONFIG_RENDER_MAX_ROWS = 1_000;
+export const CONFIG_RENDER_MAX_LIST = 100;
+const CONFIG_TRUNC_RE = /… \[[^\]]*truncated[^\]]*\]$/;
+function boundConfigText(text: unknown, cap: number, what: string): string {
+  const s = typeof text === "string" ? text : String(text ?? "");
+  if (s.length <= cap) return s;
+  if (s.length <= cap + 160 && CONFIG_TRUNC_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${what} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function boundConfigValue(v: unknown): string {
+  let s: string;
+  try { s = formatValue(v); } catch { s = "(unrenderable value)"; }
+  return boundConfigText(s ?? "", CONFIG_RENDER_PROSE_MAX_CHARS, "value");
+}
+/** Iterative flattenKeys twin for render: same DFS order, depth-capped
+ *  so hostile nesting cannot stack-overflow the show surface. */
+function flattenForRender(value: Record<string, unknown>): Array<[string, unknown]> {
+  const out: Array<[string, unknown]> = [];
+  const stack: Array<{ obj: Record<string, unknown>; prefix: string; depth: number; keys: string[]; i: number }> =
+    [{ obj: value, prefix: "", depth: 0, keys: Object.keys(value), i: 0 }];
+  while (stack.length && out.length <= CONFIG_RENDER_MAX_ROWS) {
+    const top = stack[stack.length - 1]!;
+    if (top.i >= top.keys.length) { stack.pop(); continue; }
+    const k = top.keys[top.i++]!;
+    const key = top.prefix ? `${top.prefix}.${k}` : k;
+    const v = top.obj[k];
+    if (v && typeof v === "object" && !Array.isArray(v) && top.depth < 32) {
+      const child = v as Record<string, unknown>;
+      if (!Object.keys(child).length) continue; // flattenKeys parity: empty objects yield no row
+      stack.push({ obj: child, prefix: key, depth: top.depth + 1, keys: Object.keys(child), i: 0 }); continue;
+    }
+    out.push([key, v]);
+  }
+  return out;
+}
+
 function formatValue(v: unknown): string {
   if (typeof v === "string") return v;
-  return JSON.stringify(v);
+  try { return JSON.stringify(v) ?? String(v); } catch { return "(unrenderable value)"; }
 }
 
 export function formatConfigShow(insp: ConfigInspection): string {
+  const searched = Array.isArray(insp?.searched) ? insp.searched : [];
+  const issues = Array.isArray(insp?.issues) ? insp.issues : [];
   const lines: string[] = [];
-  lines.push(`${BRAND.proseName} config — ${insp.configPath ?? "(no config file found)"}`);
-  lines.push(`searched: ${insp.searched.map((c) => `${c.path}${c.selected ? " [selected]" : ""}${c.exists ? "" : " (missing)"}`).join(" · ")}`);
-  if (insp.projectOverride.exists) lines.push(`project override: ${insp.projectOverride.path}`);
-  const errors = insp.issues.filter((i) => i.severity === "error");
-  const warnings = insp.issues.filter((i) => i.severity === "warning");
+  lines.push(`${BRAND.proseName} config — ${insp?.configPath == null ? "(no config file found)" : boundConfigText(insp.configPath, CONFIG_RENDER_PROSE_MAX_CHARS, "config path")}`);
+  lines.push(`searched: ${searched.slice(0, CONFIG_RENDER_MAX_LIST).map((c) => `${boundConfigText(c?.path, CONFIG_RENDER_PROSE_MAX_CHARS, "path")}${c?.selected ? " [selected]" : ""}${c?.exists ? "" : " (missing)"}`).join(" · ")}${searched.length > CONFIG_RENDER_MAX_LIST ? ` · … ${searched.length - CONFIG_RENDER_MAX_LIST} more searched path(s) omitted in render (${CONFIG_RENDER_MAX_LIST}-item cap)` : ""}`);
+  if (insp?.projectOverride?.exists) lines.push(`project override: ${boundConfigText(insp.projectOverride.path, CONFIG_RENDER_PROSE_MAX_CHARS, "project override path")}`);
+  const errors = issues.filter((i) => i?.severity === "error");
+  const warnings = issues.filter((i) => i?.severity === "warning");
   if (errors.length) {
     lines.push("", "Errors:");
-    for (const i of errors) lines.push(`  ${i.file} ${i.message} (expected: ${i.expected})`);
+    for (const i of errors.slice(0, CONFIG_RENDER_MAX_ROWS)) lines.push(`  ${boundConfigText(i.file, CONFIG_RENDER_PROSE_MAX_CHARS, "file")} ${boundConfigText(i.message, CONFIG_RENDER_PROSE_MAX_CHARS, "message")} (expected: ${boundConfigText(i.expected, CONFIG_RENDER_ID_MAX_CHARS, "expected")})`);
+    if (errors.length > CONFIG_RENDER_MAX_ROWS) lines.push(`  … ${errors.length - CONFIG_RENDER_MAX_ROWS} more error(s) omitted in render (${CONFIG_RENDER_MAX_ROWS}-row cap)`);
   }
   if (warnings.length) {
     lines.push("", "Warnings:");
-    for (const i of warnings) lines.push(`  ${i.file} ${i.message}`);
+    for (const i of warnings.slice(0, CONFIG_RENDER_MAX_ROWS)) lines.push(`  ${boundConfigText(i.file, CONFIG_RENDER_PROSE_MAX_CHARS, "file")} ${boundConfigText(i.message, CONFIG_RENDER_PROSE_MAX_CHARS, "message")}`);
+    if (warnings.length > CONFIG_RENDER_MAX_ROWS) lines.push(`  … ${warnings.length - CONFIG_RENDER_MAX_ROWS} more warning(s) omitted in render (${CONFIG_RENDER_MAX_ROWS}-row cap)`);
   }
-  if (insp.resolved) {
+  if (insp?.resolved) {
     lines.push("", "Resolved config (secrets masked; source per key):");
-    const masked = maskSecrets(insp.resolved) as Record<string, unknown>;
-    for (const [k, v] of flattenKeys(masked)) {
-      lines.push(`  ${k} = ${formatValue(v)}  [${insp.sources[k] ?? insp.sources[k.split(".")[0]!] ?? "file"}]`);
+    let masked: Record<string, unknown>;
+    try { masked = maskSecrets(insp.resolved) as Record<string, unknown>; }
+    catch { lines.push("  (resolved config unrenderable: masking failed on hostile nesting; values withheld)"); return lines.join("\n"); }
+    const flat = flattenForRender(masked && typeof masked === "object" ? masked : {});
+    for (const [k, v] of flat.slice(0, CONFIG_RENDER_MAX_ROWS)) {
+      lines.push(`  ${boundConfigText(k, CONFIG_RENDER_ID_MAX_CHARS, "key")} = ${boundConfigValue(v)}  [${boundConfigText(insp.sources?.[k] ?? insp.sources?.[k.split(".")[0]!] ?? "file", CONFIG_RENDER_ID_MAX_CHARS, "source")}]`);
     }
+    if (flat.length > CONFIG_RENDER_MAX_ROWS) lines.push(`  … more resolved key(s) omitted in render (${CONFIG_RENDER_MAX_ROWS}-row cap)`);
   }
   return lines.join("\n");
 }
 
 export function formatConfigPath(insp: ConfigInspection): string {
   const lines = [`${BRAND.proseName} config search order:`];
-  insp.searched.forEach((c, i) => {
-    lines.push(`  ${i + 1}. ${c.path} (${c.kind})${c.exists ? "" : " — missing"}${c.selected ? " ← selected" : ""}`);
+  const searched = Array.isArray(insp?.searched) ? insp.searched : [];
+  searched.slice(0, CONFIG_RENDER_MAX_ROWS).forEach((c, i) => {
+    lines.push(`  ${i + 1}. ${boundConfigText(c?.path, CONFIG_RENDER_PROSE_MAX_CHARS, "path")} (${boundConfigText(c?.kind, CONFIG_RENDER_ID_MAX_CHARS, "kind")})${c?.exists ? "" : " — missing"}${c?.selected ? " ← selected" : ""}`);
   });
-  lines.push(`  project override: ${insp.projectOverride.path}${insp.projectOverride.exists ? " (present; model/small_model only)" : " (absent)"}`);
+  if (searched.length > CONFIG_RENDER_MAX_ROWS) lines.push(`  … ${searched.length - CONFIG_RENDER_MAX_ROWS} more searched path(s) omitted in render (${CONFIG_RENDER_MAX_ROWS}-row cap)`);
+  lines.push(`  project override: ${boundConfigText(insp?.projectOverride?.path, CONFIG_RENDER_PROSE_MAX_CHARS, "project override path")}${insp?.projectOverride?.exists ? " (present; model/small_model only)" : " (absent)"}`);
   lines.push("  env overrides: RA_MODEL/ANUBIS_MODEL → model · RA_SMALL_MODEL/ANUBIS_SMALL_MODEL → small_model · RA_FALLBACK/RA_SMALL_FALLBACK → fallbacks");
   return lines.join("\n");
 }
 
 export function formatConfigValidate(insp: ConfigInspection): string {
-  const errors = insp.issues.filter((i) => i.severity === "error");
-  const warnings = insp.issues.filter((i) => i.severity === "warning");
-  if (!errors.length && !warnings.length) return `ra config validate: ${insp.configPath} valid (no errors, no warnings)`;
+  const issues = Array.isArray(insp?.issues) ? insp.issues : [];
+  const errors = issues.filter((i) => i?.severity === "error");
+  const warnings = issues.filter((i) => i?.severity === "warning");
+  if (!errors.length && !warnings.length) return `ra config validate: ${boundConfigText(insp?.configPath, CONFIG_RENDER_PROSE_MAX_CHARS, "config path")} valid (no errors, no warnings)`;
   const lines: string[] = [];
-  for (const i of errors) lines.push(`error: ${i.file} ${i.message} (expected: ${i.expected})`);
-  for (const i of warnings) lines.push(`warning: ${i.file} ${i.message}`);
+  for (const i of errors.slice(0, CONFIG_RENDER_MAX_ROWS)) lines.push(`error: ${boundConfigText(i.file, CONFIG_RENDER_PROSE_MAX_CHARS, "file")} ${boundConfigText(i.message, CONFIG_RENDER_PROSE_MAX_CHARS, "message")} (expected: ${boundConfigText(i.expected, CONFIG_RENDER_ID_MAX_CHARS, "expected")})`);
+  if (errors.length > CONFIG_RENDER_MAX_ROWS) lines.push(`… ${errors.length - CONFIG_RENDER_MAX_ROWS} more error(s) omitted in render (${CONFIG_RENDER_MAX_ROWS}-row cap)`);
+  for (const i of warnings.slice(0, CONFIG_RENDER_MAX_ROWS)) lines.push(`warning: ${boundConfigText(i.file, CONFIG_RENDER_PROSE_MAX_CHARS, "file")} ${boundConfigText(i.message, CONFIG_RENDER_PROSE_MAX_CHARS, "message")}`);
+  if (warnings.length > CONFIG_RENDER_MAX_ROWS) lines.push(`… ${warnings.length - CONFIG_RENDER_MAX_ROWS} more warning(s) omitted in render (${CONFIG_RENDER_MAX_ROWS}-row cap)`);
   lines.push(errors.length ? `ra config validate: FAILED (${errors.length} error(s), ${warnings.length} warning(s))` : `ra config validate: valid with ${warnings.length} warning(s)`);
   return lines.join("\n");
 }

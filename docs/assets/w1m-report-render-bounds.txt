@@ -1,0 +1,47 @@
+W1-m report render bounds — measured proof
+2026-12-22 loop iteration 0116Z. Offline/mocked only, no model calls.
+No visible Board/TUI surface changed (render seams only; normal
+output byte-identical); this measured artifact stands in for
+screenshots, stated honestly.
+
+Audit: formatPermissions joined persisted bash prefixes whole
+(uncapped count x uncapped length) and echoed mode/edit_review/
+sandbox/configPath whole; formatSmokeReport echoed profile id +
+every failure whole, rows uncapped; formatScanReport echoed
+repo/head/class/fingerprint/paths/lines/commits/reason whole,
+findings uncapped; formatConfigShow (plus path/validate) echoed
+configPath/searched/issues/keys/values/sources whole, rows
+uncapped, and formatValue crashed on circular/bigint values while
+flattenKeys stack-overflowed on hostile nesting.
+
+Pre-fix on aaaffd5 (measured live, 100K-char fields):
+  permissions 1000x100K prefixes + fields: 100,505,151 chars
+  smoke 100K id + 100K failure:                200,207 chars
+  smoke 5000 rows x 1K failure:              5,195,200 chars
+  scan one finding, 1000x100K paths/commits: 200,772,542 chars
+  scan 5000 rows x 1K path/reason:          10,295,492 chars
+  config-show 1000 issues + 5000 keys:     405,324,995 chars
+
+Fix PROVISIONAL: identifier 512 / prose 2,048 / rows 1,000 /
+list 100 caps mirror prior W1-m render slices; truncation and
+omission named with counts, normal output byte-identical,
+already-marked text un-re-truncated, hostile shapes (null,
+circular, bigint, 5000-deep nesting) no crash, config secrets
+stay masked. Config flatten is an iterative depth-capped twin
+of flattenKeys (same DFS order, empty objects yield no row).
+
+Post-fix, same inputs:
+  permissions:    64,677 chars
+  smoke id/fail:   2,911 chars
+  smoke rows:  1,039,262 chars (1000-row cap x 1K failure prose)
+  scan one:      278,445 chars (100-item lists x prose caps)
+  scan rows:   2,059,554 chars (1000-row cap)
+  config-show: 6,070,372 chars (1000 issue rows + 1000 key rows
+               at prose caps; bounded, named, no longer input-sized)
+
+Tests: +10 ra/tests/report-render-bounds.test.ts registered in
+scripts/offline-tests.txt; scoped 49/0 across 5 files (new +
+init-trust-mcp + security-secret-scan + prose-residuals +
+module-prose). Full-suite numbers in ROADMAP W1-m entry.
+Residual: next W1-m audit surface; CONFIG_FILE_MAX_BYTES owner
+call (director-gated, untouched).

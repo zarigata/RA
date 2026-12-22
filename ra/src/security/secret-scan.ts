@@ -489,33 +489,60 @@ export function scanHistory(cwd: string, opts: ScanOptions = {}): ScanReport {
   return report;
 }
 
+
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): fields echoed whole
+ *  flooded this render (see docs/assets/w1m-report-render-bounds.txt).
+ *  Identifier 512 / prose 2,048 / rows 1,000 / list 100 mirror prior
+ *  render slices; truncation/omission named, normal output
+ *  byte-identical, already-marked text un-re-truncated. */
+export const SCAN_RENDER_ID_MAX_CHARS = 512;
+export const SCAN_RENDER_PROSE_MAX_CHARS = 2_048;
+export const SCAN_RENDER_MAX_ROWS = 1_000;
+export const SCAN_RENDER_MAX_LIST = 100;
+const SCAN_TRUNC_RE = /… \[[^\]]*truncated[^\]]*\]$/;
+function boundScanText(text: unknown, cap: number, what: string): string {
+  const s = typeof text === "string" ? text : String(text ?? "");
+  if (s.length <= cap) return s;
+  if (s.length <= cap + 160 && SCAN_TRUNC_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${what} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+
 /** Human report. Redacted by construction: findings carry no values. */
 export function formatScanReport(report: ScanReport): string {
+  const findings = Array.isArray(report?.findings) ? report.findings : [];
+  const byClass = report?.byClass && typeof report.byClass === "object" ? Object.entries(report.byClass) : [];
   const lines: string[] = [];
-  lines.push(`secret scan (full history, redacted): ${report.repo}`);
+  lines.push(`secret scan (full history, redacted): ${boundScanText(report?.repo, SCAN_RENDER_PROSE_MAX_CHARS, "repo")}`);
   lines.push(
-    `head ${report.head ?? "(none)"} · commits ${report.commitsScanned} · blobs scanned ${report.blobsScanned}` +
-      ` · skipped binary ${report.blobsSkippedBinary} · skipped oversized ${report.blobsSkippedOversized}` +
-      (report.malformedLines ? ` · malformed git lines ${report.malformedLines}` : ""),
+    `head ${report?.head == null ? "(none)" : boundScanText(report.head, SCAN_RENDER_ID_MAX_CHARS, "head")} · commits ${report?.commitsScanned} · blobs scanned ${report?.blobsScanned}` +
+      ` · skipped binary ${report?.blobsSkippedBinary} · skipped oversized ${report?.blobsSkippedOversized}` +
+      (report?.malformedLines ? ` · malformed git lines ${report.malformedLines}` : ""),
   );
-  if (report.emptyHistory) lines.push("empty history: no commits reachable, nothing to scan");
+  if (report?.emptyHistory) lines.push("empty history: no commits reachable, nothing to scan");
   lines.push(
-    `findings ${report.findings.length}: suspected-real ${report.suspected} · fixture/placeholder ${report.placeholders}` +
-      (Object.keys(report.byClass).length
-        ? ` · by class ${Object.entries(report.byClass).map(([k, v]) => `${k}=${v}`).join(" ")}`
+    `findings ${findings.length}: suspected-real ${report?.suspected} · fixture/placeholder ${report?.placeholders}` +
+      (byClass.length
+        ? ` · by class ${byClass.slice(0, SCAN_RENDER_MAX_LIST).map(([k, v]) => `${boundScanText(k, SCAN_RENDER_ID_MAX_CHARS, "class")}=${v}`).join(" ")}${byClass.length > SCAN_RENDER_MAX_LIST ? ` … ${byClass.length - SCAN_RENDER_MAX_LIST} more class(es) omitted in render (${SCAN_RENDER_MAX_LIST}-item cap)` : ""}`
         : ""),
   );
-  for (const f of report.findings) {
+  const list = (vals: unknown, cap: number, what: string) => {
+    const arr = Array.isArray(vals) ? vals : [];
+    const shown = arr.slice(0, SCAN_RENDER_MAX_LIST).map((v) => boundScanText(v, cap, what)).join(",");
+    return arr.length > SCAN_RENDER_MAX_LIST ? `${shown},…${arr.length - SCAN_RENDER_MAX_LIST} more ${what}(s) omitted in render (${SCAN_RENDER_MAX_LIST}-item cap)` : shown;
+  };
+  for (const f of findings.slice(0, SCAN_RENDER_MAX_ROWS)) {
+    const commits = Array.isArray(f?.commits) ? f.commits : [];
     lines.push(
-      `  [${f.classification}] ${f.class} fp=${f.fingerprint} len=${f.lengthBucket}` +
-        ` ${f.paths.join(",")}:${f.lines.join(",")}` +
-        ` commits=${f.commits.length ? f.commits.join(",") : "(unknown)"}` +
-        `${f.commitCount > f.commits.length ? ` (+${f.commitCount - f.commits.length} more)` : ""}` +
-        ` blobs=${f.blobCount}` +
-        (f.reason ? ` — ${f.reason}` : ""),
+      `  [${boundScanText(f?.classification, SCAN_RENDER_ID_MAX_CHARS, "classification")}] ${boundScanText(f?.class, SCAN_RENDER_ID_MAX_CHARS, "class")} fp=${boundScanText(f?.fingerprint, SCAN_RENDER_ID_MAX_CHARS, "fingerprint")} len=${boundScanText(f?.lengthBucket, SCAN_RENDER_ID_MAX_CHARS, "length bucket")}` +
+        ` ${list(f?.paths, SCAN_RENDER_PROSE_MAX_CHARS, "path")}:${list(f?.lines, SCAN_RENDER_ID_MAX_CHARS, "line")}` +
+        ` commits=${commits.length ? list(commits, SCAN_RENDER_ID_MAX_CHARS, "commit") : "(unknown)"}` +
+        `${typeof f?.commitCount === "number" && f.commitCount > Math.min(commits.length, SCAN_RENDER_MAX_LIST) ? ` (+${f.commitCount - Math.min(commits.length, SCAN_RENDER_MAX_LIST)} more)` : ""}` +
+        ` blobs=${f?.blobCount}` +
+        (f?.reason ? ` — ${boundScanText(f.reason, SCAN_RENDER_PROSE_MAX_CHARS, "reason")}` : ""),
     );
   }
-  if (report.suspected > 0) {
+  if (findings.length > SCAN_RENDER_MAX_ROWS) lines.push(`  … ${findings.length - SCAN_RENDER_MAX_ROWS} more finding row(s) omitted in render (${SCAN_RENDER_MAX_ROWS}-row cap)`);
+  if ((report?.suspected ?? 0) > 0) {
     lines.push(
       "suspected-real findings need director rotation via the provider dashboard; values are never printed and history is never rewritten by this tool.",
     );

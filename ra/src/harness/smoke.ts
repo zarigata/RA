@@ -261,15 +261,38 @@ export function runHarnessSmoke(profiles: HarnessProfile[] = listHarnessProfiles
   return { generatedAt: new Date().toISOString(), profiles: results, totals, ok: totals.failed === 0 };
 }
 
+
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): fields echoed whole
+ *  flooded this render (see docs/assets/w1m-report-render-bounds.txt).
+ *  Identifier 512 / prose 2,048 / rows 1,000 / list 100 mirror prior
+ *  render slices; truncation/omission named, normal output
+ *  byte-identical, already-marked text un-re-truncated. */
+export const SMOKE_RENDER_ID_MAX_CHARS = 512;
+export const SMOKE_RENDER_PROSE_MAX_CHARS = 2_048;
+export const SMOKE_RENDER_MAX_ROWS = 1_000;
+export const SMOKE_RENDER_MAX_LIST = 100;
+const SMOKE_TRUNC_RE = /… \[[^\]]*truncated[^\]]*\]$/;
+function boundSmokeText(text: unknown, cap: number, what: string): string {
+  const s = typeof text === "string" ? text : String(text ?? "");
+  if (s.length <= cap) return s;
+  if (s.length <= cap + 160 && SMOKE_TRUNC_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${what} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+
 export function formatSmokeReport(report: SmokeReport): string {
+  const totals = (report?.totals ?? {}) as SmokeReport["totals"];
+  const profiles = Array.isArray(report?.profiles) ? report.profiles : [];
   const lines = [
-    `${BRAND.proseName} harness smoke — ${report.totals.profiles} profiles, ${report.totals.passed}/${report.totals.checks} checks passed, ${report.totals.failed} failed`,
+    `${BRAND.proseName} harness smoke — ${totals.profiles} profiles, ${totals.passed}/${totals.checks} checks passed, ${totals.failed} failed`,
     "(offline gate: repair corpus + edit corpus + budget/pressure + schema; live-model evals are P4.3)",
   ];
-  for (const p of report.profiles) {
-    lines.push(`  ${p.failed === 0 ? "✓" : "✗"} ${p.id.padEnd(22)} ${p.passed}/${p.checks}`);
-    for (const f of p.failures) lines.push(`      ${f}`);
+  for (const p of profiles.slice(0, SMOKE_RENDER_MAX_ROWS)) {
+    const failures = Array.isArray(p?.failures) ? p.failures : [];
+    lines.push(`  ${p?.failed === 0 ? "✓" : "✗"} ${boundSmokeText(p?.id ?? "", SMOKE_RENDER_ID_MAX_CHARS, "profile id").padEnd(22)} ${p?.passed}/${p?.checks}`);
+    for (const f of failures.slice(0, SMOKE_RENDER_MAX_LIST)) lines.push(`      ${boundSmokeText(f, SMOKE_RENDER_PROSE_MAX_CHARS, "failure")}`);
+    if (failures.length > SMOKE_RENDER_MAX_LIST) lines.push(`      … ${failures.length - SMOKE_RENDER_MAX_LIST} more failure(s) omitted in render (${SMOKE_RENDER_MAX_LIST}-item cap)`);
   }
-  lines.push(report.ok ? `${BRAND.proseName} harness smoke: PASS` : `${BRAND.proseName} harness smoke: FAIL`);
+  if (profiles.length > SMOKE_RENDER_MAX_ROWS) lines.push(`  … ${profiles.length - SMOKE_RENDER_MAX_ROWS} more profile row(s) omitted in render (${SMOKE_RENDER_MAX_ROWS}-row cap)`);
+  lines.push(report?.ok ? `${BRAND.proseName} harness smoke: PASS` : `${BRAND.proseName} harness smoke: FAIL`);
   return lines.join("\n");
 }

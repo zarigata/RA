@@ -457,3 +457,4 @@ ra/tests/misc-render-bounds.test.ts
 ra/tests/table-todo-echo-bounds.test.ts
 ra/tests/diff-render-bounds.test.ts
 ra/tests/prompt-status-render-bounds.test.ts
+ra/tests/report-render-bounds.test.ts

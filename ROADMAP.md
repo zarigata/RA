@@ -3565,7 +3565,10 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     diffs byte-identical, already-marked lines un-re-truncated.
     Post-fix same inputs: 850,702/847,510/212,399/15,095/4,273.
     Proof: +9 tests ra/tests/diff-render-bounds.test.ts registered
-    offline; scoped 59/0 (6 files); measured proof
+    offline; scoped 59/0 (6 files); full ra temp-HOME offline list
+    5,983 pass / 2 skip / 3 fail (461 files) — pack-inventory x2
+    known temp-HOME env, brand-inventory drift (regen, solo
+    12/0); anubis 516 pass / 5 skip / 0 fail (51 files); measured proof
     `docs/assets/w1m-diff-render-bounds.txt`. No UI surface
     changed, no screenshots. Residual: checkpoint `ra diff` over
     1,000 lines names omission (PROVISIONAL, director may

@@ -477,3 +477,4 @@ ra/tests/cli-mcp-harness-legion-workflow-session-render-bounds.test.ts
 ra/tests/cli-listing-render-bounds.test.ts
 ra/tests/commands-index-render-bounds.test.ts
 ra/tests/cli-skills-import-export-remove-render-bounds.test.ts
+ra/tests/cli-bench-run-init-verify-render-bounds.test.ts

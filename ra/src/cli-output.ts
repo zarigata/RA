@@ -623,3 +623,51 @@ export function formatWorkflowRunsCli(runs: unknown): string {
   return cliBoundedLines(all, "runs", "workflow runs", (r) =>
     `${boundCliField(r?.id, "id", "workflow runs")}  ${boundCliField(r?.workflow, "workflow", "workflow runs")}  ${boundCliField(r?.status, "status", "workflow runs")}  ${cliNum(r?.totals?.tokensIn) + cliNum(r?.totals?.tokensOut)} tok · $${cliNum(r?.totals?.costUsd).toFixed(4)} · ${cliNum(r?.totals?.wallMs)}ms · ${boundCliField(r?.startedAt, "startedAt", "workflow runs")}${r?.model ? ` · models: ${boundCliField(r.model, "model", "workflow runs")}` : ""}`).join("\n");
 }
+
+/* --- bench run / init doctor / verify (W1-m residual) ---
+ * Inline bench-run score/transition loops, init's doctor failing-id
+ * join, and demo/again verify lines rendered disk/runner rows whole
+ * uncapped. Same PROVISIONAL caps: identifier 512 / prose 2,048 /
+ * rows 100; truncation/omission named, normal output byte-identical,
+ * --json untouched. */
+function benchRunScoreLine(r: any, surface: string, withUnexec: boolean): string {
+  const unexec = withUnexec
+    ? ` · unexec ${r?.unexecutableExact?.rate != null ? `${(cliNum(r.unexecutableExact.rate) * 100).toFixed(1)}% (exact)` : r?.unexecutable?.rate != null ? `${(cliNum(r.unexecutable.rate) * 100).toFixed(1)}% (proxy)` : "n/a"}`
+    : "";
+  return `  ${boundCliField(r?.profileId, "profileId", surface).padEnd(22)} pass@1 ${(cliNum(r?.passAt1) * 100).toFixed(1)}% · pass@${cliNum(r?.runsPerTask)} ${(cliNum(r?.passAtK) * 100).toFixed(1)}%${unexec} · median ${cliNum(r?.medianTokens)} tok / ${cliNum(r?.medianWallMs)}ms · $${cliNum(r?.totalCostUsd).toFixed(4)}`;
+}
+function benchRunTransitionLines(transitions: unknown, surface: string): string[] {
+  return cliBoundedLines(cliRows(transitions) as Array<any>, "transitions", surface, (t) =>
+    `  tuned[${boundCliField(t?.profileId, "profileId", surface)}]: ${t?.tuned ? "YES" : "no"} — ${boundCliField(t?.reason, "reason", surface, CLI_PROSE_MAX)}`);
+}
+export function formatBenchCoderFirstCli(result: any): string {
+  const summaries = cliRows(result?.summaries) as Array<any>;
+  const rows = cliRows(result?.rows) as Array<any>;
+  const lines: string[] = [];
+  for (const s of summaries.slice(0, 10)) { // nested cap: each group carries score/transition rows
+    lines.push(`${boundCliField(s?.runId, "runId", "bench run")} · ${boundCliField(s?.suite, "suite", "bench run")} · ${boundCliField(s?.model, "model", "bench run")} · ${s?.live ? "live" : "recorded"}`);
+    lines.push(...cliBoundedLines(cliRows(s?.scores) as Array<any>, "score rows", "bench run", (r) => benchRunScoreLine(r, "bench run", true)));
+    lines.push(...benchRunTransitionLines(s?.transitions, "bench run"));
+  }
+  if (summaries.length > 10) lines.push(cliOmission(10, summaries.length, "groups", "bench run"));
+  lines.push(`coder-first: ${summaries.length} group(s) · ${rows.length} rows · ${rows.filter((r) => r?.pass).length} pass${result?.stoppedReason ? ` · stopped: ${boundCliField(result.stoppedReason, "stoppedReason", "bench run", CLI_PROSE_MAX)}` : ""}`);
+  return lines.join("\n");
+}
+export function formatBenchRunCli(summary: any): string {
+  const s = summary ?? {};
+  const lines = [`${boundCliField(s.runId, "runId", "bench run")} · ${boundCliField(s.suite, "suite", "bench run")} · ${boundCliField(s.model, "model", "bench run")} · ${s.live ? "live" : "recorded"} · scaffold ${boundCliField(s.scaffoldVersion, "scaffoldVersion", "bench run")}`];
+  if (s.partial) lines.push(`  PARTIAL ${cliNum(s.completedCells)}/${cliNum(s.totalCells)} cells — resume with: ra bench run --resume ${boundCliField(s.runId, "runId", "bench run")}${s.live ? " --live" : ""}`);
+  lines.push(...cliBoundedLines(cliRows(s.scores) as Array<any>, "score rows", "bench run", (r) => benchRunScoreLine(r, "bench run", false)));
+  lines.push(...benchRunTransitionLines(s.transitions, "bench run"));
+  lines.push(`rows: benchmarks/runs/${boundCliField(s.runId, "runId", "bench run")}.jsonl · summary: benchmarks/runs/${boundCliField(s.runId, "runId", "bench run")}-summary.json`);
+  return lines.join("\n");
+}
+export function formatInitDoctorCli(checks: unknown): string {
+  const all = cliRows(checks) as Array<any>;
+  const failed = all.filter((c) => c?.status === "fail");
+  return `  doctor: ${all.length - failed.length}/${all.length} checks pass${failed.length ? ` — failing: ${boundCliJoin(failed.map((c) => c?.id), "init doctor", ", ", "failing checks")} (run ra doctor for fixes)` : ""}`;
+}
+export function formatVerifyLinesCli(lines: unknown): string {
+  return cliBoundedLines(cliRows(lines), "verify lines", "verify", (l) =>
+    boundCliField(l, "line", "verify", CLI_PROSE_MAX)).join("\n");
+}

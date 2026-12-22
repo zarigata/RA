@@ -5,7 +5,7 @@ import { loadRaConfig, ensureRaDirs, applyProjectOverride, applyEnvOverrides, Co
 import { loadEnv } from "../../anubis/src/env.ts";
 import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
-import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli } from "./cli-output.ts";
+import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli, formatBenchCoderFirstCli, formatBenchRunCli, formatInitDoctorCli, formatVerifyLinesCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
 import { treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
@@ -1083,12 +1083,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (asJson) {
           console.log(JSON.stringify({ plan: { cells: result.plan.cells.length, coderProfileIds: result.plan.coderProfileIds, totalEstTokens: result.plan.totalEstTokens }, summaries: result.summaries, budgetExceeded: result.budgetExceeded, stoppedReason: result.stoppedReason }, null, 2));
         } else {
-          for (const summary of result.summaries) {
-            console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"}`);
-            for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · unexec ${s.unexecutableExact?.rate != null ? `${(s.unexecutableExact.rate * 100).toFixed(1)}% (exact)` : s.unexecutable?.rate != null ? `${(s.unexecutable.rate * 100).toFixed(1)}% (proxy)` : "n/a"} · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
-            for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
-          }
-          console.log(`coder-first: ${result.summaries.length} group(s) · ${result.rows.length} rows · ${result.rows.filter((r) => r.pass).length} pass${result.stoppedReason ? ` · stopped: ${result.stoppedReason}` : ""}`);
+          console.log(formatBenchCoderFirstCli(result));
         }
         if (result.budgetExceeded) process.exit(EXIT.BUDGET);
         process.exit(result.rows.length && result.rows.every((r) => r.pass) ? EXIT.OK : EXIT.RUNTIME);
@@ -1166,11 +1161,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       if (asJson) {
         console.log(JSON.stringify(summary, null, 2));
       } else {
-        console.log(`${summary.runId} · ${summary.suite} · ${summary.model} · ${summary.live ? "live" : "recorded"} · scaffold ${summary.scaffoldVersion}`);
-        if (summary.partial) console.log(`  PARTIAL ${summary.completedCells}/${summary.totalCells} cells — resume with: ra bench run --resume ${summary.runId}${summary.live ? " --live" : ""}`);
-        for (const s of summary.scores) console.log(`  ${s.profileId.padEnd(22)} pass@1 ${(s.passAt1 * 100).toFixed(1)}% · pass@${s.runsPerTask} ${(s.passAtK * 100).toFixed(1)}% · median ${s.medianTokens} tok / ${s.medianWallMs}ms · $${s.totalCostUsd.toFixed(4)}`);
-        for (const t of summary.transitions) console.log(`  tuned[${t.profileId}]: ${t.tuned ? "YES" : "no"} — ${t.reason}`);
-        console.log(`rows: benchmarks/runs/${summary.runId}.jsonl · summary: benchmarks/runs/${summary.runId}-summary.json`);
+        console.log(formatBenchRunCli(summary));
       }
       if (summary.budgetExceeded) process.exit(EXIT.BUDGET);
       process.exit(rows.every((r) => r.pass) ? EXIT.OK : EXIT.RUNTIME);
@@ -3325,7 +3316,7 @@ if (args[0] === "verify") {
   const { loadLastRun } = await import("../../anubis/src/last-run.ts");
   const { verifyLastRun } = await import("../../anubis/src/verify.ts");
   const { ok, lines } = await verifyLastRun(loadLastRun());
-  console.log(lines.join("\n"));
+  console.log(formatVerifyLinesCli(lines));
   process.exit(ok ? 0 : 1);
 }
 
@@ -3519,8 +3510,7 @@ if (args[0] === "init") {
   if (!args.includes("--no-doctor")) {
     const { doctorReport } = await import("./doctor.ts");
     const doctor = await doctorReport();
-    const failed = doctor.checks.filter((c) => c.status === "fail");
-    console.log(`  doctor: ${doctor.checks.length - failed.length}/${doctor.checks.length} checks pass${failed.length ? ` — failing: ${failed.map((c) => c.id).join(", ")} (run ra doctor for fixes)` : ""}`);
+    console.log(formatInitDoctorCli(doctor.checks));
   }
   process.exit(0);
 }
@@ -3543,7 +3533,7 @@ if (args[0] === "demo") {
   const { verifyLastRun } = await import("../../anubis/src/verify.ts");
   const { ok, lines } = await verifyLastRun(loadLastRun());
   console.log(APP_NAME + " demo verify");
-  console.log(lines.join("\n"));
+  console.log(formatVerifyLinesCli(lines));
   process.exit(ok ? 0 : 1);
 }
 
@@ -3574,7 +3564,7 @@ if (args[0] === "again") {
       const { verifyLastRun } = await import("../../anubis/src/verify.ts");
       const { ok, lines } = await verifyLastRun(loadLastRun());
       console.log(APP_NAME + " again verify");
-      console.log(lines.join("\n"));
+      console.log(formatVerifyLinesCli(lines));
       process.exit(ok ? 0 : 1);
     }
     process.exit(0);
@@ -3911,7 +3901,7 @@ if (args[0] === "run") {
     if (runVerify) {
       const { verifyLastRun } = await import("../../anubis/src/verify.ts");
       const verification = await verifyLastRun(last);
-      (runJson || runNdjson ? console.error : console.log)(verification.lines.join("\n"));
+      (runJson || runNdjson ? console.error : console.log)(formatVerifyLinesCli(verification.lines));
       exitCode = verification.ok ? 0 : 1;
       if (last) {
         last = saveLastRun({ ...last, verification, ...(!verification.ok ? { status: "failed" as const, error: "Artifact verification failed" } : {}) });
@@ -4030,7 +4020,7 @@ if (task) {
       const { loadLastRun } = await import("../../anubis/src/last-run.ts");
       const { verifyLastRun } = await import("../../anubis/src/verify.ts");
       const { ok, lines } = await verifyLastRun(loadLastRun());
-      (asJson ? console.error : console.log)(lines.join("\n"));
+      (asJson ? console.error : console.log)(formatVerifyLinesCli(lines));
       process.exit(ok ? 0 : 1);
     }
     process.exit(0);

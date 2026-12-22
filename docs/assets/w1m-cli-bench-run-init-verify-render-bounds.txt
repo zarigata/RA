@@ -1,0 +1,14 @@
+W1-m cli bench-run/init-doctor/verify render bounds — measured proof
+2026-12-22 loop iteration 1116Z. Recorded/mocked shapes only, no paid runs.
+
+Old inline cli.ts shape: bench-run score/transition loops, coder-first
+group loop, init doctor failing-id join, and demo/again/run/task/verify
+lines.join rendered disk/runner rows whole uncapped (100K-char fields x
+1,000 rows = 200M+ chars per surface; coder-first nested groups x rows
+unbounded product).
+Fix PROVISIONAL in ra/src/cli-output.ts: identifier 512 / prose 2,048 /
+rows 100, coder-first groups nested-capped 10; truncation/omission
+named, normal output byte-identical (pinned), --json untouched.
+Post-fix hostile renders measured: bench run 343,342 chars; coder-first
+(1,000 hostile groups) 3,430,091; init doctor 59,447; verify 212,494.
+Pinned in ra/tests/cli-bench-run-init-verify-render-bounds.test.ts (5 tests).

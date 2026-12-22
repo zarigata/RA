@@ -21,9 +21,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 126 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(126);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(126);
+  test("top-100 + P6.4 coverage fill: exactly 128 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(128);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(128);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -127,6 +127,36 @@ describe("harness resolution", () => {
     // Planning budget stays at the local-large tier default despite
     // the listed 1M window (runtime num_ctx clamps further).
     expect(nano.contextBudget).toBe(96_000);
+  });
+
+  test("matrix-refresh 2026-12-22: opus/sonnet 5.6 dated profiles, 5.5 evidence never transfers", () => {
+    const opus = resolveHarness("claude-opus-5-6");
+    expect(opus.id).toBe("claude-opus-5.6");
+    expect(opus.family).toBe("anthropic");
+    expect(opus.tier).toBe("frontier-cloud");
+    expect(opus.evalStatus).toBe("smoke-passed");
+    expect(opus.contextWindow).toBe(1_000_000);
+    expect(resolveHarness("anthropic/claude-opus-5.6").id).toBe("claude-opus-5.6");
+    expect(unknownModelWarning("claude-opus-5.6")).toBeNull();
+    const sonnet = resolveHarness("claude-sonnet-5-6");
+    expect(sonnet.id).toBe("claude-sonnet-5.6");
+    expect(sonnet.tier).toBe("mid-cloud");
+    expect(sonnet.evalStatus).toBe("smoke-passed");
+    expect(sonnet.contextWindow).toBe(1_000_000);
+    expect(unknownModelWarning("claude-sonnet-5.6")).toBeNull();
+    // 5.5 checkpoints keep their own lanes; bare family names claim
+    // no checkpoint and must not silently land on 5.6.
+    expect(resolveHarness("claude-opus-5-5").id).toBe("claude-opus-5.5");
+    expect(resolveHarness("claude-sonnet-5-5").id).toBe("claude-sonnet-5.5");
+    for (const bare of ["opus", "claude-opus", "sonnet", "claude-sonnet"]) {
+      const r = resolveHarnessDetailed(bare);
+      expect(r.profile.id).not.toBe("claude-opus-5.6");
+      expect(r.profile.id).not.toBe("claude-sonnet-5.6");
+    }
+    expect(opus.notes).toContain("does NOT transfer");
+    expect(sonnet.notes).toContain("does NOT transfer");
+    expect(opus.notes).toContain("Smoke-passed only");
+    expect(sonnet.notes).toContain("Smoke-passed only");
   });
 
   test("matrix-refresh 2026-12-07: mai-code/jev-router/nemotron-cascade + minimax-m4 evidence", () => {
@@ -383,9 +413,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 126 profiles pass the offline gate", () => {
+  test("all 128 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(126);
+    expect(report.totals.profiles).toBe(128);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -402,12 +432,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 126 profiles; --json is parseable", () => {
+  test("list prints 128 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("126 profiles");
+    expect(text.stdout).toContain("128 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(126);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(128);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

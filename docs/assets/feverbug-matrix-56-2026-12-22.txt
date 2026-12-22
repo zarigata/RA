@@ -1,0 +1,8 @@
+RA harness matrix 2026-12-22 (logic-only slice; CLI capture, not Board/TUI)
+FeverBug harness matrix — 128 profiles (P4.3 top-100 + P6.4 coverage fill)
+  claude-opus-5.5        frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+  claude-opus-5          frontier-cloud    budget  400000  edits search-replace repair lenient    eval smoke-passed
+claude-sonnet-5-6 → generic (mid-cloud, alias match)
+selection: candidate claude-sonnet-5.6 fp bee153ed2f6563cb — generic default: profile 'claude-sonnet-5.6' has no current valid live evidence of benefit over generic (no paired live evidence on record); explicit experimental override preserves operator choice
+Generic (mid-cloud defaults) (generic)
+smoke: 6164/6164 across 128 profiles (runHarnessSmoke totals)

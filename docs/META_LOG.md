@@ -6,6 +6,72 @@
 
 ---
 
+## 2026-12-22 — Opus/Sonnet 5.6 become Claude Code defaults; 1214 usage extends; boards quiet
+
+Web sweep Dec 21-22 (sources linked; vendor/secondary labelled).
+Headline: **new Anthropic checkpoints, no new board evidence** —
+Claude Code 2.1.354 (Dec 21) made Opus 5.6 / Sonnet 5.6 the
+defaults on most plans/providers, 1M ctx, $4/$20 and $2/$10 per
+Mtok [secondary digest]; 2.1.355 followed Dec 22. No independent
+benchmark row for either 5.6 found — 5.5 evidence does not
+transfer. RA action same day: dated `claude-opus-5.6` +
+`claude-sonnet-5.6` profiles (128 profiles, smoke 6164/6164,
+smoke-passed only, not tuned; bare opus/sonnet claim no
+checkpoint).
+[tesseract](https://tesseract.dev/reports/coding-agents/) ·
+[digest](https://github.com/datnguyenquy94/news-radar/issues/1467) ·
+[harness daily](https://www.harness-hub.org/daily/2026-12-22)
+
+### 1. Usage — 1214 CONFIRMED + EXTENDED
+
+- BenchLeader (data 22 Dec): 1214 **39.3%** of OpenRouter week
+  (1017 14.3%) and **11.5%** combined across 7 platforms
+  (1017 7.4%; DeepSeek lab 37.0%). Dec 21 entry CONFIRMED,
+  shares EXTENDED upward. Open-weights 74.1% of OpenRouter
+  tokens (week of 14 Dec) stands.
+  [BenchLeader usage](https://www.benchleader.com/usage)
+- OpenRouter week Dec 14-20: 1214 110T tokens, top three all
+  DeepSeek Flash builds; implementation spend still led by
+  Opus 5.5 (17.7%) — volume ≠ spend, again.
+  [maccus](https://maccus.fr/en/deepseek-openrouter-top-three/)
+
+### 2. Boards — no move found
+
+- SWE-bench Verified/Pro, Aider Polyglot, LiveCodeBench:
+  frozen/stale for current models, no Dec 21-22 move.
+  Terminal-Bench 4.1 official board unchanged in sweep
+  (Copilot Fusion 71.2% router #1 stands); a Dec 21-verified
+  secondary board ranks Kimi K3.1 Pro 68.2% / Gemini 4 Carbon
+  66.2% / GPT-6.3 Astra 66.2% on TB 4.1 [secondary,
+  Artificial Analysis runs] — GPT-6.3 independent replication
+  still owed, not cited as settled.
+  [genztech](https://genztech.blog/ai-coding-leaderboard/) ·
+  [boards compared](https://www.javascripthacker.com/blog/combined-ai-coding-leaderboard-cursorbench-deepswe)
+
+### 3. Harness pace — EXTENDED
+
+- December to Dec 22: 181 stable releases, 17/21 agents;
+  Claude Code 2.1.355, OpenCode 2.6.7 (Dec 22), Qwen Code
+  0.31.0; Codex still 0.179.0 stable with 0.180 alphas
+  iterating (sandbox/quota fixes [digest]). Claude Code
+  2.1.354 starts 5.6 defaults at medium effort — effort
+  defaults remain load-bearing (Dec 5 lesson CONFIRMED).
+  [tesseract month](https://tesseract.dev/reports/coding-agents/month/2026-12/) ·
+  [OpenCode 2.6.7](https://tesseract.dev/reports/coding-agents/opencode/2.6.7/)
+
+### 4. Local scene — no displacement
+
+- No new local pick found Dec 21-22 sweep; Mistral 5 /
+  Ollama v0.40.25 (Dec 20 entry) stands. No new local
+  profile candidate.
+
+### Queue added today
+
+- Matrix-refresh 2026-12-22 DONE same day (above): opus/sonnet
+  5.6 dated profiles. Live cells owed (director budget).
+- Watch: 5.6 independent benchmark rows; Codex 0.180 stable;
+  GPT-6.3 replication (carried).
+
 ## 2026-12-21 — 1214 crown extends to 7 platforms; harness pace holds; silent-downgrade complaints surface
 
 Web sweep Dec 20-21 (sources linked; vendor numbers labelled).

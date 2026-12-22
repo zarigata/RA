@@ -7,6 +7,16 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-22, daily meta-watch)
+
+128 profiles. +`claude-opus-5.6` +`claude-sonnet-5.6`
+(Claude Code 2.1.354 defaults Dec 21, 1M ctx, $4/$20 and
+$2/$10 per Mtok [secondary digest; not run]; no independent
+benchmark row found — 5.5 evidence never transfers to the
+5.6 checkpoints; dated aliases only, bare opus/sonnet claim
+no checkpoint). Smoke-passed only — not tuned. Smoke gate:
+**6164/6164 across 128 profiles**.
+
 ## Coverage (2026-12-20, daily meta-watch)
 
 126 profiles. +`mistral-5-nano` (Mistral 5 Nano 95B-A7B MoE,

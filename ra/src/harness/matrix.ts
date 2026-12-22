@@ -1189,6 +1189,22 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 4, builder: 4, critic: 3, scout: 3 },
     notes: "Matrix-refresh 2026-12-20 (daily meta-watch): Mistral 5 Nano 95B-A7B MoE in Ollama v0.40.25 (Dec 19, MLX + GGUF), preview licence — preview weights, terms may change before GA. MEMORY FLOOR: q4 build is 53 GB, workstation-class, not laptop-local; planning budget stays at the local-large 96k tier default, runtime-clamped by the serving host's num_ctx. 1M ctx is the listed window [secondary; not run by source] — never cited as verified. Flash sibling (422B-A24B, q4 232 GB) deliberately NOT profiled and bare 'mistral-5' deliberately NOT an alias: it is ambiguous between Nano and Flash, so it infers the mistral family only and must never silently claim either lane. Smoke-passed only — not tuned until live evals land.",
   }),
+  // ---- Matrix-refresh candidates 2026-12-22 (daily meta-watch).
+  // Claude Code 2.1.354 made Opus 5.6 / Sonnet 5.6 the defaults
+  // (1M ctx, $4/$20 and $2/$10 per Mtok [secondary digest]).
+  // Smoke-passed only — not tuned until live evals land; 5.5
+  // evidence must never describe the 5.6 checkpoints.
+  profile("claude-opus-5.6", "Claude Opus 5.6", "anthropic", "frontier-cloud", ["claude-opus-5.6", "opus-5.6", "claude-opus-5-6"], {
+    contextWindow: 1_000_000,
+    reasoning: "max",
+    notes: "Matrix-refresh 2026-12-22 (daily meta-watch): default Opus in Claude Code 2.1.354 (Dec 21), 1M ctx, $4/$20 per Mtok [secondary digest, not run]. No independent benchmark row found Dec 22 — Opus 5.5 TB 4.1 evidence does NOT transfer to this checkpoint. Dated aliases only: bare 'opus'/'claude-opus' claim no checkpoint. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("claude-sonnet-5.6", "Claude Sonnet 5.6", "anthropic", "mid-cloud", ["claude-sonnet-5.6", "sonnet-5.6", "claude-sonnet-5-6"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
+    notes: "Matrix-refresh 2026-12-22 (daily meta-watch): default Sonnet in Claude Code 2.1.354 (Dec 21), 1M ctx, $2/$10 per Mtok [secondary digest, not run]. No independent benchmark row found Dec 22 — Sonnet 5.5 evidence does NOT transfer to this checkpoint. Dated aliases only: bare 'sonnet'/'claude-sonnet' claim no checkpoint. Smoke-passed only — not tuned until live evals land.",
+  }),
 ];
 
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */

@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4325 tracked text files (plus filename matches);
-52524 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4327 tracked text files (plus filename matches);
+52529 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,9 +19,9 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9021 |
-| internal-id | 7180 |
-| historical | 36287 |
+| brand-label | 9023 |
+| internal-id | 7182 |
+| historical | 36288 |
 | gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 845 | 717 | 523 | 10 | 2095 |
+| readme-docs-wiki | 845 | 717 | 524 | 10 | 2096 |
 | cli-help-version-startup | 768 | 420 | 0 | 4 | 1192 |
 | prompts-agents | 36 | 22 | 0 | 0 | 58 |
 | board-browser | 102 | 101 | 0 | 0 | 203 |
@@ -49,9 +49,9 @@ single count.
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2259 | 2532 | 377 | 0 | 5168 |
+| social-release-assets | 2259 | 2534 | 377 | 0 | 5170 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
-| tests | 3469 | 1571 | 0 | 11 | 5051 |
+| tests | 3471 | 1571 | 0 | 11 | 5053 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1160 | 1067 | 0 | 2 | 2229 |
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34149 |
+| ra | 34154 |
 | anubis | 4735 |
 | legacyPath | 4449 |
 | raEnv | 4069 |

@@ -48,12 +48,22 @@ export type DecisionKind =
   | "compaction-trigger"
   | "review-gating";
 
-export const DECISION_THRESHOLDS: Record<DecisionKind, number> = {
+export const DECISION_THRESHOLDS: Readonly<Record<DecisionKind, number>> = Object.freeze({
   "routing": 0.8,
   "tool-choice": 0.85,
   "compaction-trigger": 0.75,
   "review-gating": 0.95,
-};
+});
+
+/** W1-m bounds (PROVISIONAL): hostile shapes refuse by name. */
+const MAX_OPTIONS = 512;
+const MAX_ID_CHARS = 128;
+const MAX_FIXTURES = 100_000;
+const MAX_TOKENS_PER_FIXTURE = 1_000_000_000_000;
+const KNOWN_KINDS = new Set<string>(["routing", "tool-choice", "compaction-trigger", "review-gating"]);
+function kindLabel(kind: unknown): string {
+  return typeof kind === "string" && KNOWN_KINDS.has(kind) ? kind : "unknown-kind";
+}
 
 export interface DecisionOption {
   id: string;
@@ -96,8 +106,12 @@ export interface DecisionVerdict {
 }
 
 function resolveThreshold(req: DecisionRequest): number {
-  const dflt = DECISION_THRESHOLDS[req.kind] ?? 0.8;
-  const t = req.threshold;
+  let kind: unknown;
+  try { kind = (req as DecisionRequest | null)?.kind; } catch { kind = undefined; }
+  const dflt = typeof kind === "string" && Object.hasOwn(DECISION_THRESHOLDS, kind)
+    ? DECISION_THRESHOLDS[kind as DecisionKind] : 0.8;
+  let t: unknown;
+  try { t = req?.threshold; } catch { t = undefined; }
   if (typeof t !== "number" || !Number.isFinite(t)) return dflt;
   return Math.min(1, Math.max(0.5, t));
 }
@@ -114,8 +128,9 @@ export function parseDecisionAnswer(raw: unknown): DecisionAnswer | null {
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
-  const optionId = o.optionId ?? o.option;
-  const probability = o.probability;
+  let optionId: unknown, probability: unknown;
+  try { optionId = o.optionId ?? o.option; probability = o.probability; }
+  catch { return null; }
   if (typeof optionId !== "string" || !optionId || optionId.length > 128) return null;
   if (typeof probability !== "number" || !Number.isFinite(probability)) return null;
   if (probability < 0 || probability > 1) return null;
@@ -132,27 +147,40 @@ export function assessDecision(
     ({ accepted: false, fallback, reason, threshold, ...(probability !== undefined ? { probability } : {}) });
 
   // Request shape first: a malformed request must not be "decided".
-  if (!Array.isArray(req.options) || req.options.length === 0) {
+  let options: unknown, baselineOptionId: unknown;
+  try { options = req?.options; baselineOptionId = req?.baselineOptionId; }
+  catch { return refuse("invalid-request", "request unreadable"); }
+  if (!Array.isArray(options) || options.length === 0) {
     return refuse("invalid-request", "no options offered");
   }
+  if (options.length > MAX_OPTIONS) {
+    return refuse("invalid-request", `too many options (>${MAX_OPTIONS})`);
+  }
   const byId = new Map<string, DecisionOption>();
-  for (const opt of req.options) {
-    if (!opt || typeof opt.id !== "string" || !opt.id
-      || typeof opt.safetyTier !== "number" || !Number.isFinite(opt.safetyTier)) {
+  for (const opt of options as DecisionOption[]) {
+    let id: unknown, tier: unknown;
+    try { id = opt?.id; tier = opt?.safetyTier; }
+    catch { return refuse("invalid-request", "malformed option"); }
+    if (typeof id !== "string" || !id || id.length > MAX_ID_CHARS
+      || typeof tier !== "number" || !Number.isFinite(tier)) {
       return refuse("invalid-request", "malformed option");
     }
-    if (byId.has(opt.id)) return refuse("invalid-request", `duplicate option ${opt.id}`);
-    byId.set(opt.id, opt);
+    if (byId.has(id)) return refuse("invalid-request", `duplicate option ${id}`);
+    byId.set(id, { id, safetyTier: tier });
   }
-  const baseline = byId.get(req.baselineOptionId);
+  const baseline = typeof baselineOptionId === "string" ? byId.get(baselineOptionId) : undefined;
   if (!baseline) return refuse("invalid-request", "baseline option not offered");
 
-  if (!answer || typeof answer.optionId !== "string" || !answer.optionId
-    || typeof answer.probability !== "number"
-    || !Number.isFinite(answer.probability)
-    || answer.probability < 0 || answer.probability > 1) {
+  let ansId: unknown, ansProb: unknown;
+  try { ansId = answer?.optionId; ansProb = answer?.probability; }
+  catch { return refuse("invalid-answer", "answer unreadable"); }
+  if (typeof ansId !== "string" || !ansId || ansId.length > MAX_ID_CHARS
+    || typeof ansProb !== "number"
+    || !Number.isFinite(ansProb)
+    || ansProb < 0 || ansProb > 1) {
     return refuse("invalid-answer", "answer missing or probability out of [0,1]");
   }
+  answer = { optionId: ansId, probability: ansProb };
   const chosen = byId.get(answer.optionId);
   if (!chosen) {
     return refuse("unknown-option", `option ${answer.optionId} not offered`, answer.probability);
@@ -168,14 +196,14 @@ export function assessDecision(
   if (answer.probability < threshold) {
     return refuse(
       "below-threshold",
-      `probability ${answer.probability} below ${req.kind} threshold ${threshold}; full-model fallback`,
+      `probability ${answer.probability} below ${kindLabel(req.kind)} threshold ${threshold}; full-model fallback`,
       answer.probability,
     );
   }
   return {
     accepted: true,
     optionId: chosen.id,
-    reason: `${req.kind} decision accepted at probability ${answer.probability} (threshold ${threshold})`,
+    reason: `${kindLabel(req.kind)} decision accepted at probability ${answer.probability} (threshold ${threshold})`,
     threshold,
     probability: answer.probability,
   };
@@ -193,7 +221,7 @@ export function resolveLaneWithDecision(
   text: string,
   answer?: DecisionAnswer | null,
 ): { lane: Lane; reason: string; verdict?: DecisionVerdict } {
-  const base = classifyLane(text);
+  const base = classifyLane(typeof text === "string" ? text : "");
   if (answer === undefined) return base;
   const verdict = assessDecision({
     kind: "routing",
@@ -245,20 +273,28 @@ export function compareDecisionLane(fixtures: readonly RecordedDecision[]): Deci
     "invalid-answer": 0, "invalid-request": 0,
   };
   let accepted = 0, matched = 0, decisionTokens = 0, fullModelTokens = 0;
-  for (const f of fixtures) {
-    const v = assessDecision(f.request, f.answer);
+  const list = Array.isArray(fixtures) ? fixtures.slice(0, MAX_FIXTURES) : [];
+  for (const f of list) {
+    if (!f || typeof f !== "object") { fallbacks["invalid-request"]++; continue; }
+    let v: DecisionVerdict;
+    try { v = assessDecision(f.request, f.answer); }
+    catch { fallbacks["invalid-request"]++; continue; }
     if (v.accepted) {
       accepted++;
-      if (v.optionId === f.fullModelOptionId) matched++;
+      try { if (v.optionId === f.fullModelOptionId) matched++; } catch { /* unreadable */ }
     } else if (v.fallback) {
       fallbacks[v.fallback]++;
     }
-    // Token accounting only over sane recorded numbers.
-    if (Number.isFinite(f.decisionTokens) && f.decisionTokens > 0) decisionTokens += f.decisionTokens;
-    if (Number.isFinite(f.fullModelTokens) && f.fullModelTokens > 0) fullModelTokens += f.fullModelTokens;
+    // Token accounting only over sane recorded numbers, saturating.
+    try {
+      if (Number.isFinite(f.decisionTokens) && f.decisionTokens > 0)
+        decisionTokens = Math.min(Number.MAX_SAFE_INTEGER, decisionTokens + Math.min(f.decisionTokens, MAX_TOKENS_PER_FIXTURE));
+      if (Number.isFinite(f.fullModelTokens) && f.fullModelTokens > 0)
+        fullModelTokens = Math.min(Number.MAX_SAFE_INTEGER, fullModelTokens + Math.min(f.fullModelTokens, MAX_TOKENS_PER_FIXTURE));
+    } catch { /* unreadable token fields count nothing */ }
   }
   return {
-    total: fixtures.length,
+    total: list.length,
     accepted,
     matched,
     fallbacks,

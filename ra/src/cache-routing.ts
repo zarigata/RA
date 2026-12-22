@@ -54,8 +54,20 @@ const JUSTIFICATIONS = new Set<string>([
   "provider-failure", "quota-exhausted", "policy-denial", "user-pin", "escalation", "cache-boundary",
 ]);
 
+/** W1-m bounds (PROVISIONAL): hostile shapes deny/default by name. */
+const MAX_PREFIX_TOKENS = 100_000_000;
+const MAX_MODEL_CHARS = 128;
+const MAX_MESSAGES = 10_000;
+const MAX_HASH_CHARS_PER_MESSAGE = 1_000_000;
+const MAX_TURNS = 100_000;
+const MAX_NOTE_SCAN_CHARS = 8192;
+
 function cleanTokens(v: unknown): number {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  return typeof v === "number" && Number.isFinite(v) && v > 0
+    ? Math.min(MAX_PREFIX_TOKENS, Math.floor(v)) : 0;
+}
+function modelLabel(v: unknown): string {
+  return typeof v === "string" && v ? v.slice(0, MAX_MODEL_CHARS) : "(unknown model)";
 }
 
 /**
@@ -73,49 +85,72 @@ export function assessModelSwitch(input: {
   atCacheBoundary?: boolean;
   justification?: string;
 }): SwitchAssessment {
-  const prefix = cleanTokens(input.prefixTokensEst);
-  if (!input.candidateModel || input.candidateModel === input.currentModel) {
+  let current: unknown, candidate: unknown, prefixRaw: unknown, atBoundary: unknown, justRaw: unknown;
+  try {
+    current = input?.currentModel; candidate = input?.candidateModel;
+    prefixRaw = input?.prefixTokensEst; atBoundary = input?.atCacheBoundary;
+    justRaw = input?.justification;
+  } catch {
+    return { allowed: false, boundary: "mid-prefix", cacheRepayTokensEst: 0, reason: "switch input unreadable; refused by name, current model keeps serving" };
+  }
+  const prefix = cleanTokens(prefixRaw);
+  if (typeof candidate !== "string" || !candidate) {
+    return { allowed: false, boundary: "mid-prefix", cacheRepayTokensEst: 0, reason: "no valid candidate model named; switch refused by name, current model keeps serving" };
+  }
+  if (candidate === current) {
     return { allowed: true, boundary: "same-model", cacheRepayTokensEst: 0, reason: "no switch: candidate is the current model, prompt cache untouched" };
   }
-  if (input.atCacheBoundary || prefix === 0) {
+  if (atBoundary === true || prefix === 0) {
     return {
       allowed: true, boundary: "cache-boundary", cacheRepayTokensEst: 0, justification: "cache-boundary",
-      reason: `switch ${input.currentModel} → ${input.candidateModel} at a cache boundary (prefix just rebuilt/empty): no cache re-pay`,
+      reason: `switch ${modelLabel(current)} → ${modelLabel(candidate)} at a cache boundary (prefix just rebuilt/empty): no cache re-pay`,
     };
   }
-  const justification = input.justification && JUSTIFICATIONS.has(input.justification)
-    ? (input.justification as SwitchJustification)
+  const justification = typeof justRaw === "string" && JUSTIFICATIONS.has(justRaw)
+    ? (justRaw as SwitchJustification)
     : undefined;
   if (!justification || justification === "cache-boundary") {
     return {
       allowed: false, boundary: "mid-prefix", cacheRepayTokensEst: prefix,
-      reason: `mid-prefix switch ${input.currentModel} → ${input.candidateModel} refused: it would re-pay ~${prefix.toLocaleString()} cached prefix tokens (estimate) with no named justification; switch at a cache boundary or name one (provider-failure/quota-exhausted/policy-denial/user-pin/escalation)`,
+      reason: `mid-prefix switch ${modelLabel(current)} → ${modelLabel(candidate)} refused: it would re-pay ~${prefix.toLocaleString()} cached prefix tokens (estimate) with no named justification; switch at a cache boundary or name one (provider-failure/quota-exhausted/policy-denial/user-pin/escalation)`,
     };
   }
   return {
     allowed: true, boundary: "mid-prefix", cacheRepayTokensEst: prefix, justification,
-    reason: `mid-prefix switch ${input.currentModel} → ${input.candidateModel} justified by ${justification}: cache re-pay ~${prefix.toLocaleString()} prefix tokens (estimate), named in the run record`,
+    reason: `mid-prefix switch ${modelLabel(current)} → ${modelLabel(candidate)} justified by ${justification}: cache re-pay ~${prefix.toLocaleString()} prefix tokens (estimate), named in the run record`,
   };
 }
 
 /** Stable fingerprint of a prompt prefix — hash only, content never stored. */
 export function prefixFingerprint(messages: ReadonlyArray<{ role: string; content: string }>): string {
   const h = createHash("sha256");
-  for (const m of messages) {
-    h.update(m.role);
+  const list = Array.isArray(messages) ? messages.slice(0, MAX_MESSAGES) : [];
+  for (const m of list) {
+    let role: unknown, content: unknown;
+    try { role = m?.role; content = m?.content; } catch { role = undefined; content = undefined; }
+    const roleStr = typeof role === "string" ? role.slice(0, MAX_MODEL_CHARS) : "";
+    const contentStr = typeof content === "string" ? content : "";
+    h.update(roleStr);
     h.update("\0");
-    h.update(String(m.content?.length ?? 0));
+    h.update(String(contentStr.length));
     h.update("\0");
-    h.update(m.content ?? "");
+    h.update(contentStr.slice(0, MAX_HASH_CHARS_PER_MESSAGE));
+    if (contentStr.length > MAX_HASH_CHARS_PER_MESSAGE) h.update("\0truncated");
     h.update("\0");
   }
+  if (Array.isArray(messages) && messages.length > MAX_MESSAGES) h.update("truncated-list\0");
   return h.digest("hex").slice(0, 16);
 }
 
 /** Estimated prefix tokens (chars/4, the repo-wide estimator). */
 export function prefixTokensEst(messages: ReadonlyArray<{ content: string }>): number {
   let chars = 0;
-  for (const m of messages) chars += m.content?.length ?? 0;
+  const list = Array.isArray(messages) ? messages.slice(0, MAX_MESSAGES) : [];
+  for (const m of list) {
+    let content: unknown;
+    try { content = m?.content; } catch { content = undefined; }
+    if (typeof content === "string") chars = Math.min(MAX_PREFIX_TOKENS * 4, chars + content.length);
+  }
   return Math.ceil(chars / 4);
 }
 
@@ -137,12 +172,18 @@ export function classifyTurn(input: {
   prevVerb?: string;
   prevNote?: string;
 }): { kind: TurnKind; why: string } {
-  if (input.step <= 0) return { kind: "planning", why: "first turn plans the run" };
-  const note = input.prevNote ?? "";
+  let step: unknown, prevVerb: unknown, prevNote: unknown;
+  try { step = input?.step; prevVerb = input?.prevVerb; prevNote = input?.prevNote; }
+  catch { return { kind: "standard", why: "turn input unreadable; standard engineering turn" }; }
+  if (typeof step !== "number" || !Number.isFinite(step)) {
+    return { kind: "standard", why: "step unreadable; standard engineering turn" };
+  }
+  if (step <= 0) return { kind: "planning", why: "first turn plans the run" };
+  const note = typeof prevNote === "string" ? prevNote.slice(0, MAX_NOTE_SCAN_CHARS) : "";
   if (REPAIR_NOTE_RE.test(note)) {
     return { kind: "mechanical", why: "harness repair rejection: re-emit one clean tool call" };
   }
-  const verb = (input.prevVerb ?? "").toLowerCase();
+  const verb = (typeof prevVerb === "string" ? prevVerb.slice(0, MAX_MODEL_CHARS) : "").toLowerCase();
   if (MECHANICAL_VERBS.has(verb) && !note.startsWith("Error:")) {
     return { kind: "mechanical", why: `${verb} bookkeeping/status echo` };
   }
@@ -171,17 +212,25 @@ export function turnEffort(input: {
   explicitUserEffort?: boolean;
   leverageRole?: boolean;
 }): TurnEffort {
-  const { baseLevel, kind } = input;
-  if (kind !== "mechanical" || EFFORT_RANK[baseLevel] <= EFFORT_RANK.low) {
-    return { level: baseLevel, kind, capped: false, label: `${baseLevel} (${kind} turn: ${input.why})` };
+  let baseRaw: unknown, kindRaw: unknown, whyRaw: unknown, explicit: unknown, leverage: unknown;
+  try {
+    baseRaw = input?.baseLevel; kindRaw = input?.kind; whyRaw = input?.why;
+    explicit = input?.explicitUserEffort; leverage = input?.leverageRole;
+  } catch { baseRaw = undefined; kindRaw = undefined; whyRaw = undefined; }
+  const validBase = typeof baseRaw === "string" && Object.hasOwn(EFFORT_RANK, baseRaw);
+  const baseLevel: EffortLevel = validBase ? baseRaw as EffortLevel : "medium";
+  const kind: TurnKind = kindRaw === "planning" || kindRaw === "mechanical" ? kindRaw : "standard";
+  const why = typeof whyRaw === "string" ? whyRaw.slice(0, 256) : "standard engineering turn";
+  if (!validBase || kind !== "mechanical" || EFFORT_RANK[baseLevel] <= EFFORT_RANK.low) {
+    return { level: baseLevel, kind, capped: false, label: `${baseLevel} (${kind} turn: ${why})` };
   }
-  if (input.explicitUserEffort) {
+  if (explicit === true) {
     return { level: baseLevel, kind, capped: false, label: `${baseLevel} (mechanical turn, explicit user --effort wins over per-turn tier)` };
   }
-  if (input.leverageRole) {
+  if (leverage === true) {
     return { level: baseLevel, kind, capped: false, label: `${baseLevel} (mechanical turn, leverage role never capped)` };
   }
-  return { level: "low", kind, capped: true, label: `low (per-turn tier: mechanical turn — ${input.why}; run effort ${baseLevel} resumes next standard turn)` };
+  return { level: "low", kind, capped: true, label: `low (per-turn tier: mechanical turn — ${why}; run effort ${baseLevel} resumes next standard turn)` };
 }
 
 // ---- recorded-lane policy comparison ---------------------------------
@@ -220,12 +269,14 @@ export function compareRoutingPolicies(turns: readonly RecordedTurn[]): PolicyCo
   let cacheModel: string | null = null;
   let pendingModel: string | null = null;
   let spawnSwitches = 0, cacheSwitches = 0, spawnRepay = 0, cacheRepay = 0, deferred = 0;
-  for (const turn of turns) {
+  const list = Array.isArray(turns) ? turns.slice(0, MAX_TURNS) : [];
+  for (const turn of list) {
+    if (!turn || typeof turn !== "object" || typeof turn.model !== "string" || !turn.model) continue;
     const prefix = cleanTokens(turn.prefixTokensEst);
     if (spawnModel === null) spawnModel = turn.model;
     else if (turn.model !== spawnModel) {
       spawnSwitches++;
-      if (!turn.atCacheBoundary) spawnRepay += prefix;
+      if (turn.atCacheBoundary !== true) spawnRepay = Math.min(Number.MAX_SAFE_INTEGER, spawnRepay + prefix);
       spawnModel = turn.model;
     }
     if (cacheModel === null) { cacheModel = turn.model; continue; }
@@ -237,7 +288,7 @@ export function compareRoutingPolicies(turns: readonly RecordedTurn[]): PolicyCo
     });
     if (verdict.allowed) {
       cacheSwitches++;
-      cacheRepay += verdict.cacheRepayTokensEst;
+      cacheRepay = Math.min(Number.MAX_SAFE_INTEGER, cacheRepay + verdict.cacheRepayTokensEst);
       cacheModel = wanted;
       pendingModel = null;
       // A newer wanted model this same turn queues behind the switch.
@@ -248,8 +299,8 @@ export function compareRoutingPolicies(turns: readonly RecordedTurn[]): PolicyCo
     }
   }
   return {
-    turns: turns.length,
-    passed: turns.filter((t) => t.passed).length,
+    turns: list.length,
+    passed: list.filter((t) => t && typeof t === "object" && (t as RecordedTurn).passed === true).length,
     switches: { spawnGranularity: spawnSwitches, cacheBoundary: cacheSwitches },
     cacheRepayTokensEst: { spawnGranularity: spawnRepay, cacheBoundary: cacheRepay },
     deferredSwitches: deferred,

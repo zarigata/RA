@@ -37,8 +37,17 @@ export const KNEE_LEVELS: readonly ReasoningLevel[] = ["none", "low", "medium", 
 /** A $/task above this is a data error, not a price (PROVISIONAL). */
 export const MAX_USD_PER_TASK = 1_000_000;
 
+const KNEE_LEVEL_SET = new Set<string>(KNEE_LEVELS);
+/** W1-m bounds (PROVISIONAL): hostile shapes reject by name. */
+const MAX_PROFILES = 10_000;
+const MAX_POINTS = 64;
+const MAX_FIXTURES = 100_000;
+const MAX_ID_CHARS = 128;
+const MAX_SOURCE_CHARS = 512;
+
 export function isKneeLevel(v: unknown): v is ReasoningLevel {
-  return typeof v === "string" && v in LEVEL_RANK;
+  // Set membership, never `in`: "toString"/"__proto__" are not levels.
+  return typeof v === "string" && KNEE_LEVEL_SET.has(v);
 }
 function validUsd(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_USD_PER_TASK;
@@ -74,58 +83,79 @@ export interface EffortKneeTable {
 export function effortKneeTable(profiles: readonly HarnessProfile[]): EffortKneeTable {
   const rows: EffortKneeRow[] = [];
   const rejected: string[] = [];
-  for (const p of profiles) {
-    const knee = p.effortKnee;
+  if (!Array.isArray(profiles)) return { rows, rejected: ["profiles input is not a list"] };
+  for (const p of profiles.slice(0, MAX_PROFILES)) {
+    if (!p || typeof p !== "object") { rejected.push("profile entry is not an object, dropped"); continue; }
+    let knee: HarnessProfile["effortKnee"], pid: unknown;
+    try { knee = p.effortKnee; pid = p.id; }
+    catch { rejected.push("profile entry unreadable, dropped"); continue; }
+    if (knee !== undefined && (typeof pid !== "string" || !pid || pid.length > MAX_ID_CHARS)) {
+      rejected.push("profile without a valid id dropped");
+      continue;
+    }
+    const id = pid as string;
     if (knee === undefined) continue;
-    if (!knee || typeof knee !== "object" || !isKneeLevel(knee.level)) {
-      rejected.push(`${p.id}: effortKnee.level is not a reasoning level`);
+    let kneeLevel: unknown, kneeEvidence: unknown, kneeSource: unknown, kneePoints: unknown;
+    try {
+      kneeLevel = (knee as { level?: unknown } | null)?.level;
+      kneeEvidence = (knee as { evidence?: unknown } | null)?.evidence;
+      kneeSource = (knee as { source?: unknown } | null)?.source;
+      kneePoints = (knee as { points?: unknown } | null)?.points;
+    } catch { rejected.push(`${id}: effortKnee unreadable, dropped`); continue; }
+    if (!knee || typeof knee !== "object" || !isKneeLevel(kneeLevel)) {
+      rejected.push(`${id}: effortKnee.level is not a reasoning level`);
       continue;
     }
-    if (!["vendor", "recorded", "live"].includes(knee.evidence)) {
-      rejected.push(`${p.id}: effortKnee.evidence must be vendor|recorded|live`);
+    if (!["vendor", "recorded", "live"].includes(kneeEvidence as string)) {
+      rejected.push(`${id}: effortKnee.evidence must be vendor|recorded|live`);
       continue;
     }
-    if (typeof knee.source !== "string" || !knee.source.trim()) {
-      rejected.push(`${p.id}: effortKnee.source must name the sweep provenance`);
+    if (typeof kneeSource !== "string" || !kneeSource.trim()) {
+      rejected.push(`${id}: effortKnee.source must name the sweep provenance`);
       continue;
     }
     const points: EffortKneeRow["points"] = [];
     const seen = new Set<string>();
-    for (const pt of Array.isArray(knee.points) ? knee.points : []) {
-      if (!pt || typeof pt !== "object" || !isKneeLevel(pt.level)) {
-        rejected.push(`${p.id}: knee point with unknown level dropped`);
+    for (const ptRaw of Array.isArray(kneePoints) ? kneePoints.slice(0, MAX_POINTS) : []) {
+      let pt: { level?: unknown; passRate?: unknown; usdPerTask?: unknown } | null;
+      try {
+        pt = ptRaw && typeof ptRaw === "object"
+          ? { level: ptRaw.level, passRate: ptRaw.passRate, usdPerTask: ptRaw.usdPerTask } : null;
+      } catch { pt = null; }
+      if (!pt || !isKneeLevel(pt.level)) {
+        rejected.push(`${id}: knee point with unknown level dropped`);
         continue;
       }
-      if (seen.has(pt.level)) {
-        rejected.push(`${p.id}: duplicate knee point ${pt.level} dropped`);
+      if (seen.has(pt.level as string)) {
+        rejected.push(`${id}: duplicate knee point ${pt.level} dropped`);
         continue;
       }
-      seen.add(pt.level);
-      const row: EffortKneeRow["points"][number] = { level: pt.level };
+      seen.add(pt.level as string);
+      const row: EffortKneeRow["points"][number] = { level: pt.level as ReasoningLevel };
       if (pt.passRate !== undefined) {
         if (validRate(pt.passRate)) row.passRate = pt.passRate;
-        else rejected.push(`${p.id}: knee point ${pt.level} passRate out of range, dropped`);
+        else rejected.push(`${id}: knee point ${pt.level} passRate out of range, dropped`);
       }
       if (pt.usdPerTask !== undefined) {
         if (validUsd(pt.usdPerTask)) row.usdPerTask = pt.usdPerTask;
-        else rejected.push(`${p.id}: knee point ${pt.level} usdPerTask invalid, dropped`);
+        else rejected.push(`${id}: knee point ${pt.level} usdPerTask invalid, dropped`);
       }
       points.push(row);
     }
     points.sort((a, b) => LEVEL_RANK[a.level]! - LEVEL_RANK[b.level]!);
-    const atKnee = points.find((pt) => pt.level === knee.level)?.usdPerTask ?? null;
+    const atKnee = points.find((pt) => pt.level === kneeLevel)?.usdPerTask ?? null;
     const priced = points.filter((pt) => pt.usdPerTask !== undefined);
     const atTop = priced.length ? priced[priced.length - 1]!.usdPerTask! : null;
     rows.push({
-      profileId: p.id,
-      kneeLevel: knee.level,
-      evidence: knee.evidence,
-      source: knee.source,
+      profileId: id,
+      kneeLevel: kneeLevel as ReasoningLevel,
+      evidence: kneeEvidence as EffortKneeEvidence,
+      source: (kneeSource as string).slice(0, MAX_SOURCE_CHARS),
       points,
       usdPerTaskAtKnee: atKnee,
       usdPerTaskAtTop: atTop,
       savingVsTopFrac: atKnee !== null && atTop !== null && atTop > 0 ? (atTop - atKnee) / atTop : null,
-      routingActive: knee.evidence !== "vendor",
+      routingActive: kneeEvidence !== "vendor",
     });
   }
   rows.sort((a, b) => a.profileId.localeCompare(b.profileId));
@@ -168,31 +198,41 @@ export function compareKneeRouting(fixtures: readonly KneeRoutingFixture[]): Kne
   const seen = new Set<string>();
   let tasks = 0, maxPass = 0, kneePass = 0, regressions = 0, gains = 0;
   let maxUsd = 0, kneeUsd = 0;
-  for (const f of fixtures) {
-    if (!f || typeof f !== "object" || typeof f.taskId !== "string" || !f.taskId.trim()) {
+  if (!Array.isArray(fixtures)) rejected.push("fixtures input is not a list");
+  for (const f of Array.isArray(fixtures) ? fixtures.slice(0, MAX_FIXTURES) : []) {
+    let taskId: unknown;
+    try { taskId = (f as KneeRoutingFixture | null)?.taskId; } catch { taskId = undefined; }
+    if (!f || typeof f !== "object" || typeof taskId !== "string" || !taskId.trim() || taskId.length > MAX_ID_CHARS) {
       rejected.push("fixture without a taskId rejected");
       continue;
     }
-    if (seen.has(f.taskId)) {
-      rejected.push(`${f.taskId}: duplicate fixture rejected`);
+    if (seen.has(taskId)) {
+      rejected.push(`${taskId}: duplicate fixture rejected`);
       continue;
     }
-    const bad = (arm: unknown): boolean =>
-      !arm || typeof arm !== "object" ||
-      typeof (arm as { pass?: unknown }).pass !== "boolean" ||
-      !validUsd((arm as { usd?: unknown }).usd);
-    if (bad(f.maxEffort) || bad(f.kneeEffort)) {
-      rejected.push(`${f.taskId}: arm with non-boolean pass or invalid usd rejected`);
+    const readArm = (arm: unknown): { pass: boolean; usd: number } | null => {
+      try {
+        if (!arm || typeof arm !== "object") return null;
+        const pass = (arm as { pass?: unknown }).pass;
+        const usd = (arm as { usd?: unknown }).usd;
+        return typeof pass === "boolean" && validUsd(usd) ? { pass, usd } : null;
+      } catch { return null; }
+    };
+    let maxArm: { pass: boolean; usd: number } | null, kneeArm: { pass: boolean; usd: number } | null;
+    try { maxArm = readArm(f.maxEffort); kneeArm = readArm(f.kneeEffort); }
+    catch { maxArm = null; kneeArm = null; }
+    if (!maxArm || !kneeArm) {
+      rejected.push(`${taskId}: arm with non-boolean pass or invalid usd rejected`);
       continue;
     }
-    seen.add(f.taskId);
+    seen.add(taskId);
     tasks++;
-    if (f.maxEffort.pass) maxPass++;
-    if (f.kneeEffort.pass) kneePass++;
-    if (f.maxEffort.pass && !f.kneeEffort.pass) regressions++;
-    if (!f.maxEffort.pass && f.kneeEffort.pass) gains++;
-    maxUsd += f.maxEffort.usd;
-    kneeUsd += f.kneeEffort.usd;
+    if (maxArm.pass) maxPass++;
+    if (kneeArm.pass) kneePass++;
+    if (maxArm.pass && !kneeArm.pass) regressions++;
+    if (!maxArm.pass && kneeArm.pass) gains++;
+    maxUsd += maxArm.usd;
+    kneeUsd += kneeArm.usd;
   }
   const maxPer = tasks ? maxUsd / tasks : 0;
   const kneePer = tasks ? kneeUsd / tasks : 0;
@@ -212,6 +252,14 @@ export function compareKneeRouting(fixtures: readonly KneeRoutingFixture[]): Kne
 
 /** "$1.31/task at knee medium (vendor)" — label always rides along. */
 export function kneeLabel(row: EffortKneeRow): string {
-  const usd = row.usdPerTaskAtKnee !== null ? `$${row.usdPerTaskAtKnee.toFixed(2)}/task at knee ${row.kneeLevel}` : `knee ${row.kneeLevel} ($/task not recorded)`;
-  return `${usd} (${row.evidence}${row.routingActive ? "" : ", not routing — awaiting RA bench"})`;
+  let usdRaw: unknown, levelRaw: unknown, evidenceRaw: unknown, activeRaw: unknown;
+  try {
+    usdRaw = row?.usdPerTaskAtKnee; levelRaw = row?.kneeLevel;
+    evidenceRaw = row?.evidence; activeRaw = row?.routingActive;
+  } catch { usdRaw = undefined; }
+  const level = isKneeLevel(levelRaw) ? levelRaw : "unknown";
+  const evidence = evidenceRaw === "vendor" || evidenceRaw === "recorded" || evidenceRaw === "live"
+    ? evidenceRaw : "unknown";
+  const usd = validUsd(usdRaw) ? `$${usdRaw.toFixed(2)}/task at knee ${level}` : `knee ${level} ($/task not recorded)`;
+  return `${usd} (${evidence}${activeRaw === true ? "" : ", not routing — awaiting RA bench"})`;
 }

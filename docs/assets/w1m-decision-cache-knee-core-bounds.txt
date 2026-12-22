@@ -1,0 +1,21 @@
+W1-m decision-lane/cache-routing/effort-knee core bounds — measured proof 2026-12-22T22:23Z
+Probe: hostile shapes against parseDecisionAnswer/assessDecision/resolveLaneWithDecision/compareDecisionLane, assessModelSwitch/prefixFingerprint/prefixTokensEst/classifyTurn/turnEffort/compareRoutingPolicies, isKneeLevel/effortKneeTable/compareKneeRouting/kneeLabel (recorded/local only, no model calls)
+
+Pre-fix throws/misbehaviour (probe 22:19Z):
+- parseDecisionAnswer throwing getter => raw Error; assessDecision null req => raw TypeError; 200k options scanned unbounded; hostile kind echoed 5,057-char reason; DECISION_THRESHOLDS mutable — poisoning routing=0 accepted probability 0.01
+- resolveLaneWithDecision null text => raw TypeError; compareDecisionLane null/null-fixture => raw TypeError; 1e308+1e308 token sums overflowed to Infinity
+- assessModelSwitch null/Symbol model => raw TypeError; atCacheBoundary "false" (truthy) waved a mid-prefix switch through as a boundary; prefix 1e308 repay + giant reason echo
+- prefixFingerprint null/null-msg/number content => raw TypeError; prefixTokensEst null => raw TypeError
+- classifyTurn null/number note/number verb => raw TypeError; turnEffort null/Symbol why => raw TypeError, bogus baseLevel capped to low; compareRoutingPolicies null/null-turn => raw TypeError
+- isKneeLevel("toString"/"__proto__") => true (prototype `in` check): toString knee level + points entered the $/task table; effortKneeTable null/null-profile => raw TypeError, number id sorted/emitted; compareKneeRouting null => raw TypeError; kneeLabel null/string usd => raw TypeError, NaN usd => "$NaN/task"
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- decision: thresholds frozen + own-key lookup (hostile kind = 0.8 default, kind echo allowlisted); options capped 512, ids 128; getter-hostile req/option/answer refuse by name (invalid-request/invalid-answer); non-string lane text = empty; compare fixtures capped 100k, null fixture = invalid-request, token sums saturate finite
+- cache: switch input unreadable / no valid candidate = refused by name (current model keeps serving); boundary only on boolean true; model echoes capped 128, prefix repay capped 100M; fingerprint/tokens skip hostile entries, message/hash caps with truncation markers, normal hashes byte-identical; classify junk = standard (never cheap on junk), note scan capped; turnEffort junk base = medium uncapped, explicit/leverage protection needs boolean true; policy compare skips hostile turns, passed===true only, sums saturate
+- knee: level membership via Set (prototype keys rejected by name); table/compare non-list + hostile entries rejected by name, id/source/taskId caps, getter-safe reads; kneeLabel invalid usd/level/evidence = "not recorded"/unknown, normal label byte-identical
+
+Tests: ra/tests/decision-cache-knee-core-bounds.test.ts 12 pass/0 fail (77 expects); negative control pre-fix 2 pass/10 fail; registered offline
+Neighbours: decision-lane+cache-routing+effort-knee+model-effort+offline-list-drift+brand-inventory (regen'd) 86 pass/0 fail after regen (85/1 pre-regen, brand doc drift only)
+anubis full: 524 pass/5 skip/0 fail (53 files)
+full ra offline: not run this iteration (clock; last full run 659s under fleet load) — 5,707/0 expected (prior 5,695 + 12 new), unproven. Known counting-method discrepancy (5,654 vs 6,161) unchanged, not reconciled here.
+No visible surface changed, no screenshots.

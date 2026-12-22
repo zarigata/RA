@@ -3552,6 +3552,25 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     text whole (echo bounded; oversize file refuses by name on
     load, pre-existing); CONFIG_FILE_MAX_BYTES owner call
     (director-gated); next W1-m audit surface.
+  - [x] **W1-m residual: diff render bounds** (**DONE 2026-12-22
+    loop iteration 0016Z**): formatDiffWithLines/renderDiffStyled
+    capped line count (400) but echoed line text whole; formatDiff
+    capped neither; editDiffPreview fed model old/new whole.
+    Proven live on 14c9532: numbered/styled 400x100K lines
+    39,904,423/39,901,231 chars, formatDiff 100x100K 10,000,299,
+    20,000 normal rows 299,999, 1MB minified edit preview
+    2,000,029; side-by-side already bounded (32,016). Fix
+    PROVISIONAL at ra/src/diff.ts seams: line text 2,048,
+    formatDiff rows 1,000, truncation/omission named, normal
+    diffs byte-identical, already-marked lines un-re-truncated.
+    Post-fix same inputs: 850,702/847,510/212,399/15,095/4,273.
+    Proof: +9 tests ra/tests/diff-render-bounds.test.ts registered
+    offline; scoped 59/0 (6 files); measured proof
+    `docs/assets/w1m-diff-render-bounds.txt`. No UI surface
+    changed, no screenshots. Residual: checkpoint `ra diff` over
+    1,000 lines names omission (PROVISIONAL, director may
+    revert); CONFIG_FILE_MAX_BYTES owner call (director-gated);
+    next W1-m audit surface.
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

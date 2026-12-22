@@ -1,0 +1,40 @@
+W1-m diff render bounds — measured proof
+2026-12-22 loop iteration 0016Z. Offline/mocked only, no model calls.
+No visible Board/TUI surface changed (render seam only; normal diffs
+byte-identical); this measured artifact stands in for screenshots,
+stated honestly.
+
+Audit: formatDiffWithLines/renderDiffStyled capped rendered line
+COUNT (400) but echoed each line's text whole; formatDiff capped
+neither rows nor text. Checkpoint callers are byte-capped upstream
+(512 KiB/side), but editDiffPreview feeds model-supplied old/new
+whole into the approval preview string. Side-by-side already slices
+cells to 38 chars; diagnostics already bounded. diffLines compute
+was bounded in an earlier W1-m slice.
+
+Pre-fix on 14c9532 (measured live):
+  formatDiffWithLines 400 x 100K-char lines:  39,904,423 chars
+  renderDiffStyled 400 x 100K-char lines:     39,901,231 chars
+  formatDiff 100 x 100K-char lines:           10,000,299 chars
+  formatDiff 20,000 normal lines:                299,999 chars
+  editDiffPreview 1MB minified-line edit:      2,000,029 chars
+  side-by-side 400 x 100K (already bounded):      32,016 chars
+
+Fix PROVISIONAL at the render seams (ra/src/diff.ts): line text
+2,048 (prose cap), formatDiff rows 1,000 (table/session cap),
+truncation/omission named, normal diffs byte-identical in all
+renderers, already-marked lines un-re-truncated, stored/file data
+untouched, hostile shapes no longer crash.
+
+Post-fix same inputs (measured live):
+  formatDiffWithLines 400 x 100K:                850,702 chars
+  renderDiffStyled 400 x 100K:                   847,510 chars
+  formatDiff 100 x 100K:                         212,399 chars
+  formatDiff 20,000 normal lines:                 15,095 chars
+  editDiffPreview 1MB minified-line edit:          4,273 chars
+  side-by-side unchanged:                         32,016 chars
+
+Residual: checkpoint `ra diff` over 1,000 lines now names omission
+instead of printing whole (PROVISIONAL row cap, director may
+revert); CONFIG_FILE_MAX_BYTES owner call (director-gated);
+next W1-m audit surface.

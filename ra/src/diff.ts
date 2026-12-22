@@ -81,11 +81,36 @@ export function diffLines(oldText: string, newText: string): DiffLine[] {
   return out;
 }
 
+
+/** W1-m render bounds (PROVISIONAL, 2026-12-22): the numbered/styled
+ *  renderers capped rendered line COUNT (400) but echoed each line's
+ *  text whole, so 400 x 100K-char lines rendered 39,904,423 chars and
+ *  a 1MB minified-line edit built a 2,000,029-char approval preview;
+ *  formatDiff capped neither rows nor text (100 x 100K = 10,000,299).
+ *  Line-text cap 2,048 mirrors prior prose render caps; formatDiff
+ *  row cap 1,000 mirrors the table/session render caps. Truncation/
+ *  omission named, normal diffs byte-identical, already-marked lines
+ *  un-re-truncated, stored/file data untouched. Side-by-side already
+ *  slices cells to 38 chars and is unchanged. */
+export const DIFF_RENDER_LINE_MAX_CHARS = 2_048;
+export const DIFF_RENDER_ROWS_MAX = 1_000;
+const DIFF_RENDER_TRUNCATED_RE = /… \[[^\]]*truncated[^\]]*\]$/;
+function boundDiffLineText(text: string): string {
+  if (typeof text !== "string") text = String(text ?? "");
+  if (text.length <= DIFF_RENDER_LINE_MAX_CHARS) return text;
+  if (text.length <= DIFF_RENDER_LINE_MAX_CHARS + 128 && DIFF_RENDER_TRUNCATED_RE.test(text)) return text;
+  return `${text.slice(0, DIFF_RENDER_LINE_MAX_CHARS)}… [line truncated in diff render: ${text.length} chars exceeds the ${DIFF_RENDER_LINE_MAX_CHARS}-char cap]`;
+}
+
 /** Render a diff with +/- prefixes. */
 export function formatDiff(lines: DiffLine[]): string {
-  return lines
-    .map((l) => (l.type === "add" ? `+ ${l.text}` : l.type === "remove" ? `- ${l.text}` : `  ${l.text}`))
-    .join("\n");
+  const shown = lines.slice(0, DIFF_RENDER_ROWS_MAX);
+  const out = shown.map((l) => {
+    const text = boundDiffLineText(l.text);
+    return l.type === "add" ? `+ ${text}` : l.type === "remove" ? `- ${text}` : `  ${text}`;
+  });
+  if (lines.length > shown.length) out.push(`Showing ${shown.length} of ${lines.length} diff lines (${lines.length - shown.length} more omitted in diff render: exceeds the ${DIFF_RENDER_ROWS_MAX}-row cap).`);
+  return out.join("\n");
 }
 
 export interface DiffStyle {
@@ -152,9 +177,10 @@ export function renderDiffStyled(lines: DiffLine[], style: DiffStyle, maxLines =
     out.push(style.hunk(hunk.header));
     for (const l of hunk.lines) {
       if (out.length >= maxLines) { out.push(style.hunk("… diff truncated")); break; }
-      if (l.type === "add") out.push(style.add(`+ ${l.text}`));
-      else if (l.type === "remove") out.push(style.remove(`- ${l.text}`));
-      else out.push(style.context(`  ${l.text}`));
+      const text = boundDiffLineText(l.text);
+      if (l.type === "add") out.push(style.add(`+ ${text}`));
+      else if (l.type === "remove") out.push(style.remove(`- ${text}`));
+      else out.push(style.context(`  ${text}`));
     }
   }
   return out;
@@ -204,13 +230,13 @@ export function formatDiffWithLines(lines: DiffLine[], opts: NumberedDiffOptions
       pendingHeader = hunks[hunkIdx]?.header ?? null;
     }
     if (l.type === "remove") {
-      if (member) out.push(`${num(oldLn)} ${num(null)} - ${l.text}`);
+      if (member) out.push(`${num(oldLn)} ${num(null)} - ${boundDiffLineText(l.text)}`);
       oldLn++;
     } else if (l.type === "add") {
-      if (member) out.push(`${num(null)} ${num(newLn)} + ${l.text}`);
+      if (member) out.push(`${num(null)} ${num(newLn)} + ${boundDiffLineText(l.text)}`);
       newLn++;
     } else {
-      if (member) out.push(`${num(oldLn)} ${num(newLn)}   ${l.text}`);
+      if (member) out.push(`${num(oldLn)} ${num(newLn)}   ${boundDiffLineText(l.text)}`);
       oldLn++; newLn++;
     }
     if (out.length >= maxLines) { out.push("… diff truncated"); return out.join("\n"); }

@@ -1,0 +1,11 @@
+W1-m tui overlays/explorer render bounds — measured 2026-12-22 (offline, recorded shapes)
+Pre-fix on 90bb223 (10K-char fields, screen 1e6x1e6):
+  menu 10,062,028 chars; shortcuts 24,999,963 chars / 1,000,000 rows;
+  onboarding 19,000,037 chars; skills selected=NaN threw (sel undefined);
+  negative-control test run OOM-killed on hostile dims.
+Post-fix (clamps PROVISIONAL: screen 512x256, fit 1024, menu entries 256,
+trustLines 16, changes 100/body 2000, skill body 1000 rendered lines,
+wrapPlain 1000, explorer flatten depth 64/rows 20000, web parse 200):
+  menu 256 rows / 135,577 chars; shortcuts 256 rows / 11,481 chars;
+  onboarding 255 rows / 8,446 chars; all hostile dims (-/0/NaN/1e9) bounded,
+  max line <=512. Normal sizes recognisable (test-pinned).

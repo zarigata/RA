@@ -38,3 +38,10 @@ export function readEditorTempFile(path: string): string | null {
   const r = readTextFileBounded(path, EDITOR_TEMP_MAX_BYTES);
   return r.ok ? r.text : null;
 }
+
+/** Clamp a screen dimension so NaN/Infinity/huge cannot size a render. */
+export function clampTuiDim(v: number, dflt: number, min: number, max: number): number {
+  return !Number.isFinite(v) ? dflt : Math.min(max, Math.max(min, Math.floor(v)));
+}
+export const clampScreenW = (v: number) => clampTuiDim(v, 80, 10, 512);
+export const clampScreenH = (v: number) => clampTuiDim(v, 24, 8, 256);

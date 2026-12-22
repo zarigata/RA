@@ -5,6 +5,7 @@ import { visibleWidth, truncateVisible } from "./markdown.ts";
 import { t } from "../i18n.ts";
 import { diffLines, diffStats, intoHunks } from "../diff.ts";
 import { BRAND } from "../brand.ts";
+import { clampScreenW, clampScreenH } from "./read-bounds.ts";
 
 export interface MenuEntry {
   label: string;
@@ -22,7 +23,10 @@ export interface MenuFrame {
   hitbox: Map<number, number>;
 }
 
-const fit = (width: number, s: string) => {
+// W1-m: screen dims/fit width clamped PROVISIONAL (512x256, fit 1024)
+// so hostile dims cannot size megabyte frames; normal sizes identical.
+const fit = (rawWidth: number, s: string) => {
+  const width = !Number.isFinite(rawWidth) ? 0 : Math.min(1024, Math.max(0, Math.floor(rawWidth)));
   const v = visibleWidth(s);
   return v > width ? truncateVisible(s, width) : s + " ".repeat(width - v);
 };
@@ -52,20 +56,21 @@ export function renderMenuOverlay(opts: {
   selected: number;
   style: MenuStyle;
 }): MenuFrame {
-  const W = opts.screenW, H = opts.screenH;
-  const inner = opts.entries.map((e) => (e.separator ? "───" : e.label + (e.submenu ? "  ▸" : "")));
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
+  const entries = opts.entries.slice(0, 256);
+  const inner = entries.map((e) => (e.separator ? "───" : e.label + (e.submenu ? "  ▸" : "")));
   const maxLabel = Math.max(10, ...inner.map((l) => visibleWidth(l)));
   const boxW = Math.min(W - 2, maxLabel + 12);
-  const boxH = Math.min(H - 3, opts.entries.length + 3); // borders + title + rows
-  const x0 = Math.max(1, Math.min(opts.x, W - boxW - 1));
-  const y0 = Math.max(2, Math.min(opts.y, H - boxH - 2));
+  const boxH = Math.min(H - 3, entries.length + 3); // borders + title + rows
+  const x0 = Math.max(1, Math.min(Number.isFinite(opts.x) ? Math.floor(opts.x) : 1, W - boxW - 1));
+  const y0 = Math.max(2, Math.min(Number.isFinite(opts.y) ? Math.floor(opts.y) : 2, H - boxH - 2));
   const lines: MenuFrame["lines"] = [];
   const hitbox = new Map<number, number>();
   lines.push({ y: y0, text: opts.style.accent(`╭${"─".repeat(Math.max(0, boxW - 2))}╮`) });
   lines.push({ y: y0 + 1, text: opts.style.accent("│") + fit(boxW - 2, opts.style.strong(` ${opts.title} `)) + opts.style.accent("│") });
   let itemIndex = -1;
-  for (let i = 0; i < opts.entries.length && i < boxH - 3; i++) {
-    const e = opts.entries[i];
+  for (let i = 0; i < entries.length && i < boxH - 3; i++) {
+    const e = entries[i];
     const yy = y0 + 2 + i;
     if (e.separator) {
       lines.push({ y: yy, text: opts.style.accent("│") + opts.style.muted(fit(boxW - 2, ` ${"─".repeat(Math.max(2, boxW - 6))} `)) + opts.style.accent("│") });
@@ -81,9 +86,9 @@ export function renderMenuOverlay(opts: {
   }
   lines.push({ y: y0 + boxH - 1, text: opts.style.accent(`╰${"─".repeat(Math.max(0, boxW - 2))}╯`) });
   // Paint over the base frame (later y wins).
-  const painted = [...opts.base];
+  const painted = opts.base.slice(0, H);
   for (const l of lines) painted[l.y] = l.text;
-  return { lines: painted.map((text, y) => ({ y, text })), hitbox };
+  return { lines: painted.map((text, y) => ({ y, text: truncateVisible(text, W) })), hitbox };
 }
 
 const SHORTCUTS: Array<[string, string]> = [
@@ -115,7 +120,7 @@ export function renderShortcutsOverlay(opts: {
   style: MenuStyle;
   themeName: string;
 }): string[] {
-  const W = opts.screenW, H = opts.screenH;
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const out: string[] = [];
   out.push(opts.style.bar(fit(W, t("  ?  {0} shortcuts — click or press any key to close  ", BRAND.proseName))));
   out.push("");
@@ -149,7 +154,7 @@ export function renderOnboardingOverlay(opts: {
   selectedTheme: number;
   version: string;
 }): OnboardFrame {
-  const W = opts.screenW, H = opts.screenH;
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const lines: string[] = [];
   const themeHit = new Map<number, string>();
@@ -231,7 +236,7 @@ export function renderSetupOverlay(opts: {
   selected: number;
   version: string;
 }): SetupFrame {
-  const W = opts.screenW, H = opts.screenH;
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, string>();
@@ -321,7 +326,7 @@ export function renderSkillsOverlay(opts: {
   filtering?: boolean;
   total?: number;
 }): SkillsFrame {
-  const W = opts.screenW, H = opts.screenH;
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const lines: string[] = [];
   const hit = new Map<number, number>();
@@ -355,7 +360,8 @@ export function renderSkillsOverlay(opts: {
   } else {
     // Selected-skill detail pane pinned above the footer (Board-card parity:
     // full description + when-to-use, wrapped — never silently truncated).
-    const sel = opts.skills[Math.max(0, Math.min(opts.selected, opts.skills.length - 1))]!;
+    const selIdx = Number.isFinite(opts.selected) ? Math.max(0, Math.min(Math.floor(opts.selected), opts.skills.length - 1)) : 0;
+    const sel = opts.skills[selIdx]!;
     const inner = Math.max(20, W - 4);
     const detail: string[] = [st.strong(fit(W, `  /${sel.name}  [${sel.source}]`))];
     const cap2 = (ls: string[]) => ls.length > 2 ? [ls[0]!, `${ls[1]!} …`] : ls;
@@ -366,17 +372,17 @@ export function renderSkillsOverlay(opts: {
     // Provenance + real usage (Board-card parity): where it came
     // from, tamper/script flags, used-count — plain words arrive
     // pre-shaped from tui/native.ts; warnings take the accent.
-    for (const line of sel.trustLines ?? []) {
+    for (const line of (sel.trustLines ?? []).slice(0, 16)) {
       const warn = line.startsWith("Heads up:") || line.startsWith("Careful:");
       const wrapped = wrapPlain(line, inner);
       for (const l of wrapped.length > 3 ? [wrapped[0]!, wrapped[1]!, `${wrapped[2]!} …`] : wrapped) detail.push(warn ? st.accent(fit(W, `    ${l}`)) : st.muted(fit(W, `    ${l}`)));
     }
     const maxRows = Math.max(3, H - 4 - detail.length);
-    const start = Math.max(0, Math.min(opts.selected - Math.floor(maxRows / 2), opts.skills.length - maxRows));
+    const start = Math.max(0, Math.min(selIdx - Math.floor(maxRows / 2), opts.skills.length - maxRows));
     opts.skills.slice(start, start + maxRows).forEach((sk, i) => {
       const idx = start + i;
-      const marker = idx === opts.selected ? st.accent("▌") : " ";
-      const label = idx === opts.selected ? st.strong(`/${sk.name}`) : `/${sk.name}`;
+      const marker = idx === selIdx ? st.accent("▌") : " ";
+      const label = idx === selIdx ? st.strong(`/${sk.name}`) : `/${sk.name}`;
       const row = st.muted(`  [${sk.source}] ${sk.whenToUse ?? sk.description}`);
       lines.push(fit(W, ` ${marker}${label}${row}`));
       hit.set(lines.length - 1, idx);
@@ -406,7 +412,8 @@ export interface SkillViewFrame {
 }
 
 /** Wrap one body line preserving its indent; hard-split overlong tokens. */
-function wrapBodyLine(text: string, width: number): string[] {
+function wrapBodyLine(text: string, rawWidth: number): string[] {
+  const width = !Number.isFinite(rawWidth) ? 80 : Math.min(512, Math.max(10, Math.floor(rawWidth)));
   if (!text.trim()) return [""];
   const indent = text.match(/^ */)![0].slice(0, Math.max(0, width - 10));
   const room = Math.max(10, width - indent.length);
@@ -418,6 +425,7 @@ function wrapBodyLine(text: string, width: number): string[] {
       if (line) { out.push(indent + line); line = ""; }
       out.push(indent + word.slice(0, room));
       word = word.slice(room);
+      if (out.length >= 2000) return [...out.slice(0, 2000), "…"];
     }
     if (line && visibleWidth(line) + 1 + visibleWidth(word) > room) { out.push(indent + line); line = word; }
     else line = line ? `${line} ${word}` : word;
@@ -439,7 +447,7 @@ export function renderSkillViewOverlay(opts: {
   skill: { name: string; description: string; whenToUse?: string; source: string; body: string; bodyChars: number; bodyTruncated: boolean; trustLines?: string[] };
   scroll?: number;
 }): SkillViewFrame {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const sk = opts.skill;
   const inner = Math.max(20, W - 4);
@@ -450,7 +458,7 @@ export function renderSkillViewOverlay(opts: {
     // Provenance + real usage under the description (same plain
     // lines as the browser detail pane; tiny heights keep the
     // first two so body + footer stay pinned).
-    ...(sk.trustLines ?? []).slice(0, H >= 16 ? undefined : 2).flatMap((line) => {
+    ...(sk.trustLines ?? []).slice(0, H >= 16 ? 16 : 2).flatMap((line) => {
       const warn = line.startsWith("Heads up:") || line.startsWith("Careful:");
       const wrapped = wrapPlain(line, inner);
       return (wrapped.length > 3 ? [wrapped[0]!, wrapped[1]!, `${wrapped[2]!} …`] : wrapped).map((l) => warn ? st.accent(fit(W, `  ${l}`)) : st.muted(fit(W, `  ${l}`)));
@@ -463,6 +471,7 @@ export function renderSkillViewOverlay(opts: {
   } else {
     for (const raw of sk.body.split("\n")) {
       for (const l of wrapBodyLine(raw, inner)) body.push(fit(W, `  ${l}`));
+      if (body.length >= 1000) { body.push(st.muted(fit(W, t("  … body truncated at 1,000 rendered lines")))); break; }
     }
   }
   if (sk.bodyTruncated) {
@@ -498,7 +507,7 @@ export function renderSkillNewOverlay(opts: {
   style: MenuStyle;
   form: { step: 0 | 1 | 2; title: string; description: string; whenToUse: string; error?: string };
 }): string[] {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const f = opts.form;
   const inner = Math.max(20, W - 4);
@@ -549,7 +558,7 @@ export function renderSkillNewPreviewOverlay(opts: {
   style: MenuStyle;
   preview: { name: string; plainSummary: string; shadowPlain: string; plainWarnings: string[]; targetPath: string };
 }): string[] {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const p = opts.preview;
   const inner = Math.max(20, W - 4);
@@ -591,7 +600,7 @@ export function renderSkillRemovePreviewOverlay(opts: {
     dir: string; fileCount: number; totalBytes: number;
   };
 }): string[] {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const p = opts.preview;
   const inner = Math.max(20, W - 4);
@@ -644,7 +653,7 @@ export function renderSkillImportOverlay(opts: {
   style: MenuStyle;
   form: { url: string; target: "user" | "project"; error?: string };
 }): string[] {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const f = opts.form;
   const inner = Math.max(20, W - 4);
@@ -690,7 +699,7 @@ export function renderSkillPasteOverlay(opts: {
   style: MenuStyle;
   form: { text: string; target: "user" | "project"; error?: string };
 }): string[] {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const f = opts.form;
   const inner = Math.max(20, W - 4);
@@ -753,7 +762,7 @@ export function renderSkillImportPreviewOverlay(opts: {
     targetDir: string;
   };
 }): string[] {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const p = opts.preview;
   const inner = Math.max(20, W - 4);
@@ -824,15 +833,24 @@ export interface PromptUpFrame {
   maxScroll: number;
 }
 
-function wrapPlain(text: string, width: number): string[] {
+function wrapPlain(text: string, rawWidth: number): string[] {
+  const width = !Number.isFinite(rawWidth) ? 80 : Math.min(512, Math.max(10, Math.floor(rawWidth)));
   const out: string[] = [];
   for (const para of text.split("\n")) {
     let line = "";
-    for (const word of para.split(/\s+/).filter(Boolean)) {
+    for (const rawWord of para.split(/\s+/).filter(Boolean)) {
+      let word = rawWord;
+      while (visibleWidth(word) > width) {
+        if (line) { out.push(line); line = ""; }
+        out.push(word.slice(0, width));
+        word = word.slice(width);
+        if (out.length >= 1000) return [...out.slice(0, 1000), "…"];
+      }
       if (line && visibleWidth(line) + 1 + visibleWidth(word) > width) { out.push(line); line = word; }
       else line = line ? `${line} ${word}` : word;
     }
     out.push(line);
+    if (out.length >= 1000) return [...out.slice(0, 1000), "…"];
   }
   return out;
 }
@@ -855,7 +873,7 @@ export function renderPromptUpOverlay(opts: {
   source: string;
   scroll?: number;
 }): PromptUpFrame {
-  const W = opts.screenW, H = Math.max(8, opts.screenH);
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const add = st.add ?? st.accent;
   const remove = st.remove ?? st.muted;
@@ -893,10 +911,12 @@ export function renderPromptUpOverlay(opts: {
   body.push("");
   body.push(st.strong(fit(W, t("  What changed and why:"))));
   if (!opts.changes.length) body.push(st.muted(fit(W, t("    (no changes — the prompt already reads well)"))));
-  for (const c of opts.changes) {
+  for (const c of opts.changes.slice(0, 100)) {
     for (const [i, l] of wrapPlain(`${c.kind}: ${c.why}`, inner - 2).entries()) {
       body.push(fit(W, i === 0 ? `    · ${l}` : `      ${l}`));
+      if (body.length >= 2000) break;
     }
+    if (body.length >= 2000) break;
   }
 
   const header = [

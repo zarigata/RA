@@ -6,7 +6,7 @@
 // right-pane source. ASCII mode (RA_ASCII=1) degrades tree glyphs cleanly.
 
 import { visibleWidth, truncateVisible } from "./markdown.ts";
-import { clampTuiCap } from "./read-bounds.ts";
+import { clampTuiCap, clampScreenW, clampScreenH } from "./read-bounds.ts";
 import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { outlineSymbols } from "../symbols.ts";
 import { t } from "../i18n.ts";
@@ -60,7 +60,8 @@ export interface ExplorerStyle {
   bar: (s: string) => string;
 }
 
-const fit = (width: number, s: string) => {
+const fit = (rawWidth: number, s: string) => {
+  const width = !Number.isFinite(rawWidth) ? 0 : Math.min(1024, Math.max(0, Math.floor(rawWidth)));
   const v = visibleWidth(s);
   return v > width ? truncateVisible(s, width) : s + " ".repeat(width - v);
 };
@@ -120,7 +121,9 @@ export function toggleDir(expanded: Set<string>, path: string): Set<string> {
 export function flattenTree(root: TreeNode, expanded: Set<string>): Array<TreeNode & { depth: number }> {
   const out: Array<TreeNode & { depth: number }> = [];
   const walk = (nodes: TreeNode[], depth: number) => {
+    if (depth > 64) return;
     for (const n of nodes) {
+      if (out.length >= 20_000) return;
       out.push({ ...n, depth });
       if (n.dir && expanded.has(n.path) && n.children) walk(n.children, depth + 1);
     }
@@ -157,7 +160,7 @@ interface RightLine { text: string; entry?: number }
 
 export function renderRightPane(right: RightPane, agents: CatalogEntry[], width: number, st: ExplorerStyle, ascii = false): RightLine[] {
   const out: RightLine[] = [];
-  const w = Math.max(10, width);
+  const w = clampScreenW(width);
   const curGlyph = ascii ? ">" : "▶";
   const dot = ascii ? "-" : "·";
   const section = t(ascii ? "-- content --" : "── content ──");
@@ -173,7 +176,7 @@ export function renderRightPane(right: RightPane, agents: CatalogEntry[], width:
     out.push({ text: st.strong(truncateVisible(right.path, w)) });
     out.push({ text: st.muted(t("{0} lines {1} {2} symbols", lines.length, dot, symbols.length)) });
     out.push({ text: "" });
-    for (const s of symbols) out.push({ text: st.muted(`  ${s.line}: ${s.kind} ${s.name}`) });
+    for (const s of symbols) out.push({ text: st.muted(truncateVisible(`  ${s.line}: ${s.kind} ${s.name}`, w)) });
     out.push({ text: "" });
     out.push({ text: st.muted(section) });
     for (const l of lines.slice(0, 400)) out.push({ text: truncateVisible(l, w) });
@@ -182,19 +185,19 @@ export function renderRightPane(right: RightPane, agents: CatalogEntry[], width:
   if (right.kind === "agent") {
     if (right.card) {
       const c = right.card;
-      out.push({ text: st.strong(roleDisplayName(c.role)) });
-      out.push({ text: st.muted(`${c.category} ${dot} ${c.scope}`) });
+      out.push({ text: st.strong(truncateVisible(roleDisplayName(c.role), w)) });
+      out.push({ text: st.muted(truncateVisible(`${c.category} ${dot} ${c.scope}`, w)) });
       out.push({ text: "" });
       for (const l of wrap(c.description || t("(no description)"), w - 4)) out.push({ text: `  ${l}` });
       out.push({ text: "" });
-      out.push({ text: st.muted(t("delegate: agent:{0} <task> in the prompt", roleDisplayName(c.role).replace(/ /g, "-"))) });
+      out.push({ text: st.muted(truncateVisible(t("delegate: agent:{0} <task> in the prompt", roleDisplayName(c.role).replace(/ /g, "-")), w)) });
       out.push({ text: st.muted(t("esc/back: back to the catalog")) });
       return out;
     }
     out.push({ text: st.muted(t(ascii ? "agent catalog - click one for its card" : "agent catalog — click one for its card")) });
     out.push({ text: "" });
     agents.slice(0, 300).forEach((a, i) => {
-      out.push({ text: `${st.strong(roleDisplayName(a.role))}${st.muted(` ${dot} ${a.category}`)}`, entry: i });
+      out.push({ text: truncateVisible(`${st.strong(roleDisplayName(a.role))}${st.muted(` ${dot} ${a.category}`)}`, w), entry: i });
       out.push({ text: st.muted(`  ${truncateVisible(a.description || "(no description)", w - 4)}`), entry: i });
     });
     return out;
@@ -240,7 +243,7 @@ export function renderExplorer(opts: {
   ascii: boolean;
   style: ExplorerStyle;
 }): ExplorerFrame {
-  const W = opts.screenW, H = opts.screenH;
+  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const leftHit = new Map<number, string>();
   const rightHit = new Map<number, number>();
@@ -297,16 +300,25 @@ export function renderExplorer(opts: {
 }
 
 /** Naive word wrap for card descriptions. */
-function wrap(text: string, width: number): string[] {
+function wrap(text: string, rawWidth: number): string[] {
+  const width = !Number.isFinite(rawWidth) ? 80 : Math.min(512, Math.max(10, Math.floor(rawWidth)));
   const out: string[] = [];
   for (const para of text.split("\n")) {
     let cur = "";
-    for (const word of para.split(/\s+/)) {
+    for (const rawWord of para.split(/\s+/)) {
+      let word = rawWord;
       if (!word) continue;
+      while (word.length > width) {
+        if (cur) { out.push(cur); cur = ""; }
+        out.push(word.slice(0, width));
+        word = word.slice(width);
+        if (out.length >= 200) return [...out.slice(0, 200), "…"];
+      }
       if ((cur + " " + word).trim().length > width) { if (cur) out.push(cur); cur = word; }
       else cur = cur ? `${cur} ${word}` : word;
     }
     out.push(cur);
+    if (out.length >= 200) return [...out.slice(0, 200), "…"];
   }
   return out.length ? out : [""];
 }
@@ -314,8 +326,8 @@ function wrap(text: string, width: number): string[] {
 /** Parse toolWebSearch output back into clickable results (pure). */
 export function parseWebResults(raw: string): WebResult[] {
   const out: WebResult[] = [];
-  const lines = raw.split("\n");
-  for (let i = 0; i < lines.length; i++) {
+  const lines = raw.split("\n").slice(0, 10_000);
+  for (let i = 0; i < lines.length && out.length < 200; i++) {
     const m = /^(\d+)\.\s+(.*)$/.exec(lines[i]!.trim());
     if (!m) continue;
     const url = lines[i + 1]?.trimStart().startsWith("http") ? lines[i + 1]!.trim() : "";

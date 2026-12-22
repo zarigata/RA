@@ -3983,6 +3983,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     No UI surface changed, no screenshots. Residual: next W1-m
     audit surface (commands/doctor/band + overlays/explorer/app
     renders); CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: tui overlays/explorer render bounds**
+    (**DONE 2026-12-22 loop iteration 0746Z**): every overlay
+    renderer (menu/shortcuts/onboarding/setup/skills/skill-view/
+    skill-new/import/paste/previews/PromptUp) and explorer
+    (renderExplorer/renderRightPane/flattenTree/parseWebResults)
+    trusted caller screen dims, so hostile dims sized megabyte
+    frames; menu base/entries, trustLines, PromptUp changes,
+    skill body, explorer wrap/flatten/parse were uncapped, and
+    skills selected=NaN threw. Proven live on 90bb223 (10K fields,
+    1e6 dims): menu 10,062,028 chars, shortcuts 24,999,963 /
+    1,000,000 rows, onboarding 19,000,037. Fix PROVISIONAL:
+    clampScreenW/H [10,512]x[8,256] in tui/read-bounds, fit 1024,
+    menu entries 256 + base truncated to screen, trustLines 16,
+    changes 100/body 2,000, skill body 1,000 rendered lines named,
+    wrapPlain/wrapBodyLine hard-split + caps, explorer field
+    truncation, flatten depth 64/rows 20,000, web parse 200.
+    Post-fix: menu 256 rows/135,577 chars, shortcuts 256/11,481,
+    onboarding 255/8,446, max line <=512. Proof: +4 tests
+    ra/tests/tui-overlays-explorer-render-bounds.test.ts registered
+    offline; negative control pre-fix crash + OOM-killed hostile
+    run; neighbours 156/0 across 8 files; anubis offline 515 pass / 2 skip /
+    0 fail (51 files); full ra temp-HOME offline 2 chunks 5,551 pass /
+    2 fail — 2 known pack-inventory temp-HOME env -> effective
+    5,553/0 (prior 5,549 + 4 new); brand inventory regen;
+    measured proof
+    `docs/assets/w1m-tui-overlays-explorer-render-bounds.txt`.
+    No UI surface changed, no screenshots. Residual: next W1-m
+    audit surface (commands/doctor/band + app/native renders);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

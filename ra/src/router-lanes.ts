@@ -28,7 +28,7 @@ import { BudgetError } from "./exit-codes.ts";
  * (W1-m; same ceiling as the run deadline).
  */
 export const PACE_WAIT_CEILING_MS = 2_147_483_647;
-import { eligibleLanes, laneForModel, type Lane, type WorkClass } from "./lanes.ts";
+import { eligibleLanes, laneForModel, LANES, type Lane, type WorkClass } from "./lanes.ts";
 import type { LaneLedger, LaneState } from "./usage-lanes.ts";
 
 export type RouteDecision =
@@ -44,6 +44,54 @@ export interface RouteInput {
   /** Estimated tokens for this spawn; absent = any headroom fits. */
   estTokens?: number;
   now?: number;
+}
+
+
+// ---- W1-m core bounds (PROVISIONAL): hostile/null shapes at the
+// lane-routing boundary must never throw raw TypeError and must
+// never route unpaced or to the leverage lane. Designed
+// deny/default: unreadable input/ledger state denies by name;
+// an unrecognized work class is volume (least privilege — only
+// literal "leverage" may spend the leverage lane); malformed
+// candidates/cells are dropped (routeWork) or refused (paceWave,
+// where dropping a cell would under-pace the wave). Normal
+// (ledger-produced) state is byte-identical: validation only
+// rejects fields a real LaneLedger never emits.
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const finNonNeg = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+const saneNow = (v: unknown): number => {
+  const n = finNonNeg(v);
+  return n !== null && n <= 8.64e15 ? n : Date.now();
+};
+
+/** Ledger state that cannot throw; null = unreadable (deny/refuse). */
+function safeLaneState(ledger: unknown, lane: Lane, now: number): LaneState | null {
+  try {
+    const state = (ledger as { state?: unknown } | null)?.state;
+    if (typeof state !== "function") return null;
+    const s = (state as (l: Lane, n: number) => unknown).call(ledger, lane, now);
+    if (!isObj(s) || typeof s.capped !== "boolean") return null;
+    const tokenCap = finNonNeg(s.tokenCap);
+    const fraction = finNonNeg(s.fraction);
+    const resetInMs = finNonNeg(s.resetInMs);
+    const usedTokens = finNonNeg(s.usedTokens);
+    // remainingTokens is Infinity exactly when uncapped (tokenCap 0).
+    const remainingOk = s.remainingTokens === Number.POSITIVE_INFINITY
+      ? tokenCap === 0
+      : finNonNeg(s.remainingTokens) !== null;
+    if (tokenCap === null || fraction === null || resetInMs === null ||
+        usedTokens === null || !remainingOk) return null;
+    if (typeof s.resetAt !== "string" || !Number.isFinite(Date.parse(s.resetAt))) return null;
+    return {
+      ...(s as LaneState),
+      lane,
+      tokenCap, fraction, resetInMs, usedTokens,
+      degradeAt: finNonNeg(s.degradeAt) ?? Number.POSITIVE_INFINITY,
+      queueResetThresholdMs: finNonNeg(s.queueResetThresholdMs) ?? 0,
+    };
+  } catch { return null; }
 }
 
 function fits(state: LaneState, estTokens?: number): boolean {
@@ -65,12 +113,21 @@ function fits(state: LaneState, estTokens?: number): boolean {
  *   any      × estimate > every cap     → deny (can never fit; split the work)
  */
 export function routeWork(input: RouteInput): RouteDecision {
-  const now = input.now ?? Date.now();
-  const eligible = eligibleLanes(input.workClass);
-  const pool = input.candidates.filter((m) => eligible.includes(laneForModel(m)));
+  if (!isObj(input)) {
+    return { action: "deny", reason: "routing input unreadable — denying rather than routing unpaced" };
+  }
+  const now = saneNow(input.now);
+  // Only literal "leverage" spends the leverage lane; anything else
+  // (bogus/case-variant/missing) is volume-class least privilege.
+  const workClass: WorkClass = input.workClass === "leverage" ? "leverage" : "volume";
+  const candidates = Array.isArray(input.candidates)
+    ? input.candidates.filter((c): c is string => typeof c === "string" && !!c && c.length <= 512).slice(0, 256)
+    : [];
+  const eligible = eligibleLanes(workClass);
+  const pool = candidates.filter((m) => eligible.includes(laneForModel(m)));
 
   if (!pool.length) {
-    if (input.workClass === "volume" && input.candidates.some((m) => laneForModel(m) === "leverage")) {
+    if (workClass === "volume" && candidates.some((m) => laneForModel(m) === "leverage")) {
       return {
         action: "deny",
         reason: "volume-class work never routes to the leverage lane (director policy: Opus 5 leverage only — never volume); no volume/local candidate available",
@@ -78,14 +135,22 @@ export function routeWork(input: RouteInput): RouteDecision {
     }
     return {
       action: "deny",
-      reason: input.workClass === "leverage"
+      reason: workClass === "leverage"
         ? "no leverage-lane candidate configured for leverage-class work (add an Opus 5 model or reclassify the work)"
         : "no eligible candidate model for volume-class work",
     };
   }
 
-  const states = new Map<Lane, LaneState>(eligible.map((l) => [l, input.ledger.state(l, now)]));
-  const est = input.estTokens;
+  const states = new Map<Lane, LaneState>();
+  for (const l of eligible) {
+    const st = safeLaneState(input.ledger, l, now);
+    if (!st) {
+      return { action: "deny", reason: "lane pacing unavailable: ledger state unreadable — denying rather than routing unpaced" };
+    }
+    states.set(l, st);
+  }
+  const estRaw = finNonNeg(input.estTokens);
+  const est = estRaw === null ? undefined : Math.min(estRaw, Number.MAX_SAFE_INTEGER);
 
   // An estimate that exceeds every eligible cap can never fit, even
   // after a reset — deny by name instead of queueing forever.
@@ -156,13 +221,28 @@ export type WaveDecision =
  * Estimate above the cap itself → refuse (split the wave).
  */
 export function paceWave(cells: WaveCell[], ledger: LaneLedger, now = Date.now()): WaveDecision {
+  now = saneNow(now);
+  if (!Array.isArray(cells) || cells.length > 10_000) {
+    return { action: "refuse", reason: "wave cells unreadable — refusing rather than pacing a partial wave" };
+  }
   const perLaneEst = new Map<Lane, number>();
-  for (const c of cells) perLaneEst.set(c.lane, (perLaneEst.get(c.lane) ?? 0) + Math.max(0, c.estTokens));
+  for (const c of cells) {
+    // A malformed cell refuses the wave: silently dropping it would
+    // under-pace exactly the spawn the ledger never saw.
+    if (!isObj(c) || !(LANES as readonly string[]).includes(c.lane as string) || finNonNeg(c.estTokens) === null) {
+      return { action: "refuse", reason: "wave cell unreadable (lane/estimate) — refusing rather than pacing a partial wave" };
+    }
+    const est = Math.min(c.estTokens as number, Number.MAX_SAFE_INTEGER);
+    perLaneEst.set(c.lane as Lane, Math.min((perLaneEst.get(c.lane as Lane) ?? 0) + est, Number.MAX_SAFE_INTEGER));
+  }
   const perLane: Array<{ lane: Lane; estTokens: number; remainingTokens: number }> = [];
   let binding: LaneState | null = null;
   let bindingEst = 0;
   for (const [lane, est] of perLaneEst) {
-    const s = ledger.state(lane, now);
+    const s = safeLaneState(ledger, lane, now);
+    if (!s) {
+      return { action: "refuse", reason: "lane pacing unavailable: ledger state unreadable — refusing rather than starting unpaced" };
+    }
     perLane.push({ lane, estTokens: est, remainingTokens: s.remainingTokens });
     if (s.tokenCap > 0 && est > s.tokenCap) {
       return { action: "refuse", reason: `wave estimate ${est.toLocaleString()} tok exceeds the ${lane} window cap ${s.tokenCap.toLocaleString()} even after reset — split the wave` };
@@ -184,8 +264,8 @@ export function paceWave(cells: WaveCell[], ledger: LaneLedger, now = Date.now()
 export class LanePacingError extends BudgetError {
   readonly resetAt?: string;
   constructor(message: string, resetAt?: string) {
-    super(message);
+    super(typeof message === "string" && message ? message.slice(0, 1000) : "lane pacing refusal");
     this.name = "BudgetError"; // classifyError maps BudgetError → 5
-    this.resetAt = resetAt;
+    this.resetAt = typeof resetAt === "string" && resetAt.length <= 64 ? resetAt : undefined;
   }
 }

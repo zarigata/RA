@@ -4702,6 +4702,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     No visible surface changed, no screenshots. Residual:
     routeWork/scarab core null shapes (next W1-m surface);
     CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: routeWork/scarab core null/hostile
+    bounds** (**DONE 2026-12-22 loop iteration 2116Z**):
+    routeWork threw raw TypeError on null input/candidates
+    string/ledger null/state throws/state null, routed UNPACED
+    on NaN ledger state, and queued waitMs 1e308/waitUntil null
+    on hostile capped state; paceWave threw on null/mixed
+    cells and null ledger; recordScarabEvidence threw on null
+    input/tools string/journal null/throws;
+    classifyDeterministic was safe only by RegExp coercion
+    with an unbounded scan. Fix (PROVISIONAL deny/default):
+    unreadable routeWork input/ledger state denies by name
+    (never unpaced), only literal "leverage" spends the
+    leverage lane (bogus/case-variant work class = volume
+    least-privilege), candidates string-filtered+capped 256,
+    now/estTokens sanitized, ledger state validated
+    (uncapped cap-0+Infinity remaining still routes);
+    paceWave malformed cells/ledger refuse by name (dropping
+    a cell would under-pace), saturating estimate sums;
+    scarab non-string/oversize never deterministic,
+    implementation veto scans the whole task while signals
+    scan 8k, record sanitizes tools and survives a
+    throwing/absent journal; LanePacingError constructor
+    sanitized; normal decisions byte-identical. Proof: +9
+    tests ra/tests/router-scarab-core-bounds.test.ts
+    registered offline (134 expects, negative control
+    1 pass/8 fail pre-fix); neighbours router-lanes+
+    intelligence-routing+routing-engine-core+router-fallback+
+    usage-lanes 82/0; anubis full 524 pass/5 skip/0
+    (53 files); full ra offline NOT run this iteration
+    (clock) — prior expected 5,641 + 9 new = 5,650
+    expected, unproven; measured proof
+    `docs/assets/w1m-router-scarab-core-bounds.txt`.
+    No visible surface changed, no screenshots. Residual:
+    lanes/usage-lanes core null shapes (laneForModel/
+    classForRole/attributeUsage/record hostile args, next
+    W1-m surface); CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

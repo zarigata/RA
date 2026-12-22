@@ -34,8 +34,18 @@ const PATTERNS: Array<{ signal: string; tools: string[]; re: RegExp }> = [
  * pattern matches — tools assist those tasks, they do not complete them.
  */
 export function classifyDeterministic(task: string): DeterministicClass {
+  // W1-m bounds (PROVISIONAL): non-string / oversize tasks are never
+  // deterministic (conservative — tools assist, a model decides).
+  // The implementation veto scans the whole (≤1M) task so a veto verb
+  // past the pattern scan window still vetoes; signal patterns scan
+  // the first 8k chars, so a huge task cannot make classification
+  // expensive and a late signal alone never routes token-free.
+  if (typeof task !== "string" || task.length > 1_000_000) {
+    return { deterministic: false, tools: [], signals: [] };
+  }
   const implementation = /\b(fix|implement|refactor|add|create|write|edit|change|update|build|make)\b/i.test(task);
-  const matched = PATTERNS.filter((p) => p.re.test(task));
+  const scan = task.slice(0, 8192);
+  const matched = PATTERNS.filter((p) => p.re.test(scan));
   if (!matched.length || implementation) {
     return { deterministic: false, tools: [], signals: matched.map((m) => m.signal) };
   }
@@ -51,16 +61,31 @@ export function recordScarabEvidence(
   input: { taskSummary: string; tools: string[]; outcome?: string; reason?: string },
   journal: RoutingJournal = sharedRoutingJournal(),
 ): RoutingJournalRecord {
-  return journal.append({
+  // W1-m bounds (PROVISIONAL): hostile shapes sanitize to an honest
+  // empty record; a throwing/absent journal sink keeps the in-memory
+  // record (evidence is returned, never a raw throw mid-run).
+  const inp = (typeof input === "object" && input !== null && !Array.isArray(input) ? input : {}) as typeof input;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const record: RoutingJournalRecord = {
     id: newJournalId(),
     at: new Date().toISOString(),
     kind: "scarab",
-    taskSummary: input.taskSummary.slice(0, 200),
+    taskSummary: str(inp.taskSummary).slice(0, 200),
     level: "scarab",
     model: null,
-    tools: input.tools,
+    tools: Array.isArray(inp.tools)
+      ? inp.tools.filter((t): t is string => typeof t === "string" && !!t && t.length <= 64).slice(0, 32)
+      : [],
     tokenFree: true,
-    reason: input.reason ?? "deterministic tool execution (L0 tools only) — no LLM call, no tokens",
-    ...(input.outcome ? { outcome: input.outcome } : {}),
-  });
+    reason: str(inp.reason).slice(0, 500) || "deterministic tool execution (L0 tools only) — no LLM call, no tokens",
+    ...(str(inp.outcome) ? { outcome: str(inp.outcome).slice(0, 200) } : {}),
+  };
+  try {
+    const append = (journal as { append?: unknown } | null)?.append;
+    if (typeof append === "function") {
+      const out = (append as (r: RoutingJournalRecord) => unknown).call(journal, record);
+      if (typeof out === "object" && out !== null && !Array.isArray(out)) return out as RoutingJournalRecord;
+    }
+  } catch { /* journal sink unreadable: in-memory record still returned */ }
+  return record;
 }

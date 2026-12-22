@@ -1,0 +1,19 @@
+W1-m routeWork/paceWave/scarab core bounds — measured proof 2026-12-22T21:20Z
+Probe: hostile shapes against routeWork/paceWave/LanePacingError/classifyDeterministic/recordScarabEvidence (recorded/local only, no model calls)
+
+Pre-fix throws/misbehaviour (probe 21:17Z):
+- routeWork null input / empty / candidates string / ledger null / ledger.state throws / state null => raw TypeError/Error
+- routeWork hostile ledger state (NaN caps/fraction) => ROUTED unpaced; capped hostile reset => queue waitMs 1e308 waitUntil null
+- paceWave null cells / mixed cells / ledger null => raw TypeError
+- recordScarabEvidence null input / tools string / journal null / journal throws => raw TypeError/Error
+- classifyDeterministic null/number coerced by RegExp.test (safe by accident); unbounded scan
+
+Post-fix (tests pin each):
+- routeWork: unreadable input/ledger denies by name; bogus/case-variant workClass = volume least-privilege (never leverage); candidates string-filtered+capped 256; now/estTokens sanitized; uncapped cap0+Infinity remaining still routes; normal volume decision byte-identical
+- paceWave: malformed cells/ledger refuse by name (dropping a cell would under-pace); saturating estimate sums; empty wave still starts
+- scarab: non-string/oversize never deterministic; implementation veto scans whole task, signals scan first 8k; record sanitizes input/tools and survives throwing/absent journal
+
+Tests: ra/tests/router-scarab-core-bounds.test.ts 9 pass/0 fail (134 expects); negative control pre-fix 1 pass/8 fail
+Neighbours: router-lanes+intelligence-routing+routing-engine-core-bounds+router-fallback+usage-lanes 82 pass/0 fail
+anubis full: 524 pass/5 skip/0 fail (53 files)
+full ra offline NOT run (clock): prior expected 5,641 + 9 new = 5,650 expected, unproven

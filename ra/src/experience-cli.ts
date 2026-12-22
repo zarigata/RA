@@ -45,9 +45,10 @@ function formatRecord(rec: ExperienceRecord): string {
     `  root cause: ${prose(rec.rootCause, "root cause")}`,
   ];
   if (rec.successfulStrategy) lines.push(`  strategy: ${prose(rec.successfulStrategy, "strategy")}`);
-  if (rec.verifiedSolution) lines.push(`  verified solution: ${rec.verifiedSolution.slice(0, 300)}`);
+  // W1-m: 300-char preview truncation was silent — name it.
+  if (rec.verifiedSolution) lines.push(`  verified solution: ${typeof rec.verifiedSolution === "string" && rec.verifiedSolution.length > 300 ? `${rec.verifiedSolution.slice(0, 300)}… [verified solution truncated in experience render: ${rec.verifiedSolution.length} chars total]` : prose(rec.verifiedSolution, "verified solution")}`);
   if (rec.testProcedure) lines.push(`  test procedure: ${prose(rec.testProcedure, "test procedure")}`);
-  lines.push(`  confidence ${typeof rec.confidence === "number" && Number.isFinite(rec.confidence) ? rec.confidence.toFixed(2) : "unknown"} · reinforced ${rec.reinforcements}× · evidence: ${boundCliJoin(rec.evidenceRefs, "experience", ", ", "evidence refs", 512, 10) || "none"}`);
+  lines.push(`  confidence ${typeof rec.confidence === "number" && Number.isFinite(rec.confidence) ? rec.confidence.toFixed(2) : "unknown"} · reinforced ${typeof rec.reinforcements === "number" && Number.isFinite(rec.reinforcements) ? rec.reinforcements : "unknown"}× · evidence: ${boundCliJoin(rec.evidenceRefs, "experience", ", ", "evidence refs", 512, 10) || "none"}`);
   lines.push(`  provenance: ${id(rec.provenance?.source, "provenance source")} · model ${id(rec.modelUsed, "model")} · ${id(rec.timestamp, "timestamp")} · scope ${id(rec.projectScope, "project scope")}/${id(rec.reusability, "reusability")}`);
   if (rec.fingerprint) lines.push(`  fingerprint: ${id(rec.fingerprint, "fingerprint")}${rec.fingerprintClass ? ` (${id(rec.fingerprintClass, "fingerprint class")})` : ""}`);
   if (Array.isArray(rec.contradictions) && rec.contradictions.length) lines.push(`  contradictions: ${boundCliJoin(rec.contradictions, "experience", ", ", "contradictions", 512, 10)} (retrieval prefers stronger evidence)`);

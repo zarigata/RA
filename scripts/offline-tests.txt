@@ -489,3 +489,4 @@ ra/tests/cli-team-config-usage-render-bounds.test.ts
 ra/tests/cli-swarm-sandbox-catalog-render-bounds.test.ts
 ra/tests/cli-setup-doctor-init-render-bounds.test.ts
 ra/tests/cli-completions-selfcheck-demo-render-bounds.test.ts
+ra/tests/cli-again-history-result-render-bounds.test.ts

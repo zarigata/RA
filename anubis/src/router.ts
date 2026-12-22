@@ -38,9 +38,12 @@ export function resolveRoleModel(
   flagModel?: string,
 ): RoleAssignment {
   if (flagModel) return { role, model: flagModel, source: "flag" };
-  const agentCfg = config.agent?.[role];
-  if (agentCfg?.model) return { role, model: agentCfg.model, source: "config" };
-  return { role, model: config.model, source: "default" };
+  // W1-m: hostile config shape threw (null config) / passed
+  // non-string models through; degrade to empty default.
+  const cfg = config && typeof config === "object" ? config : ({} as RouterConfig);
+  const agentCfg = cfg.agent && typeof cfg.agent === "object" ? cfg.agent[role] : undefined;
+  if (agentCfg && typeof agentCfg.model === "string" && agentCfg.model) return { role, model: agentCfg.model, source: "config" };
+  return { role, model: typeof cfg.model === "string" ? cfg.model : "", source: "default" };
 }
 
 export function resolveAll(

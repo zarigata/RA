@@ -108,15 +108,19 @@ function boundHealthText(text: string, cap: number, what: string): string {
 }
 
 export function formatProviderHealth(rows: ProviderHealthRow[]): string {
-  if (!Array.isArray(rows) || !rows.length) return "provider health: no probe records yet (run `ra provider probe <name>`)";
+  // W1-m: hostile rows threw (null) / echoed latencyMs whole
+  // (100,104 chars proven); filter non-objects, numeric-guard.
+  const valid = (Array.isArray(rows) ? rows : []).filter((r) => !!r && typeof r === "object");
+  if (!valid.length) return "provider health: no probe records yet (run `ra provider probe <name>`)";
   const lines = ["provider health (latest probe per provider/model; stale = older than 24h):"];
-  const shown = rows.slice(0, PROVIDER_HEALTH_RENDER_ROWS_MAX);
+  const shown = valid.slice(0, PROVIDER_HEALTH_RENDER_ROWS_MAX);
   for (const r of shown) {
-    const age = r.ageMs < 3600_000 ? `${Math.round(r.ageMs / 60_000)}m` : `${(r.ageMs / 3600_000).toFixed(1)}h`;
+    const ageMs = typeof r.ageMs === "number" && Number.isFinite(r.ageMs) ? r.ageMs : 0;
+    const age = ageMs < 3600_000 ? `${Math.round(ageMs / 60_000)}m` : `${(ageMs / 3600_000).toFixed(1)}h`;
     lines.push(
-      `  ${boundHealthText(r.provider, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "provider")}${r.model ? `/${boundHealthText(r.model, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "model")}` : ""}: ${r.ok ? "OK" : `DOWN${r.errorKind ? ` (${boundHealthText(r.errorKind, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "error kind")})` : ""}`} · ${age} ago${r.stale ? " · STALE" : ""}${r.latencyMs != null ? ` · ${r.latencyMs}ms` : ""} · via ${boundHealthText(r.source, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "source")}${r.detail ? ` — ${boundHealthText(r.detail, PROVIDER_HEALTH_RENDER_DETAIL_MAX_CHARS, "detail")}` : ""}`,
+      `  ${boundHealthText(r.provider, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "provider")}${r.model ? `/${boundHealthText(r.model, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "model")}` : ""}: ${r.ok ? "OK" : `DOWN${r.errorKind ? ` (${boundHealthText(r.errorKind, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "error kind")})` : ""}`} · ${age} ago${r.stale ? " · STALE" : ""}${typeof r.latencyMs === "number" && Number.isFinite(r.latencyMs) ? ` · ${r.latencyMs}ms` : ""} · via ${boundHealthText(r.source, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "source")}${r.detail ? ` — ${boundHealthText(r.detail, PROVIDER_HEALTH_RENDER_DETAIL_MAX_CHARS, "detail")}` : ""}`,
     );
   }
-  if (rows.length > shown.length) lines.push(`Showing ${shown.length} of ${rows.length} provider-health rows (${rows.length - shown.length} more omitted in provider-health render: exceeds the ${PROVIDER_HEALTH_RENDER_ROWS_MAX}-row cap).`);
+  if (valid.length > shown.length) lines.push(`Showing ${shown.length} of ${valid.length} provider-health rows (${valid.length - shown.length} more omitted in provider-health render: exceeds the ${PROVIDER_HEALTH_RENDER_ROWS_MAX}-row cap).`);
   return lines.join("\n");
 }

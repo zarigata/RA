@@ -3551,7 +3551,8 @@ if (args[0] === "again") {
   const againQuick = args.includes("--quick");
   const againVerify = args.includes("--verify");
   console.log(`${APP_NAME} again → ${boundCliText(cwd, "cwd", "again", CLI_PROSE_MAX)}`);
-  console.log(`task: ${last.task.slice(0, 120)}`);
+  // W1-m: 120-char preview truncation was silent — name it (normal byte-identical).
+  console.log(`task: ${last.task.length <= 120 ? last.task : `${last.task.slice(0, 120)}… [task truncated in again render: ${last.task.length} chars total]`}`);
   if (last.timings?.length) console.log(formatLaneLine(last));
   console.log(formatIntentLine(last));
   try {

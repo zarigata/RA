@@ -518,9 +518,12 @@ function boundRenderField(v: unknown, label: string, cap = JOURNAL_RENDER_ITEM_M
 const ID = JOURNAL_CANDIDATE_ITEM_MAX_CHARS;
 
 /** One-line human rendering of a record (CLI + run summaries). */
-export function formatJournalRecord(rec: RoutingJournalRecord): string {
+export function formatJournalRecord(recIn: RoutingJournalRecord): string {
   const b = boundRenderField;
-  const head = `[${b(rec.at, "timestamp", ID)}] ${rec.kind} L${{ scarab: 0, anubis: 1, horus: 2, thoth: 3, ra: 4 }[rec.level]} ${rec.level}${rec.model ? ` ${b(rec.model, "model", ID)}` : ""}${rec.tokenFree ? " (token-free)" : ""}`;
+  // W1-m: kind/level echoed whole (200,035 chars proven) and a null
+  // record threw; cap identifiers, render hostile shapes.
+  const rec = (recIn && typeof recIn === "object" ? recIn : {}) as RoutingJournalRecord;
+  const head = `[${b(rec.at, "timestamp", ID)}] ${b(rec.kind, "kind", ID)} L${{ scarab: 0, anubis: 1, horus: 2, thoth: 3, ra: 4 }[rec.level]} ${b(rec.level, "level", ID)}${rec.model ? ` ${b(rec.model, "model", ID)}` : ""}${rec.tokenFree ? " (token-free)" : ""}`;
   const lines = [head, `  task: ${b(rec.taskSummary, "task summary")}`, `  why: ${b(rec.reason, "reason")}`];
   // Numeric/array guards (W2): records are shape-checked on read,
   // but nested optionals can still drift — render, never throw.
@@ -546,11 +549,11 @@ export function formatJournalRecord(rec: RoutingJournalRecord): string {
   if (rec.errorKind) lines.push(`  error: ${b(rec.errorKind, "error kind", ID)}${rec.alternative ? ` → alternative ${b(rec.alternative, "alternative", ID)}` : ""}`);
   if (rec.escalation && typeof rec.escalation === "object") {
     const e = rec.escalation;
-    lines.push(`  escalation: ${b(e.trigger, "escalation trigger", ID)} ${b(e.previousModel, "previous model", ID)} [${b(e.previousLevel, "previous level", ID)}]${e.selectedModel ? ` → ${b(e.selectedModel, "selected model", ID)} [${b(e.selectedLevel, "selected level", ID)}]` : ""}${e.fingerprintHash ? ` fp=${b(e.fingerprintHash, "fingerprint", ID)}×${e.fingerprintCount ?? 1}` : ""}${typeof e.estimatedCostUsd === "number" ? ` est=$${fmtNum(e.estimatedCostUsd, 4)}` : ""}${typeof e.actualCostUsd === "number" ? ` actual=$${fmtNum(e.actualCostUsd, 4)}` : ""}${e.resolved != null ? ` resolved=${e.resolved}` : ""}${e.deniedBy ? ` denied: ${b(e.deniedBy, "denied by", ID)}` : ""}`);
+    lines.push(`  escalation: ${b(e.trigger, "escalation trigger", ID)} ${b(e.previousModel, "previous model", ID)} [${b(e.previousLevel, "previous level", ID)}]${e.selectedModel ? ` → ${b(e.selectedModel, "selected model", ID)} [${b(e.selectedLevel, "selected level", ID)}]` : ""}${e.fingerprintHash ? ` fp=${b(e.fingerprintHash, "fingerprint", ID)}×${b(e.fingerprintCount ?? 1, "fingerprint count", ID)}` : ""}${typeof e.estimatedCostUsd === "number" ? ` est=$${fmtNum(e.estimatedCostUsd, 4)}` : ""}${typeof e.actualCostUsd === "number" ? ` actual=$${fmtNum(e.actualCostUsd, 4)}` : ""}${e.resolved != null ? ` resolved=${b(e.resolved, "resolved", ID)}` : ""}${e.deniedBy ? ` denied: ${b(e.deniedBy, "denied by", ID)}` : ""}`);
     if (e.guidanceSummary) lines.push(`  guidance: ${b(e.guidanceSummary, "guidance summary")}`);
   }
   if (rec.memory && typeof rec.memory === "object") {
-    lines.push(`  memory: experience ${b(rec.memory.experienceId, "experience id", ID)} score=${fmtNum(rec.memory.score, 2)} applied=${rec.memory.applied}${rec.memory.strategySummary ? ` — ${b(rec.memory.strategySummary, "strategy summary")}` : ""}`);
+    lines.push(`  memory: experience ${b(rec.memory.experienceId, "experience id", ID)} score=${fmtNum(rec.memory.score, 2)} applied=${b(rec.memory.applied, "applied", ID)}${rec.memory.strategySummary ? ` — ${b(rec.memory.strategySummary, "strategy summary")}` : ""}`);
   }
   if (rec.tribunal && typeof rec.tribunal === "object") {
     const t = rec.tribunal;

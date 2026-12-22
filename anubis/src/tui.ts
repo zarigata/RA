@@ -89,7 +89,8 @@ export function renderStageProgress(
     `stage: ${capRenderField(roleDisplayName(stage, opts?.env))}`,
     `model: ${capRenderField(model)}  [${lane}${host}]${took}`,
     "",
-    renderStr(preview).slice(0, 200),
+    // W1-m: 200-char preview truncation was silent — name it.
+    renderStr(preview).length <= 200 ? renderStr(preview) : `${renderStr(preview).slice(0, 200)}… [preview truncated in render: ${renderStr(preview).length} chars total]`,
   ].join("\n");
   return formatBox(`${APP_NAME} pipeline`, body);
 }

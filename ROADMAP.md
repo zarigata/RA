@@ -4488,6 +4488,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     no screenshots. Residual: next W1-m audit surface (remaining
     delegated renders e.g. again/history/result text);
     CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: cli again/history/result render bounds**
+    (**DONE 2026-12-22 loop iteration 1746Z**): audit found
+    formatHistory/formatResultLine/formatLastRun and again
+    cwd/error/lane/intent already bounded — pinned as evidence.
+    Genuinely unbounded/silent: again task 120-char preview
+    silent truncation, journal formatJournalRecord kind/level
+    whole (200,035 chars) + raw scalars + null throw,
+    provider-health null-row throw + latencyMs whole (100,104),
+    experience verifiedSolution silent 300 slice +
+    reinforcements raw, router resolveAll null-config throw,
+    stage-progress preview silent 200 slice. Fix PROVISIONAL
+    identifier 512 / preview caps kept, truncation named,
+    normal output byte-identical, --json data whole. Proof:
+    +7 tests
+    ra/tests/cli-again-history-result-render-bounds.test.ts
+    registered offline (hostile 100k, normal byte-identical
+    pins, spawned history/result/roles/last, again wiring
+    negative control, already-bounded evidence); scoped new
+    7/0, related 50/0; full ra temp-HOME chunk0 3,538 pass/
+    2 skip/2 fail + chunk1 2,615 pass/2 fail = 6,153/4 raw
+    (pack-inventory temp-HOME x2 + brand-inventory drift,
+    regen applied + cli-mcp-harness 5s-timeout class; solo
+    reruns 19/0 + 5/0); anubis 524 pass/5 skip/0 fail;
+    measured proof
+    `docs/assets/w1m-cli-again-history-result-render-bounds.txt`.
+    No visible surface changed (caps only bite hostile sizes),
+    no screenshots. Residual: next W1-m audit surface
+    (remaining delegated renders e.g. warm/status delegates);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

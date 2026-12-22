@@ -2,14 +2,20 @@
 // mentor / compaction side-call spend enters the run totals exactly
 // once (scripted fake provider + injected transports, mocked +
 // labelled — no real model calls).
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runTaskAgent } from "../src/agent.ts";
 import { appendSideCallUsage, budgetBreachMessage, type UsageTotals } from "../src/side-call-usage.ts";
 import { BudgetError } from "../src/exit-codes.ts";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
+
+// The long-horizon checkpoint below lives in a tracked dir: written
+// straight into tmpdir it was never removed (issue #25).
+const tmp = makeTmpTracker();
+afterAll(() => tmp.cleanup());
 
 const fresh = (): UsageTotals => ({ tokensIn: 0, tokensOut: 0, costUsd: 0, estimated: false });
 
@@ -174,7 +180,7 @@ describe("side-call budget breach surfaces at the side call (fake provider)", ()
 
   test("tribunal tokens over long-horizon cap throw at the tribunal", async () => {
     const r = await runReviewed(
-      { longHorizon: { caps: { maxTokens: 1000 }, checkpointPath: join(tmpdir(), `ra-sidecall-lh-${Date.now()}.json`) } },
+      { longHorizon: { caps: { maxTokens: 1000 }, checkpointPath: join(tmp.dir("ra-sidecall-lh-"), "checkpoint.json") } },
       { prompt_tokens: 1000, completion_tokens: 500 },
       "fakelan/big",
     );

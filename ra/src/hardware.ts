@@ -138,21 +138,45 @@ export function fmtBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+/* W1-m render bounds: hostile objects echoed ids/prose/lists whole,
+ * rows uncapped, all threw on null (docs/assets/w1m-ops-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 100 / list 100 mirror prior
+ * W1-m slices; truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render. */
+export const HARDWARE_RENDER_ID_MAX_CHARS = 512;
+export const HARDWARE_RENDER_PROSE_MAX_CHARS = 2_048;
+export const HARDWARE_RENDER_ROWS_MAX = 100;
+export const HARDWARE_RENDER_LIST_MAX = 100;
+const HARDWARE_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundHardwareRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || HARDWARE_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function hardwareRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
 export function formatHardware(h: HardwareInfo): string {
+  const hw: any = h ?? {};
+  const id = (t: unknown, l: string) => boundHardwareRender(t, l, HARDWARE_RENDER_ID_MAX_CHARS);
+  const vram: any = hw.vram ?? {};
   const lines = [
-    `hardware: ${h.platform}/${h.arch} · RAM ${fmtBytes(h.ramBytes)} · CPU ${h.cpuCount} core(s)${h.cpuModel ? ` (${h.cpuModel})` : ""}`,
-    h.vram.status === "detected"
-      ? `VRAM: ${fmtBytes(h.vram.bytes!)} (${h.vram.source})`
-      : `VRAM: unknown — ${h.vram.reason ?? "not exposed"} (never fabricated)`,
+    `hardware: ${id(hw.platform, "platform")}/${id(hw.arch, "arch")} · RAM ${fmtBytes(hw.ramBytes)} · CPU ${id(hw.cpuCount, "CPU count")} core(s)${hw.cpuModel ? ` (${id(hw.cpuModel, "CPU model")})` : ""}`,
+    vram.status === "detected"
+      ? `VRAM: ${fmtBytes(vram.bytes)} (${id(vram.source, "VRAM source")})`
+      : `VRAM: unknown — ${boundHardwareRender(vram.reason ?? "not exposed", "VRAM reason", HARDWARE_RENDER_PROSE_MAX_CHARS)} (never fabricated)`,
   ];
   return lines.join("\n");
 }
 
 export function formatFit(f: FitEstimate, label: string): string {
+  const fit: any = f ?? {};
+  const id = (t: unknown, l: string) => boundHardwareRender(t, l, HARDWARE_RENDER_ID_MAX_CHARS);
+  const notes = hardwareRenderArr(fit.notes);
   return [
-    `${label}: ${f.verdict.toUpperCase()} (estimate) — needs ~${fmtBytes(f.totalBytes)} of ${fmtBytes(f.targetBytes)} ${f.target.toUpperCase()} (headroom ${fmtBytes(f.headroomBytes)})`,
-    `  weights ${fmtBytes(f.weightsBytes)} · KV cache ${fmtBytes(f.kvCacheBytes)} · overhead ${fmtBytes(f.overheadBytes)}`,
-    `  KV assumption: ${f.kvAssumption}`,
-    ...f.notes.map((n) => `  note: ${n}`),
+    `${id(label, "label")}: ${id(typeof fit.verdict === "string" ? fit.verdict.toUpperCase() : fit.verdict, "verdict")} (estimate) — needs ~${fmtBytes(fit.totalBytes)} of ${fmtBytes(fit.targetBytes)} ${id(typeof fit.target === "string" ? fit.target.toUpperCase() : fit.target, "target")} (headroom ${fmtBytes(fit.headroomBytes)})`,
+    `  weights ${fmtBytes(fit.weightsBytes)} · KV cache ${fmtBytes(fit.kvCacheBytes)} · overhead ${fmtBytes(fit.overheadBytes)}`,
+    `  KV assumption: ${boundHardwareRender(fit.kvAssumption, "KV assumption", HARDWARE_RENDER_PROSE_MAX_CHARS)}`,
+    ...notes.slice(0, HARDWARE_RENDER_ROWS_MAX).map((n) => `  note: ${boundHardwareRender(n, "note", HARDWARE_RENDER_PROSE_MAX_CHARS)}`),
+    ...(notes.length > HARDWARE_RENDER_ROWS_MAX ? [`  ${notes.length - HARDWARE_RENDER_ROWS_MAX} more note(s) omitted in render (${HARDWARE_RENDER_ROWS_MAX}-row cap)`] : []),
   ].join("\n");
 }

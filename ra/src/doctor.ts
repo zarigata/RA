@@ -323,25 +323,57 @@ function printReport(report: DoctorReport, json: boolean, fix?: Record<string, u
   }
 }
 
+/* W1-m render bounds: hostile objects echoed ids/prose/lists whole,
+ * rows uncapped, all threw on null (docs/assets/w1m-ops-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 50 per section (failures + category duplicate) / list 100 mirror prior
+ * W1-m slices; truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render. */
+export const DOCTOR_RENDER_ID_MAX_CHARS = 512;
+export const DOCTOR_RENDER_PROSE_MAX_CHARS = 2_048;
+export const DOCTOR_RENDER_ROWS_MAX = 50;
+export const DOCTOR_RENDER_LIST_MAX = 100;
+const DOCTOR_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundDoctorRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || DOCTOR_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function doctorRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
 /** --summary text: counts by severity, failures worst-first, grouped by category. */
 export function formatDoctorSummary(report: DoctorReport, checks: DoctorCheck[], category?: DoctorCategory): string {
-  const s = summarizeDoctor(checks);
-  const lines: string[] = [`${BRAND.proseName} doctor v${report.version} — summary${category ? ` (category: ${category})` : ""}`];
-  lines.push(`pass ${s.pass} · fail ${s.fail} · info ${s.info} · exit ${report.exitCode}`);
+  const r: any = report ?? {};
+  const id = (t: unknown, l: string) => boundDoctorRender(t, l, DOCTOR_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundDoctorRender(t, l, DOCTOR_RENDER_PROSE_MAX_CHARS);
+  const safe: DoctorCheck[] = doctorRenderArr(checks).map((c: any) => ({
+    id: typeof c?.id === "string" ? c.id : String(c?.id ?? ""),
+    category: (DOCTOR_CATEGORIES as readonly string[]).includes(c?.category) ? c.category : "runtime",
+    name: c?.name, status: ["pass", "fail", "info"].includes(c?.status) ? c.status : "info",
+    detail: c?.detail, fix: c?.fix, endpointClass: c?.endpointClass,
+  })) as DoctorCheck[];
+  const s = summarizeDoctor(safe);
+  const cat = category ? id(category, "category") : "";
+  const lines: string[] = [`${BRAND.proseName} doctor v${id(r.version, "version")} — summary${category ? ` (category: ${cat})` : ""}`];
+  lines.push(`pass ${s.pass} · fail ${s.fail} · info ${s.info} · exit ${id(r.exitCode, "exit code")}`);
   if (s.failures.length) {
     lines.push("", "Failures (worst first):");
-    for (const f of s.failures) lines.push(`  ✗ [${f.category}] ${f.id} — ${f.name}${f.endpointClass ? ` [${f.endpointClass}]` : ""}${f.fix ? `\n    → ${f.fix}` : ""}`);
+    for (const f of s.failures.slice(0, DOCTOR_RENDER_ROWS_MAX)) lines.push(`  ✗ [${f.category}] ${id(f.id, "check id")} — ${id(f.name, "check name")}${f.endpointClass ? ` [${id(f.endpointClass, "endpoint class")}]` : ""}${f.fix ? `\n    → ${prose(f.fix, "fix")}` : ""}`);
+    if (s.failures.length > DOCTOR_RENDER_ROWS_MAX) lines.push(`  ${s.failures.length - DOCTOR_RENDER_ROWS_MAX} more failure(s) omitted in render (${DOCTOR_RENDER_ROWS_MAX}-row cap)`);
   }
   lines.push("", "By category:");
-  for (const cat of DOCTOR_CATEGORIES) {
-    const c = s.byCategory[cat];
-    if (category && cat !== category) continue;
-    lines.push(`  ${cat}: pass ${c.pass} · fail ${c.fail} · info ${c.info}`);
-    for (const chk of checks.filter((x) => x.category === cat)) {
+  let shownRows = 0, omittedRows = 0;
+  for (const c of DOCTOR_CATEGORIES) {
+    const counts = s.byCategory[c];
+    if (category && c !== category) continue;
+    lines.push(`  ${c}: pass ${counts.pass} · fail ${counts.fail} · info ${counts.info}`);
+    for (const chk of safe.filter((x) => x.category === c)) {
+      if (shownRows >= DOCTOR_RENDER_ROWS_MAX) { omittedRows++; continue; }
+      shownRows++;
       const mark = chk.status === "pass" ? "✓" : chk.status === "fail" ? "✗" : "○";
-      lines.push(`    ${mark} ${chk.id} — ${chk.name}${chk.endpointClass ? ` [${chk.endpointClass}]` : ""}${chk.detail ? ` (${chk.detail})` : ""}`);
+      lines.push(`    ${mark} ${id(chk.id, "check id")} — ${id(chk.name, "check name")}${chk.endpointClass ? ` [${id(chk.endpointClass, "endpoint class")}]` : ""}${chk.detail ? ` (${prose(chk.detail, "detail")})` : ""}`);
     }
   }
+  if (omittedRows) lines.push(`  ${omittedRows} more check(s) omitted in render (${DOCTOR_RENDER_ROWS_MAX}-row cap)`);
   return lines.join("\n");
 }
 

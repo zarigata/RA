@@ -407,25 +407,51 @@ export async function probeProvider(
   }
 }
 
+/* W1-m render bounds: hostile objects echoed ids/prose/lists whole,
+ * rows uncapped, all threw on null (docs/assets/w1m-ops-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / heavy rows 100 / list 100 mirror prior
+ * W1-m slices; truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render. */
+export const PROBE_RENDER_ID_MAX_CHARS = 512;
+export const PROBE_RENDER_PROSE_MAX_CHARS = 2_048;
+export const PROBE_RENDER_ROWS_MAX = 100;
+export const PROBE_RENDER_LIST_MAX = 100;
+const PROBE_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundProbeRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || PROBE_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+function probeRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; }
+
 /** Render the lane map for the terminal (leverage first). */
 export function formatProbeResult(r: ProbeResult): string {
+  const res: any = r ?? {};
+  const id = (t: unknown, l: string) => boundProbeRender(t, l, PROBE_RENDER_ID_MAX_CHARS);
+  const models = probeRenderArr(res.models);
+  const counts: any = res.laneCounts ?? {};
   const lines = [
-    `provider ${r.provider} @ ${r.host} — ${r.models.length} served models (leverage ${r.laneCounts.leverage} · volume ${r.laneCounts.volume} · local ${r.laneCounts.local})`,
+    `provider ${id(res.provider, "provider")} @ ${id(res.host, "host")} — ${models.length} served models (leverage ${id(counts.leverage, "leverage count")} · volume ${id(counts.volume, "volume count")} · local ${id(counts.local, "local count")})`,
   ];
+  let shown = 0;
   for (const lane of LANES) {
-    const inLane = r.models.filter((m) => m.lane === lane);
-    if (!inLane.length) continue;
+    const inLane = models.filter((m: any) => m?.lane === lane);
+    if (!inLane.length || shown >= PROBE_RENDER_ROWS_MAX) continue;
     lines.push(`  ${lane}:`);
-    for (const m of inLane) {
-      lines.push(`    ${m.id.padEnd(36)} → ${m.profileId} (${m.source}, ${m.tier})`);
-      if (m.identity?.assumed) lines.push(`      identity: declared "${m.id}" assumed to be "${m.identity.assumed}" (user-declared)`);
-      if (m.identity?.suspected) lines.push(`      identity warning: ${m.identity.suspected}`);
+    for (const m of inLane.slice(0, PROBE_RENDER_ROWS_MAX - shown)) {
+      shown++;
+      lines.push(`    ${id(m.id, "model id").padEnd(36)} → ${id(m.profileId, "profile id")} (${id(m.source, "source")}, ${id(m.tier, "tier")})`);
+      if (m.identity?.assumed) lines.push(`      identity: declared "${id(m.id, "model id")}" assumed to be "${id(m.identity.assumed, "assumed identity")}" (user-declared)`);
+      if (m.identity?.suspected) lines.push(`      identity warning: ${boundProbeRender(m.identity.suspected, "identity warning", PROBE_RENDER_PROSE_MAX_CHARS)}`);
     }
   }
-  const rl = r.rateLimit;
+  const laneModels = models.filter((m: any) => (LANES as readonly string[]).includes(m?.lane)).length;
+  if (laneModels > shown) lines.push(`  ${laneModels - shown} more model(s) omitted in render (${PROBE_RENDER_ROWS_MAX}-row cap)`);
+  const rl: any = res.rateLimit ?? {};
+  const num = (v: unknown) => (typeof v === "number" ? v.toLocaleString() : id(v, "rate limit"));
   if (rl.tokenCap != null || rl.requestCap != null || rl.remainingTokens != null || rl.remainingRequests != null || rl.resetAt) {
-    lines.push(`  provider-reported limits: ${rl.tokenCap != null ? `${rl.tokenCap.toLocaleString()} tok cap` : ""}${rl.requestCap != null ? ` · ${rl.requestCap} req cap` : ""}${rl.remainingTokens != null ? ` · ${rl.remainingTokens.toLocaleString()} tok left` : ""}${rl.remainingRequests != null ? ` · ${rl.remainingRequests.toLocaleString()} req left` : ""}${rl.resetAt ? ` · resets ${rl.resetAt}` : ""} (caps folded into lane ledger; remaining kept provider-reported beside it)`);
+    lines.push(`  provider-reported limits: ${rl.tokenCap != null ? `${num(rl.tokenCap)} tok cap` : ""}${rl.requestCap != null ? ` · ${id(rl.requestCap, "request cap")} req cap` : ""}${rl.remainingTokens != null ? ` · ${num(rl.remainingTokens)} tok left` : ""}${rl.remainingRequests != null ? ` · ${num(rl.remainingRequests)} req left` : ""}${rl.resetAt ? ` · resets ${id(rl.resetAt, "reset time")}` : ""} (caps folded into lane ledger; remaining kept provider-reported beside it)`);
   }
-  if (r.mapPath) lines.push(`  map: ${r.mapPath}`);
+  if (res.mapPath) lines.push(`  map: ${id(res.mapPath, "map path")}`);
   return lines.join("\n");
 }

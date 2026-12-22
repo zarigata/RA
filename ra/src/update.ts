@@ -164,8 +164,26 @@ export async function checkForUpdate(
   }
 }
 
+/* W1-m render bounds: hostile objects echoed ids/prose/lists whole,
+ * rows uncapped, all threw on null (docs/assets/w1m-ops-render-bounds.txt).
+ * Identifier 512 / prose 2,048 / rows 1_000 / list 100 mirror prior
+ * W1-m slices; truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render. */
+export const UPDATE_RENDER_ID_MAX_CHARS = 512;
+export const UPDATE_RENDER_PROSE_MAX_CHARS = 2_048;
+export const UPDATE_RENDER_ROWS_MAX = 1_000;
+export const UPDATE_RENDER_LIST_MAX = 100;
+const UPDATE_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
+function boundUpdateRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || UPDATE_RENDER_TRUNCATED_RE.test(s)) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+
 export function formatUpdateCheck(c: UpdateCheck): string {
-  if (c.error && !c.latest) return `${BRAND.proseName} ${c.current} — ${c.error}\nNext: check your network, or update manually with git pull in the ${BRAND.proseName} clone.`;
-  if (c.updateAvailable) return `${BRAND.proseName} ${c.current} → ${c.latest} available.\nNext: ra update --apply (fast-forwards the clone), or git pull in the ${BRAND.proseName} clone.`;
-  return `${BRAND.proseName} ${c.current} is up to date${c.latest ? ` (latest release ${c.latest})` : ""}.`;
+  const u: any = c ?? {};
+  const id = (t: unknown, l: string) => boundUpdateRender(t, l, UPDATE_RENDER_ID_MAX_CHARS);
+  if (u.error && !u.latest) return `${BRAND.proseName} ${id(u.current, "current version")} — ${boundUpdateRender(u.error, "error", UPDATE_RENDER_PROSE_MAX_CHARS)}\nNext: check your network, or update manually with git pull in the ${BRAND.proseName} clone.`;
+  if (u.updateAvailable) return `${BRAND.proseName} ${id(u.current, "current version")} → ${id(u.latest, "latest version")} available.\nNext: ra update --apply (fast-forwards the clone), or git pull in the ${BRAND.proseName} clone.`;
+  return `${BRAND.proseName} ${id(u.current, "current version")} is up to date${u.latest ? ` (latest release ${id(u.latest, "latest version")})` : ""}.`;
 }

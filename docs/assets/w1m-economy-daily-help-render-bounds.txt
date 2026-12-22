@@ -1,0 +1,20 @@
+W1-m report render bounds — measured 2026-12-22 (loop iteration 0346Z)
+Surfaces: formatEconomyReport (catalog-economy.ts),
+formatDailyReport (meta-watch/daily.ts), formatCommandHelp +
+unknownCommandMessage (cli-help.ts). Catalog/session/tribunal/
+journal/mcp already bounded in earlier slices (residual list
+was stale for those); this group was the unbounded head.
+Hostile input: 10,000-char fields, 10,000 rows/flags/examples.
+Pre-fix (0ceb89f): economy 100,610,324 chars; daily
+300,319,999; help 300,120,066; unknown-command 10,042.
+All four threw on null.
+Fix PROVISIONAL: identifier 512, prose 2,048, rows 100
+(economy rows, daily boards, help flags/examples).
+Truncation/omission named, normal output byte-identical
+(incl. typed-null snapshot/error literals), already-marked
+text un-re-truncated, hostile shapes render instead of
+throwing.
+Post-fix same inputs: economy 67,177; daily 330,769; help
+490,688; unknown-command 628. Null shapes render
+(317 / 0 / 45 / 66 chars).
+No UI surface changed, no screenshots.

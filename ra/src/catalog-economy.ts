@@ -153,17 +153,42 @@ export function measureCatalogEconomy(nativeHint: string, sizes: number[] = [0, 
   };
 }
 
+/* W1-m render bounds (2026-12-22): evidence/estimator/scenario
+ * echoed whole, rows uncapped, threw on null — 10K-char fields x
+ * 10K rows rendered 100,610,324 chars. Identifier 512 / prose
+ * 2,048 / rows 100 PROVISIONAL mirror prior W1-m slices;
+ * truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render. */
+export const ECONOMY_RENDER_ID_MAX_CHARS = 512;
+export const ECONOMY_RENDER_PROSE_MAX_CHARS = 2_048;
+export const ECONOMY_RENDER_ROWS_MAX = 100;
+const ECONOMY_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundEconomyRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || (s.length <= cap + 128 && ECONOMY_RENDER_MARKED_RE.test(s))) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+const economyNum = (v: unknown): string =>
+  typeof v === "number" && Number.isFinite(v) ? String(v) : boundEconomyRender(v, "number", ECONOMY_RENDER_ID_MAX_CHARS);
+
 export function formatEconomyReport(report: EconomyReport): string {
+  const rpt: any = report ?? {};
+  const hint: any = rpt.nativeHint ?? {};
+  const rows: any[] = Array.isArray(rpt.rows) ? rpt.rows : [];
+  const id = (t: unknown, l: string) => boundEconomyRender(t, l, ECONOMY_RENDER_ID_MAX_CHARS);
   const lines = [
-    `Catalog economy proof — evidence: ${report.evidence} (${report.estimator})`,
-    `Native verb hint: ${report.nativeHint.chars} chars / ~${report.nativeHint.estTokens} est. tokens (budget ${report.nativeHint.budgetChars} chars, within: ${report.nativeHint.withinBudget})`,
+    `Catalog economy proof — evidence: ${id(rpt.evidence, "evidence")} (${boundEconomyRender(rpt.estimator, "estimator", ECONOMY_RENDER_PROSE_MAX_CHARS)})`,
+    `Native verb hint: ${economyNum(hint.chars)} chars / ~${economyNum(hint.estTokens)} est. tokens (budget ${economyNum(hint.budgetChars)} chars, within: ${id(hint.withinBudget, "within budget")})`,
     "",
     "scenario      entries  current  legacy  full-echo  legacy-invisible  reachable",
   ];
-  for (const r of report.rows) {
+  for (const r of rows.slice(0, ECONOMY_RENDER_ROWS_MAX)) {
     lines.push(
-      `${r.scenario.padEnd(14)}${String(r.entries).padStart(7)}  ${String(r.currentEstTokens).padStart(7)}  ${String(r.legacyEstTokens).padStart(6)}  ${String(r.fullEchoEstTokens).padStart(9)}  ${String(r.legacyInvisible).padStart(16)}  ${r.reachable}/${r.entries}`,
+      `${id(r?.scenario, "scenario").padEnd(14)}${economyNum(r?.entries).padStart(7)}  ${economyNum(r?.currentEstTokens).padStart(7)}  ${economyNum(r?.legacyEstTokens).padStart(6)}  ${economyNum(r?.fullEchoEstTokens).padStart(9)}  ${economyNum(r?.legacyInvisible).padStart(16)}  ${economyNum(r?.reachable)}/${economyNum(r?.entries)}`,
     );
+  }
+  if (rows.length > ECONOMY_RENDER_ROWS_MAX) {
+    lines.push(`  ${rows.length - ECONOMY_RENDER_ROWS_MAX} more row(s) omitted in render (${ECONOMY_RENDER_ROWS_MAX}-row cap)`);
   }
   lines.push("", "Token columns are estimated tokens per turn (recorded fixtures, no model run; reachability is exact-name search, not task success).");
   return lines.join("\n");

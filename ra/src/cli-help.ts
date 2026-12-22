@@ -338,17 +338,40 @@ export function subcommandsFor(name: string): string[] {
  * text rewraps to fit; without one (piped, tests, library callers)
  * the output is exactly the pre-rewrap fixed layout.
  */
+/* W1-m render bounds (2026-12-22): every help field echoed whole,
+ * flags/examples uncapped, threw on null — 10K-char fields x 10K
+ * flags/examples rendered 300,120,066 chars. Identifier 512 /
+ * prose 2,048 / rows 100 PROVISIONAL mirror prior W1-m slices;
+ * truncation/omission named, normal output byte-identical,
+ * already-marked text un-re-truncated, hostile shapes render. */
+export const HELP_RENDER_ID_MAX_CHARS = 512;
+export const HELP_RENDER_PROSE_MAX_CHARS = 2_048;
+export const HELP_RENDER_ROWS_MAX = 100;
+const HELP_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundHelpRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || (s.length <= cap + 128 && HELP_RENDER_MARKED_RE.test(s))) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+
 export function formatCommandHelp(c: CommandHelp, width?: number): string {
-  const lines = [`ra ${c.name} — ${c.summary}`, "", `Group: ${c.group}`, `Usage: ${c.usage}`];
-  if (c.flags?.length) {
+  const cmd: any = c ?? {};
+  const id = (t: unknown, l: string) => boundHelpRender(t, l, HELP_RENDER_ID_MAX_CHARS);
+  const prose = (t: unknown, l: string) => boundHelpRender(t, l, HELP_RENDER_PROSE_MAX_CHARS);
+  const flags: any[] = Array.isArray(cmd.flags) ? cmd.flags : [];
+  const examples: any[] = Array.isArray(cmd.examples) ? cmd.examples : [];
+  const lines = [`ra ${id(cmd.name, "command name")} — ${prose(cmd.summary, "summary")}`, "", `Group: ${id(cmd.group, "group")}`, `Usage: ${prose(cmd.usage, "usage")}`];
+  if (flags.length) {
     lines.push("", "Flags:");
-    for (const f of c.flags) lines.push(`  ${f.flag.padEnd(18)} ${f.description}`);
+    for (const f of flags.slice(0, HELP_RENDER_ROWS_MAX)) lines.push(`  ${id(f?.flag, "flag").padEnd(18)} ${prose(f?.description, "flag description")}`);
+    if (flags.length > HELP_RENDER_ROWS_MAX) lines.push(`  ${flags.length - HELP_RENDER_ROWS_MAX} more flag(s) omitted in render (${HELP_RENDER_ROWS_MAX}-row cap)`);
   }
-  if (c.examples?.length) {
+  if (examples.length) {
     lines.push("", "Examples:");
-    for (const e of c.examples) lines.push(`  ${e}`);
+    for (const e of examples.slice(0, HELP_RENDER_ROWS_MAX)) lines.push(`  ${prose(e, "example")}`);
+    if (examples.length > HELP_RENDER_ROWS_MAX) lines.push(`  ${examples.length - HELP_RENDER_ROWS_MAX} more example(s) omitted in render (${HELP_RENDER_ROWS_MAX}-row cap)`);
   }
-  if (c.notes) lines.push("", c.notes);
+  if (cmd.notes) lines.push("", prose(cmd.notes, "notes"));
   lines.push("", "Global help: ra help");
   return wrapHelpText(lines.join("\n"), width);
 }
@@ -383,6 +406,9 @@ export function didYouMean(input: string, candidates: string[] = COMMAND_NAMES):
 }
 
 export function unknownCommandMessage(input: string): string {
-  const suggestion = didYouMean(input);
-  return `${BRAND.proseName}: unknown command '${input}'.${suggestion ? ` Did you mean 'ra ${suggestion}'?` : ""} Try: ra help`;
+  // W1-m: a 10K-char typo echoed whole (10,042 chars) and fed the
+  // edit-distance scan unbounded; bound display + scan input.
+  const shown = boundHelpRender(input, "command name", HELP_RENDER_ID_MAX_CHARS);
+  const suggestion = didYouMean(typeof input === "string" ? input.slice(0, HELP_RENDER_ID_MAX_CHARS) : "");
+  return `${BRAND.proseName}: unknown command '${shown}'.${suggestion ? ` Did you mean 'ra ${suggestion}'?` : ""} Try: ra help`;
 }

@@ -318,13 +318,37 @@ export async function runDailyMetaWatch(opts: DailyOptions): Promise<BoardResult
   return results;
 }
 
+/* W1-m render bounds (2026-12-22): board/run/snapshot/error echoed
+ * whole, rows uncapped, threw on null — 10K-char fields x 10K rows
+ * rendered 300,319,999 chars. Identifier 512 / prose 2,048 / rows
+ * 100 PROVISIONAL mirror prior W1-m slices; truncation/omission
+ * named, normal output byte-identical, already-marked text
+ * un-re-truncated, hostile shapes render. */
+export const DAILY_RENDER_ID_MAX_CHARS = 512;
+export const DAILY_RENDER_PROSE_MAX_CHARS = 2_048;
+export const DAILY_RENDER_ROWS_MAX = 100;
+const DAILY_RENDER_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
+function boundDailyRender(text: unknown, label: string, cap: number): string {
+  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  if (s.length <= cap || (s.length <= cap + 128 && DAILY_RENDER_MARKED_RE.test(s))) return s;
+  return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
+}
+const dailyNum = (v: unknown): string =>
+  typeof v === "number" && Number.isFinite(v) ? String(v) : boundDailyRender(v, "number", DAILY_RENDER_ID_MAX_CHARS);
+
 /** One report line per board — the daily cron's whole output contract. */
 export function formatDailyReport(results: BoardResult[]): string {
-  return results
-    .map((r) =>
-      r.status === "completed"
-        ? `meta-watch ${r.board}: completed rows=${r.rows} delta=${r.delta ?? "?"} verdict=${r.verdict ?? "?"} run=${r.runId} snapshot=${r.snapshotPath}`
-        : `meta-watch ${r.board}: FAILED run=${r.runId} error=${r.error}`,
-    )
-    .join("\n");
+  const rows: any[] = Array.isArray(results) ? results : [];
+  const id = (t: unknown, l: string) => boundDailyRender(t, l, DAILY_RENDER_ID_MAX_CHARS);
+  const lines = rows
+    .slice(0, DAILY_RENDER_ROWS_MAX)
+    .map((r: any) =>
+      r?.status === "completed"
+        ? `meta-watch ${id(r.board, "board")}: completed rows=${dailyNum(r.rows)} delta=${r.delta == null ? "?" : dailyNum(r.delta)} verdict=${r.verdict == null ? "?" : id(r.verdict, "verdict")} run=${id(r.runId, "run id")} snapshot=${r.snapshotPath == null ? "null" : id(r.snapshotPath, "snapshot path")}`
+        : `meta-watch ${id(r?.board, "board")}: FAILED run=${id(r?.runId, "run id")} error=${r?.error == null ? "null" : boundDailyRender(r.error, "error", DAILY_RENDER_PROSE_MAX_CHARS)}`,
+    );
+  if (rows.length > DAILY_RENDER_ROWS_MAX) {
+    lines.push(`meta-watch: ${rows.length - DAILY_RENDER_ROWS_MAX} more board result(s) omitted in render (${DAILY_RENDER_ROWS_MAX}-row cap)`);
+  }
+  return lines.join("\n");
 }

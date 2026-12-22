@@ -1,0 +1,6 @@
+W1-m cli remaining render bounds proof 2026-12-22T14:02Z
+ra harness: unknown subcommand 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… [subcommand truncated in harness render: 100000 chars exceeds the 512-char cap]'. Usage: ra harness list|show <model>|resolve <model>|config <model>|con
+---
+ra skills: unknown subcommand 'bogus'. Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|export <name> <dest-dir> [--force]|remove <name> [--project] [--yes] [--cwd DIR] [--json]
+
+tests: new 5/0; full ra temp-HOME chunk1 3507 pass/2 skip/2 fail + chunk2 2651/1 fail = 6158/2/3 raw; pack-inventory temp-HOME fails solo real-HOME 7/0, brand-inventory drift regen solo 12/0 => effective 6161/2/0

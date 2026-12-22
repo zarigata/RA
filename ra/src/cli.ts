@@ -1238,9 +1238,9 @@ if (args[0] === "warm") {
   const { warmOllama } = await import("../../anubis/src/ollama.ts");
   try {
     const r = await warmOllama(env, flagValue("--model") ?? cfg.small_model, keepAlive);
-    console.log(`${APP_NAME} warm\n✓ ${r.model} loaded in ${(r.ms / 1000).toFixed(1)}s (keep_alive ${keepAlive})`);
+    console.log(`${APP_NAME} warm\n✓ ${boundCliText(r.model, "model", "warm")} loaded in ${(r.ms / 1000).toFixed(1)}s (keep_alive ${boundCliText(keepAlive, "keep_alive", "warm")})`);
   } catch (e) {
-    console.error(`${APP_NAME} warm failed: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`${APP_NAME} warm failed: ${boundCliText(e instanceof Error ? e.message : e, "error", "warm", CLI_PROSE_MAX)}`);
     process.exit(EXIT.PROVIDER);
   }
   process.exit(0);
@@ -1752,11 +1752,11 @@ if (args[0] === "trust") {
   }
   if (args.includes("--remove")) {
     trust.untrustWorkspace(dir);
-    console.log(`${APP_NAME} trust removed: ${dir} (project hooks/MCP gated again)`);
+    console.log(`${APP_NAME} trust removed: ${boundCliText(dir, "dir", "trust", CLI_PROSE_MAX)} (project hooks/MCP gated again)`);
     process.exit(0);
   }
   trust.trustWorkspace(dir);
-  console.log(`${APP_NAME} workspace trusted: ${dir}\nProject hooks/MCP/plugin config in .ra/project.json may now load. Undo: ra trust --remove.`);
+  console.log(`${APP_NAME} workspace trusted: ${boundCliText(dir, "dir", "trust", CLI_PROSE_MAX)}\nProject hooks/MCP/plugin config in .ra/project.json may now load. Undo: ra trust --remove.`);
   process.exit(0);
 }
 
@@ -1772,12 +1772,12 @@ if (args[0] === "update") {
   if (!args.includes("--apply")) process.exit(check.error && !check.latest ? 1 : 0);
   const { spawnSync } = await import("node:child_process");
   const status = spawnSync("git", ["-C", RA_ROOT, "status", "--porcelain"], { encoding: "utf-8", timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
-  if (status.error) { console.error(`ra update: git status could not run (${status.error.message}) — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
-  if (status.status !== 0) { console.error(`ra update: ${RA_ROOT} is not a git clone — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
+  if (status.error) { console.error(`ra update: git status could not run (${boundCliText(status.error.message, "error", "update", CLI_PROSE_MAX)}) — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
+  if (status.status !== 0) { console.error(`ra update: ${boundCliText(RA_ROOT, "dir", "update", CLI_PROSE_MAX)} is not a git clone — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
   if (status.stdout.trim()) { console.error(`ra update: the ${APP_NAME} clone has uncommitted changes — commit or stash them, then re-run ra update --apply.`); process.exit(EXIT.RUNTIME); }
   const pull = spawnSync("git", ["-C", RA_ROOT, "pull", "--ff-only"], { encoding: "utf-8", timeout: 600000, maxBuffer: 16 * 1024 * 1024 });
-  console.log((pull.stdout ?? "").trim());
-  if (pull.status !== 0) { console.error(`ra update: git pull failed (${pull.error ? pull.error.message : (pull.stderr ?? "").trim().slice(0, 200)}). Next: resolve in ${RA_ROOT} with git status.`); process.exit(EXIT.RUNTIME); }
+  console.log(boundCliText((pull.stdout ?? "").trim(), "output", "update", CLI_PROSE_MAX));
+  if (pull.status !== 0) { console.error(`ra update: git pull failed (${boundCliText(pull.error ? pull.error.message : (pull.stderr ?? "").trim().slice(0, 200), "error", "update", CLI_PROSE_MAX)}). Next: resolve in ${boundCliText(RA_ROOT, "dir", "update", CLI_PROSE_MAX)} with git status.`); process.exit(EXIT.RUNTIME); }
   console.log(APP_NAME + " updated. Next: ra doctor to verify the new build.");
   process.exit(0);
 }
@@ -1930,7 +1930,7 @@ if (args[0] === "harness") {
   }
   if (sub === "show" || sub === "resolve") {
     if (!target) {
-      console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--assume-model <real-id>] [--owned-by <x>] [--context-window N] [--json]`);
+      console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: usage: ra harness ${boundCliText(sub, "subcommand", "harness")} <model> [--assume-model <real-id>] [--owned-by <x>] [--context-window N] [--json]`);
       process.exit(EXIT.USAGE);
     }
     // P6.4 identity: --assume-model resolves the real model's
@@ -1968,7 +1968,7 @@ if (args[0] === "harness") {
   // can narrow the verb list — both named in the output.
   if (sub === "config" || sub === "config-diff") {
     if (!target) {
-      console.error(`ra harness ${sub}: usage: ra harness ${sub} <model> [--profile <id>] [--assume-model <real-id>] [--json]`);
+      console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: usage: ra harness ${boundCliText(sub, "subcommand", "harness")} <model> [--profile <id>] [--assume-model <real-id>] [--json]`);
       process.exit(EXIT.USAGE);
     }
     const assumeModel = flagValue("--assume-model");
@@ -1979,7 +1979,7 @@ if (args[0] === "harness") {
     // use — both stamp truthfully instead of not-recorded. A broken
     // local config degrades to not-recorded, never blocks inspection.
     const ctxFlag = flagValue("--context-window");
-    if (ctxFlag != null && !/^\d+$/.test(ctxFlag)) { console.error(`ra harness ${sub}: --context-window needs a token count`); process.exit(EXIT.USAGE); }
+    if (ctxFlag != null && !/^\d+$/.test(ctxFlag)) { console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: --context-window needs a token count`); process.exit(EXIT.USAGE); }
     const { resolveRunHarness, resolveForcedHarness } = await import("./harness/wiring.ts");
     const { buildResolvedConfig, diffResolvedConfigs, behaviourChanges, formatResolvedConfig, formatConfigDiff, settingsInputsFromRaConfig } = await import("./harness/resolved-config.ts");
     const { isClaudeModel } = await import("../../anubis/src/model-id.ts");
@@ -2034,7 +2034,7 @@ if (args[0] === "harness") {
       }
       process.exit(0);
     } catch (e) {
-      console.error(`ra harness ${sub}: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: ${boundCliText(e instanceof Error ? e.message : e, "error", "harness", CLI_PROSE_MAX)}`);
       process.exit(EXIT.USAGE);
     }
   }
@@ -2072,12 +2072,12 @@ if (args[0] === "harness") {
     }
     const abl = await import("./harness/ablation.ts");
     if (!abl.isAblationVariable(variable)) {
-      console.error(`ra harness ablate: unknown variable '${variable}' (known: ${abl.ABLATION_VARIABLE_IDS.join(", ")})`);
+      console.error(`ra harness ablate: unknown variable '${boundCliText(variable, "variable", "harness ablate")}' (known: ${abl.ABLATION_VARIABLE_IDS.join(", ")})`);
       process.exit(EXIT.USAGE);
     }
     const value = abl.parseAblationValue(variable, rawValue);
     if (value === null) {
-      console.error(`ra harness ablate: --value '${rawValue}' is not a valid ${variable} value`);
+      console.error(`ra harness ablate: --value '${boundCliText(rawValue, "--value", "harness ablate")}' is not a valid ${boundCliText(variable, "variable", "harness ablate")} value`);
       process.exit(EXIT.USAGE);
     }
     const plan = abl.planAblation(abl.armRunConfig(armFlag), variable, value, { servedModel: target ?? "ablation-plan" });
@@ -2154,7 +2154,7 @@ if (args[0] === "harness") {
     if (servedFile) {
       let parsed: unknown;
       try { parsed = JSON.parse(cliReadText(resolve(servedFile), CLI_CONFIG_MAX_BYTES, "--served-file")); }
-      catch (e) { console.error(`ra harness audit: cannot read --served-file: ${(e as Error).message}`); process.exit(EXIT.USAGE); }
+      catch (e) { console.error(`ra harness audit: cannot read --served-file: ${boundCliText((e as Error).message, "error", "harness audit", CLI_PROSE_MAX)}`); process.exit(EXIT.USAGE); }
       const raw = Array.isArray(parsed) ? parsed : (parsed as { models?: unknown }).models;
       if (!Array.isArray(raw)) { console.error("ra harness audit: --served-file must be a JSON array of ids or {models: [...]}"); process.exit(EXIT.USAGE); }
       servedIds = raw.map((m) => (typeof m === "string" ? m : (m as { id?: unknown }).id)).filter((x): x is string => typeof x === "string");
@@ -2165,13 +2165,13 @@ if (args[0] === "harness") {
         const result = await probeProvider(providerName, loadRaConfig(), process.env as Record<string, string | undefined>, { writeMap: false });
         servedIds = result.models.map((m) => m.id);
       } catch (e) {
-        if (e instanceof ProbeError) { console.error(`ra harness audit: ${e.message}`); process.exit(e.exitCode); }
+        if (e instanceof ProbeError) { console.error(`ra harness audit: ${boundCliText(e.message, "error", "harness audit", CLI_PROSE_MAX)}`); process.exit(e.exitCode); }
         throw e;
       }
     }
     let evidence;
     try { evidence = a.collectLiveEvidence(it.defaultRunsDir(root)); }
-    catch (e) { console.error(`ra harness audit: ${(e as Error).message}`); process.exit(EXIT.USAGE); }
+    catch (e) { console.error(`ra harness audit: ${boundCliText((e as Error).message, "error", "harness audit", CLI_PROSE_MAX)}`); process.exit(EXIT.USAGE); }
     const report = a.auditHarness({ evidence, servedIds, maxAgeDays, removalWarnDays });
     console.log(asJson ? JSON.stringify(report, null, 2) : a.formatAuditReport(report));
     process.exit(report.ok ? 0 : 1);
@@ -2189,7 +2189,7 @@ if (args[0] === "harness") {
         process.exit(EXIT.OK);
       }
       if (!target) {
-        console.error(`ra harness ${sub}: usage: ra harness ${sub} <${sub === "apply-proposal" || sub === "revert-proposal" ? "proposal-id" : "profile"}> [--json]`);
+        console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: usage: ra harness ${boundCliText(sub, "subcommand", "harness")} <${sub === "apply-proposal" || sub === "revert-proposal" ? "proposal-id" : "profile"}> [--json]`);
         process.exit(EXIT.USAGE);
       }
       if (sub === "gate") {
@@ -2216,14 +2216,14 @@ if (args[0] === "harness") {
         const { summaries } = it.loadBenchSummaries(runsDir);
         const fromFlag = flagValue("--from");
         let summary = fromFlag ? summaries.find((s) => s.runId === fromFlag) : undefined;
-        if (fromFlag && !summary) { console.error(`ra harness iterate: summary '${fromFlag}' not found in ${runsDir}`); process.exit(EXIT.USAGE); }
+        if (fromFlag && !summary) { console.error(`ra harness iterate: summary '${boundCliText(fromFlag, "summary", "harness iterate")}' not found in ${boundCliText(runsDir, "dir", "harness iterate", CLI_PROSE_MAX)}`); process.exit(EXIT.USAGE); }
         if (!summary) {
           const live = summaries.filter((s) => s.live && s.scores.some((x) => x.profileId === target));
           summary = live[live.length - 1] ?? summaries.filter((s) => s.scores.some((x) => x.profileId === target)).at(-1);
         }
-        if (!summary) { console.error(`ra harness iterate: no bench summary contains profile '${target}' — run \`ra bench run --profile ${target} --live\` first`); process.exit(EXIT.USAGE); }
+        if (!summary) { console.error(`ra harness iterate: no bench summary contains profile '${boundCliText(target, "profile", "harness iterate")}' — run \`ra bench run --profile ${boundCliText(target, "profile", "harness iterate")} --live\` first`); process.exit(EXIT.USAGE); }
         const profile = listHarnessProfiles().find((p) => p.id === target);
-        if (!profile) { console.error(`ra harness iterate: unknown profile '${target}' (see \`ra harness list\`)`); process.exit(EXIT.USAGE); }
+        if (!profile) { console.error(`ra harness iterate: unknown profile '${boundCliText(target, "profile", "harness iterate")}' (see \`ra harness list\`)`); process.exit(EXIT.USAGE); }
         const rows = it.loadSummaryRows(runsDir, summary.runId);
         const proposal = it.buildProposal(profile, summary, rows, { proposalsDir: it.defaultProposalsDir(root) });
         console.log(asJson ? JSON.stringify(proposal, null, 2) : it.formatProposal(proposal));
@@ -2249,11 +2249,11 @@ if (args[0] === "harness") {
         process.exit(EXIT.OK);
       }
     } catch (e) {
-      if (e instanceof it.IterateError) { console.error(`ra harness ${sub}: ${e.message}`); process.exit(e.exitCode); }
+      if (e instanceof it.IterateError) { console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: ${boundCliText(e.message, "error", "harness", CLI_PROSE_MAX)}`); process.exit(e.exitCode); }
       throw e;
     }
   }
-  console.error(`ra harness: unknown subcommand '${sub}'. Usage: ra harness list|show <model>|resolve <model>|config <model>|config-diff <model>|arms|ablate|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]`);
+  console.error(`ra harness: unknown subcommand '${boundCliText(sub, "subcommand", "harness")}'. Usage: ra harness list|show <model>|resolve <model>|config <model>|config-diff <model>|arms|ablate|smoke|gate <profile>|iterate <profile>|apply-proposal <id>|revert-proposal <id>|deltas|defaults-snapshot|defaults-diff|audit [--json]`);
   process.exit(EXIT.USAGE);
 }
 
@@ -2280,7 +2280,7 @@ if (args[0] === "legion") {
       } catch (e) {
         // Named config error (P4.5): never silently run with an empty
         // legion config when the file is broken.
-        throw new ConfigError(`${APP_NAME} configuration invalid: ${p}: ${e instanceof Error ? e.message : String(e)} (expected valid JSON; run \`ra config validate\`)`);
+        throw new ConfigError(`${APP_NAME} configuration invalid: ${boundCliText(p, "path", "legion", CLI_PROSE_MAX)}: ${boundCliText(e instanceof Error ? e.message : e, "error", "legion", CLI_PROSE_MAX)} (expected valid JSON; run \`ra config validate\`)`);
       }
       break;
     }
@@ -2306,7 +2306,7 @@ if (args[0] === "legion") {
     const emitTree = treeEventEmitter(8080); /* deadline-bounded poster (tree-event.ts): no daemon listening: the pilot still runs */
     console.log("Legion pilot: single-agent baseline on P4.3 slice 2 (50 → 75)…");
     const baseline = await runPilot("baseline", { cwd, emitTree });
-    try { await revertPilotFiles(cwd); } catch (e) { console.error(`ra legion pilot: ${e instanceof Error ? e.message : String(e)}`); process.exit(EXIT.RUNTIME); }
+    try { await revertPilotFiles(cwd); } catch (e) { console.error(`ra legion pilot: ${boundCliText(e instanceof Error ? e.message : e, "error", "legion pilot", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
     console.log("Legion pilot: Legion run on the same task…");
     const legion = await runPilot("legion", { cwd, emitTree });
     const summary = {
@@ -2331,7 +2331,7 @@ if (args[0] === "legion") {
     const flagVal = flagValue;
     const format = flagVal("--format");
     if (format !== undefined && format !== "ndjson") {
-      console.error(`ra legion run: --format must be ndjson (got '${format}')`);
+      console.error(`ra legion run: --format must be ndjson (got '${boundCliText(format, "--format", "legion run")}')`);
       process.exit(EXIT.USAGE);
     }
     if (format === "ndjson" && asJson) {
@@ -2359,7 +2359,7 @@ if (args[0] === "legion") {
         const { findPack } = await import("./packs/pack.ts");
         pack = findPack(packName);
       }
-      if (!asJson && format !== "ndjson") console.log(`legion run: ${mode} lanes${pack ? `, pack ${pack.name}` : ""} — "${task}"`);
+      if (!asJson && format !== "ndjson") console.log(`legion run: ${boundCliText(mode, "mode", "legion run")} lanes${pack ? `, pack ${boundCliText(pack.name, "pack", "legion run")}` : ""} — "${boundCliText(task, "task", "legion run", CLI_PROSE_MAX)}"`);
       const { record, exit, recordPath } = await runLegionTask({
         task,
         cwd,
@@ -2373,15 +2373,15 @@ if (args[0] === "legion") {
         console.log(JSON.stringify({ ...record, recordPath }, null, 2));
       } else if (format !== "ndjson") {
         if (record.results.length) console.log(formatLegionRunResultsCli(record.results));
-        console.log(`legion run: ${record.status} · ${record.totals.toolWorkers} tool workers · ${record.totals.llmCalls} LLM calls · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms (${mode} lanes)\nrecord: ${recordPath ?? record.id}`);
+        console.log(`legion run: ${boundCliText(record.status, "status", "legion run")} · ${record.totals.toolWorkers} tool workers · ${record.totals.llmCalls} LLM calls · ${record.totals.tokensIn + record.totals.tokensOut} tok · $${record.totals.costUsd.toFixed(4)} · ${record.totals.wallMs}ms (${boundCliText(mode, "mode", "legion run")} lanes)\nrecord: ${boundCliText(recordPath ?? record.id, "record", "legion run", CLI_PROSE_MAX)}`);
       }
       process.exit(exit);
     } catch (e) {
-      console.error(`ra legion run: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`ra legion run: ${boundCliText(e instanceof Error ? e.message : e, "error", "legion run", CLI_PROSE_MAX)}`);
       process.exit(classifyError(e));
     }
   }
-  console.error(`ra legion: unknown subcommand '${sub}'. Usage: ra legion run "<task>"|pilot|tools [--json]`);
+  console.error(`ra legion: unknown subcommand '${boundCliText(sub, "subcommand", "legion")}'. Usage: ra legion run "<task>"|pilot|tools [--json]`);
   process.exit(EXIT.USAGE);
 }
 
@@ -2441,7 +2441,7 @@ if (args[0] === "pack") {
       );
       process.exit(EXIT.OK);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "pack", CLI_PROSE_MAX));
       process.exit(classifyError(e));
     }
   }
@@ -2462,7 +2462,7 @@ if (args[0] === "pack") {
       );
       process.exit(0);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "pack", CLI_PROSE_MAX));
       process.exit(classifyError(e));
     }
   }
@@ -2490,7 +2490,7 @@ if (args[0] === "pack") {
       const { writeFileSync } = await import("node:fs");
       const { join } = await import("node:path");
       const emitTree = treeEventEmitter(port); /* deadline-bounded poster (tree-event.ts): no daemon listening: the proof still runs */
-      console.log(`Fleet pack proof: ${pack.name} test-surface inventory (read-only; recorded LLM lanes)…`);
+      console.log(`Fleet pack proof: ${boundCliText(pack.name, "pack", "pack proof")} test-surface inventory (read-only; recorded LLM lanes)…`);
       const result = await runFleetProof(pack, { emitTree });
       const date = new Date().toISOString().slice(0, 10);
       const jsonPath = join(RA_ROOT, "benchmarks", `fleet-pack-proof-${pack.name}-${date}.json`);
@@ -2515,11 +2515,11 @@ if (args[0] === "pack") {
       );
       process.exit(result.inventory.items.some((i) => (i.count ?? 0) > 0) ? 0 : 1);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "pack", CLI_PROSE_MAX));
       process.exit(classifyError(e));
     }
   }
-  console.error(`ra pack: unknown subcommand '${sub}'. Usage: ra pack list|show <name>|validate [<name>]|proof [<name>]|init <dir> [--json] [--port N]`);
+  console.error(`ra pack: unknown subcommand '${boundCliText(sub, "subcommand", "pack")}'. Usage: ra pack list|show <name>|validate [<name>]|proof [<name>]|init <dir> [--json] [--port N]`);
   process.exit(EXIT.USAGE);
 }
 
@@ -2546,7 +2546,7 @@ if (args[0] === "hooks") {
     configHooksRaw = (cfg as { hooks?: unknown }).hooks;
     configPath = ANUBIS_HOME;
   } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
+    console.error(boundCliText(e instanceof Error ? e.message : e, "error", "hooks", CLI_PROSE_MAX));
     process.exit(classifyError(e));
   }
   const fromConfig = validateHooksConfig(configHooksRaw);
@@ -2557,7 +2557,7 @@ if (args[0] === "hooks") {
       const { findPack } = await import("./packs/pack.ts");
       packHooks = findPack(packName).hooks ?? [];
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "hooks", CLI_PROSE_MAX));
       process.exit(classifyError(e));
     }
   }
@@ -2622,7 +2622,7 @@ if (args[0] === "hooks") {
     );
     process.exit(outcome.blocked ? EXIT.BUDGET : EXIT.OK);
   }
-  console.error(`ra hooks: unknown subcommand '${sub}'. Usage: ra hooks list|validate|test <event> [--tool NAME] [--pack NAME] [--json]`);
+  console.error(`ra hooks: unknown subcommand '${boundCliText(sub, "subcommand", "hooks")}'. Usage: ra hooks list|validate|test <event> [--tool NAME] [--pack NAME] [--json]`);
   process.exit(EXIT.USAGE);
 }
 
@@ -2644,7 +2644,7 @@ if (args[0] === "skills") {
   const { discoverSkills, getSkill, scaffoldSkill, substituteSkillArguments } = await import("./skills.ts");
   const usage = "Usage: ra skills list|show <name>|run <name> [args...]|new <name>|import <path|https-url> [--project] [--force] [--yes]|export <name> <dest-dir> [--force]|remove <name> [--project] [--yes] [--cwd DIR] [--json]";
   if (sub !== "import" && sub !== "remove" && sub !== "export" && (args.includes("--project") || args.includes("--force") || args.includes("--yes"))) {
-    usageFail(`ra skills ${sub}: --project/--force/--yes only apply to import/export/remove. ${usage}`);
+    usageFail(`ra skills ${boundCliText(sub, "subcommand", "skills")}: --project/--force/--yes only apply to import/export/remove. ${usage}`);
   }
   if (sub === "export" && (args.includes("--project") || args.includes("--yes"))) {
     usageFail(`ra skills export: --project/--yes do not apply to export (only --force). ${usage}`);
@@ -2653,7 +2653,7 @@ if (args[0] === "skills") {
     usageFail(`ra skills remove: --force does not apply to remove (removal is confirmed, never forced). ${usage}`);
   }
   if (sub === "list") {
-    if (positional.length > 1) usageFail(`ra skills list: unexpected argument '${positional[1]}'. ${usage}`);
+    if (positional.length > 1) usageFail(`ra skills list: unexpected argument '${boundCliText(positional[1], "argument", "skills list")}'. ${usage}`);
     const { skills, diagnostics } = discoverSkills(skillCwd);
     const { skillUsageCounts } = await import("./skills-usage.ts");
     const usageReport = skillUsageCounts();
@@ -2668,16 +2668,16 @@ if (args[0] === "skills") {
   if (sub === "show" || sub === "run") {
     const name = positional[1];
     if (!name) {
-      console.error(`Usage: ra skills ${sub} <name>${sub === "run" ? " [args...]" : ""} [--cwd DIR] [--json]`);
+      console.error(`Usage: ra skills ${boundCliText(sub, "subcommand", "skills")} <name>${sub === "run" ? " [args...]" : ""} [--cwd DIR] [--json]`);
       process.exit(EXIT.USAGE);
     }
-    if (sub === "show" && positional.length > 2) usageFail(`ra skills show: unexpected argument '${positional[2]}'. ${usage}`);
+    if (sub === "show" && positional.length > 2) usageFail(`ra skills show: unexpected argument '${boundCliText(positional[2], "argument", "skills show")}'. ${usage}`);
     const skill = getSkill(name, skillCwd);
     if (!skill) {
       const { skills, diagnostics } = discoverSkills(skillCwd);
       const refused = diagnostics.find((d) => d.name === name);
       if (refused) {
-        console.error(`ra skills: skill '${name}' refused: ${refused.problem} (${refused.path}) — fix the file, then re-run`);
+        console.error(`ra skills: skill '${boundCliText(name, "name", "skills show")}' refused: ${boundCliText(refused.problem, "problem", "skills show", CLI_PROSE_MAX)} (${boundCliText(refused.path, "path", "skills show", CLI_PROSE_MAX)}) — fix the file, then re-run`);
         process.exit(EXIT.CONFIG);
       }
       console.error(`ra skills: unknown skill '${boundCliText(name, "name", "skills show")}'. Known: ${boundCliJoin(skills.map((s) => s.name), "skills show", ", ", "skills") || "(none)"} — try: ra skills list`);
@@ -2720,7 +2720,7 @@ if (args[0] === "skills") {
       );
       process.exit(EXIT.OK);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
       process.exit(EXIT.USAGE);
     }
   }
@@ -2771,7 +2771,7 @@ if (args[0] === "skills") {
       console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillImportResultCli(result));
       process.exit(EXIT.OK);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
       process.exit(e instanceof SkillImportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
     }
   }
@@ -2790,7 +2790,7 @@ if (args[0] === "skills") {
       console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillExportResultCli(result));
       process.exit(EXIT.OK);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
       process.exit(e instanceof SkillExportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
     }
   }
@@ -2836,11 +2836,11 @@ if (args[0] === "skills") {
       console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillRemoveResultCli(APP_NAME, result));
       process.exit(EXIT.OK);
     } catch (e) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
       process.exit(EXIT.USAGE);
     }
   }
-  console.error(`ra skills: unknown subcommand '${sub}'. ${usage}`);
+  console.error(`ra skills: unknown subcommand '${boundCliText(sub, "subcommand", "skills")}'. ${usage}`);
   process.exit(EXIT.USAGE);
 }
 

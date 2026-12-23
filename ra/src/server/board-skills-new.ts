@@ -43,6 +43,46 @@ export const SKILL_NEW_TOKEN_TTL_MS = 10 * 60_000;
 const MAX_PENDING_TOKENS = 8;
 /** Fields a client may never use to name a filesystem location. */
 const PATH_FIELDS = ["path", "targetDir", "dir", "directory", "cwd", "home", "destination", "folder", "target"];
+// W1-m (2026-12-23): delegate cores read opts/input directly — null
+// opts, throwing getters, non-function/throwing busy and hostile
+// input getters crashed raw; Infinity ttl never expired (proven
+// live). PROVISIONAL deny/default: snapshot once, unusable dirs
+// drop, throwing busy fails closed, unusable clock -> wall time,
+// ttl defaults + 1h cap, unreadable input refuses by name. Normal
+// behaviour identical.
+const snapField = (o: unknown, k: string): unknown => {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return undefined; }
+};
+const validDir = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : undefined;
+const busyFnOf = (v: unknown): (() => boolean) =>
+  typeof v === "function"
+    ? () => { try { return Boolean((v as () => unknown)()); } catch { return true; } }
+    : () => false;
+const nowFnOf = (v: unknown): (() => number) => () => {
+  if (typeof v === "function") {
+    try {
+      const n = (v as () => unknown)();
+      if (typeof n === "number" && Number.isFinite(n) && n > 0) return n;
+    } catch { /* wall time below */ }
+  }
+  return Date.now();
+};
+const ttlOf = (v: unknown, def: number): number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(Math.floor(v), 60 * 60_000) : def;
+const snapshotInput = (
+  input: unknown,
+  fields: string[],
+): { body: Record<string, unknown>; pathField?: string } | null => {
+  try {
+    const body: Record<string, unknown> = {};
+    for (const field of PATH_FIELDS) if (field in (input as object)) return { body, pathField: field };
+    for (const field of fields) body[field] = (input as Record<string, unknown>)[field];
+    return { body };
+  } catch { return null; }
+};
+
 export const SKILL_NEW_TITLE_CAP = 120;
 export const SKILL_NEW_LINE_CAP = 240;
 /** Matches the skill-body injection cap (`loadSkillBody` 8,000). */
@@ -56,7 +96,9 @@ const BODY_PREVIEW_CAP = 2_000;
  * carries no letters or digits RA can name a skill with.
  */
 export function skillSlugFromTitle(title: string): string {
-  const folded = title.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  // W1-m: null/hostile titles crashed raw; cap before normalizing.
+  if (typeof title !== "string" || !title) return "";
+  const folded = title.slice(0, 4096).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   let slug = folded.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   if (slug.length > 64) {
     const cut = slug.slice(0, 64);
@@ -153,12 +195,12 @@ export class BoardSkillNewManager {
   private readonly tokens = new Map<string, PendingToken>();
 
   constructor(opts: BoardSkillNewOptions) {
-    this.cwd = opts.cwd;
-    this.home = opts.home ?? process.env.RA_PLUGIN_HOME ?? homedir();
-    this.bundledDir = opts.bundledDir;
-    this.busyFn = opts.busy ?? (() => false);
-    this.nowFn = opts.now ?? (() => Date.now());
-    this.ttlMs = opts.tokenTtlMs ?? SKILL_NEW_TOKEN_TTL_MS;
+    this.cwd = validDir(snapField(opts, "cwd")) ?? "";
+    this.home = validDir(snapField(opts, "home")) ?? validDir(process.env.RA_PLUGIN_HOME) ?? homedir();
+    this.bundledDir = validDir(snapField(opts, "bundledDir"));
+    this.busyFn = busyFnOf(snapField(opts, "busy"));
+    this.nowFn = nowFnOf(snapField(opts, "now"));
+    this.ttlMs = ttlOf(snapField(opts, "tokenTtlMs"), SKILL_NEW_TOKEN_TTL_MS);
   }
 
   private targetDir(name: string): string {
@@ -241,12 +283,12 @@ export class BoardSkillNewManager {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return fail(400, "skill_new_input_required", `Give the skill a name, say what it does, and write the instructions ${BRAND.proseName} should follow. Nothing was created.`);
     }
-    const body = input as Record<string, unknown>;
-    for (const field of PATH_FIELDS) {
-      if (field in body) {
-        return fail(400, "skill_new_path_refused", "This page never takes a folder or file location from the browser — new skills always live in your personal skills on this computer. Nothing was created.", `client-supplied '${field}' refused`);
-      }
+    const snapped = snapshotInput(input, ["title", "description", "whenToUse", "instructions"]);
+    if (!snapped) return fail(400, "skill_new_input_unreadable", "That request was not readable. Nothing was created.");
+    if (snapped.pathField) {
+      return fail(400, "skill_new_path_refused", "This page never takes a folder or file location from the browser — new skills always live in your personal skills on this computer. Nothing was created.", `client-supplied '${snapped.pathField}' refused`);
     }
+    const body = snapped.body;
     const title = typeof body.title === "string" ? oneLine(body.title) : "";
     const description = typeof body.description === "string" ? oneLine(body.description) : "";
     const whenToUse = typeof body.whenToUse === "string" ? oneLine(body.whenToUse) : "";
@@ -323,7 +365,7 @@ export class BoardSkillNewManager {
 
   /** Confirm with the preview token. Any mismatch creates nothing. */
   confirm(token: unknown): SkillNewOutcome<SkillNewBoardResult> {
-    if (typeof token !== "string" || !token) {
+    if (typeof token !== "string" || !token || token.length > 128) {
       return fail(400, "skill_new_token_required", "Making a skill needs the check-first step above — fill in the form, press Check it first, read the preview, then confirm. Nothing was created.");
     }
     const pending = this.tokens.get(token);
@@ -385,7 +427,7 @@ export class BoardSkillNewManager {
 
   /** Invalidate a preview token ("Cancel — create nothing"). */
   deny(token: unknown): boolean {
-    if (typeof token !== "string" || !token) return false;
+    if (typeof token !== "string" || !token || token.length > 128) return false;
     return this.tokens.delete(token);
   }
 }

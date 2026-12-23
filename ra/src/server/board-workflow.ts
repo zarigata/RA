@@ -62,6 +62,22 @@ function clean(text: string, max: number): string {
   return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
 }
 
+// W1-m (2026-12-23): delegate core read opts/loader/executor shapes
+// directly — null opts, throwing getters/clock, non-function or
+// hostile loader returns, string failures, throwing cancel and
+// hostile input getters crashed raw; Infinity ttl never expired
+// (proven live). PROVISIONAL deny/default below; normal identical.
+const snapField = (o: unknown, k: string): unknown => {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return undefined; }
+};
+const validDir = (v: unknown): string =>
+  typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : "";
+const boundedMs = (v: unknown, def: number, cap: number): number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(Math.floor(v), cap) : def;
+const boundedCount = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(Math.floor(v), 1_000_000_000) : 0;
+
 export function modeLabel(mode: WorkflowLaunchMode): string {
   return mode === "live" ? "Real run — calls AI models" : "Practice run — no AI models called";
 }
@@ -131,13 +147,15 @@ export interface WorkflowListResult {
 }
 
 function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
-  return Object.entries(def.inputs ?? {}).map(([name, field]) => {
-    const description = clean(field.description ?? "", 300);
+  const rawInputs = def.inputs && typeof def.inputs === "object" && !Array.isArray(def.inputs) ? def.inputs : {};
+  return Object.entries(rawInputs).slice(0, 64).map(([name, rawField]) => {
+    const field = (rawField && typeof rawField === "object" ? rawField : {}) as typeof rawField;
+    const description = clean(typeof field.description === "string" ? field.description : "", 300);
     const plain = plainWorkflowInputHelp(description);
     return {
     name,
     plainName: plainInputName(name),
-    type: field.type,
+    type: typeof field.type === "string" ? field.type.slice(0, 40) : "string",
     required: Boolean(field.required && field.default === undefined),
     description,
     plainDescription: plain.text,
@@ -150,7 +168,8 @@ function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
             // form is capped at the form's own input limit — a
             // longer default is omitted whole (server applies the
             // saved default), never truncated into invalid JSON.
-            const rawJson = JSON.stringify(field.default) ?? "null";
+            let rawJson = "null";
+            try { rawJson = JSON.stringify(field.default) ?? "null"; } catch { rawJson = "null"; }
             const plain = plainStructuredDefault(field.default);
             return {
               ...(rawJson.length <= INPUT_VALUE_MAX
@@ -160,7 +179,9 @@ function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
               ...(plain.privateFile ? { defaultPrivateFile: true } : {}),
             };
           }
-          const raw = clean(typeof field.default === "string" ? field.default : JSON.stringify(field.default), 500);
+          let rawDefault = "";
+          try { rawDefault = typeof field.default === "string" ? field.default : JSON.stringify(field.default) ?? ""; } catch { rawDefault = ""; }
+          const raw = clean(rawDefault, 500);
           return { defaultValue: raw, plainDefaultValue: plainApprovalText(raw).text };
         })()
       : {}),
@@ -169,14 +190,25 @@ function summarizeInputs(def: WorkflowDef): WorkflowInputSummary[] {
 }
 
 export function summarizeWorkflow(loaded: LoadedWorkflow): WorkflowSummary {
+  try { return summarizeWorkflowInner(loaded); } catch {
+    // Hostile loaded shape: bounded placeholder, never a raw crash.
+    return {
+      name: "unknown-workflow", plainName: "A saved workflow", description: "",
+      plainDescription: "", steps: 0, budgetTokens: 0, inputs: [],
+      packInventory: false, file: "",
+    };
+  }
+}
+
+function summarizeWorkflowInner(loaded: LoadedWorkflow): WorkflowSummary {
   const { def, file } = loaded;
   return {
-    name: def.name,
-    plainName: plainDisplayName(def.name, "A saved workflow"),
+    name: typeof def.name === "string" ? def.name.slice(0, 200) : "unknown-workflow",
+    plainName: plainDisplayName(typeof def.name === "string" ? def.name : "", "A saved workflow"),
     description: clean(def.description ?? "", 500),
     plainDescription: plainWorkflowDescription(def.name, clean(def.description ?? "", 500)).text,
-    steps: def.steps.length,
-    budgetTokens: def.budgetTokens,
+    steps: Array.isArray(def.steps) ? def.steps.length : 0,
+    budgetTokens: boundedCount(def.budgetTokens),
     inputs: summarizeInputs(def),
     ...(def.requiresPack ? { requiresPack: def.requiresPack } : {}),
     packInventory: Boolean(def.packInventory),
@@ -325,6 +357,36 @@ export function shapeWorkflowPreview(
   mode: WorkflowLaunchMode,
   packName?: string,
 ): WorkflowPlanPreview {
+  const safeMode: WorkflowLaunchMode = mode === "live" ? "live" : "recorded";
+  try {
+    return shapeWorkflowPreviewInner(
+      def,
+      typeof file === "string" ? file : "",
+      inputs && typeof inputs === "object" && !Array.isArray(inputs) ? inputs : {},
+      safeMode,
+      typeof packName === "string" && packName ? packName.slice(0, 200) : undefined,
+    );
+  } catch {
+    // Hostile def shape: bounded empty plan, never a raw crash. The
+    // manager refuses to tokenize an empty-name plan (see shape()).
+    return {
+      name: "", plainName: "A saved workflow", description: "", plainDescription: "",
+      file: "", mode: safeMode, modeLabel: modeLabel(safeMode),
+      costClass: costClass(safeMode, 0), plainCostClass: plainCostClass(safeMode),
+      steps: [], stepCount: 0, aiSteps: 0, toolSteps: 0, checkSteps: 0,
+      budgetTokens: 0, totalStepBudget: 0, writes: [], commands: [],
+      plainCommands: [], warnings: [], plainWarnings: [], inputs: [], plainInputs: [],
+    };
+  }
+}
+
+function shapeWorkflowPreviewInner(
+  def: WorkflowDef,
+  file: string,
+  inputs: Record<string, unknown>,
+  mode: WorkflowLaunchMode,
+  packName?: string,
+): WorkflowPlanPreview {
   const plan = buildPlan(def, inputs);
   const byId = new Map<string, WorkflowStep>(def.steps.map((s) => [s.id, s]));
   let privateFile = false;
@@ -451,8 +513,8 @@ export function shapeWorkflowPreview(
     return { name: plainInputName(name), value: plain.text };
   });
   return {
-    name: def.name,
-    plainName: plainDisplayName(def.name, "A saved workflow"),
+    name: typeof def.name === "string" ? def.name.slice(0, 200) : "",
+    plainName: plainDisplayName(typeof def.name === "string" ? def.name : "", "A saved workflow"),
     description: clean(def.description ?? "", 500),
     plainDescription: plainDescription.text,
     file: clean(file, 500),
@@ -466,8 +528,8 @@ export function shapeWorkflowPreview(
     aiSteps: flat.filter((s) => s.kind === "agent" || s.kind === "moa").length,
     toolSteps: flat.filter((s) => s.kind === "tool").length,
     checkSteps: flat.filter((s) => s.kind === "gate").length,
-    budgetTokens: def.budgetTokens,
-    totalStepBudget: plan.totalStepBudget,
+    budgetTokens: boundedCount(def.budgetTokens),
+    totalStepBudget: boundedCount(plan.totalStepBudget),
     writes,
     commands: [...new Set(commands)],
     plainCommands,
@@ -666,14 +728,44 @@ export class BoardWorkflowManager {
   private stopRequested = false;
   private approvalSeq = 0;
 
-  constructor(private opts: BoardWorkflowManagerOptions) {}
+  private readonly opts: BoardWorkflowManagerOptions;
+  constructor(opts: BoardWorkflowManagerOptions) {
+    const fn = <T,>(k: string): T | undefined => {
+      const v = snapField(opts, k);
+      return typeof v === "function" ? (v as T) : undefined;
+    };
+    this.opts = {
+      cwd: validDir(snapField(opts, "cwd")),
+      // Present-but-unusable delegates fail closed, never fall back
+      // to the real loader/runner.
+      loadWorkflows: snapField(opts, "loadWorkflows") === undefined || fn("loadWorkflows")
+        ? fn("loadWorkflows")
+        : async () => ({ workflows: [], failures: [{ file: "workflows", errors: ["workflow loader is not usable"] }] }),
+      executor: snapField(opts, "executor") === undefined || fn("executor")
+        ? fn("executor")
+        : async () => ({ status: "failed", stepsDone: 0, stepsTotal: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 }),
+      expandPackInventory: snapField(opts, "expandPackInventory") === undefined || fn("expandPackInventory")
+        ? fn("expandPackInventory")
+        : async () => { throw new Error("pack expansion is not usable"); },
+      busyElsewhere: fn("busyElsewhere"),
+      cancelActive: fn("cancelActive"),
+      recordSession: fn("recordSession"),
+      tokenTtlMs: boundedMs(snapField(opts, "tokenTtlMs"), DEFAULT_TOKEN_TTL_MS, 60 * 60_000),
+      approvalTimeoutMs: boundedMs(snapField(opts, "approvalTimeoutMs"), DEFAULT_APPROVAL_TIMEOUT_MS, 60 * 60_000),
+      now: fn("now"),
+    };
+  }
 
   get busy(): boolean {
     return this.status === "running" || this.status === "waiting-approval";
   }
 
   private now(): number {
-    return this.opts.now?.() ?? Date.now();
+    try {
+      const n = this.opts.now?.();
+      if (typeof n === "number" && Number.isFinite(n) && n > 0) return n;
+    } catch { /* wall time below */ }
+    return Date.now();
   }
 
   snapshot(): BoardWorkflowSnapshot {
@@ -723,7 +815,34 @@ export class BoardWorkflowManager {
   }
 
   private async load(): Promise<WorkflowLoadResult> {
-    return (this.opts.loadWorkflows ?? ((cwd: string) => loadWorkflows(cwd)))(this.opts.cwd);
+    let raw: unknown;
+    try {
+      raw = await (this.opts.loadWorkflows ?? ((cwd: string) => loadWorkflows(cwd)))(this.opts.cwd);
+    } catch {
+      return { workflows: [], failures: [{ file: "workflows", errors: ["workflow files could not be read"] }] };
+    }
+    const workflowsRaw = snapField(raw, "workflows");
+    const failuresRaw = snapField(raw, "failures");
+    const workflows = (Array.isArray(workflowsRaw) ? workflowsRaw : [])
+      .filter((w) => {
+        const def = snapField(w, "def");
+        return Boolean(def && typeof def === "object" && typeof snapField(def, "name") === "string"
+          && Array.isArray(snapField(def, "steps")));
+      })
+      .slice(0, 256)
+      .map((w) => ({ def: snapField(w, "def"), file: typeof snapField(w, "file") === "string" ? snapField(w, "file") : "" })) as WorkflowLoadResult["workflows"];
+    const failures = (Array.isArray(failuresRaw) ? failuresRaw : [])
+      .slice(0, 64)
+      .map((entry) => {
+        const errors = snapField(entry, "errors");
+        return {
+          file: typeof snapField(entry, "file") === "string" ? (snapField(entry, "file") as string).slice(0, 500) : "workflow file",
+          errors: (Array.isArray(errors) ? errors : ["workflow file could not be read"])
+            .slice(0, 5)
+            .map((e) => (typeof e === "string" ? e.slice(0, 500) : "workflow file could not be read")),
+        };
+      });
+    return { workflows, failures };
   }
 
   async list(): Promise<WorkflowListResult> {
@@ -749,8 +868,8 @@ export class BoardWorkflowManager {
           ok: false,
           status: 404,
           error: "workflow_unknown",
-          message: `No workflow named '${clean(String(name ?? ""), 120)}'. Pick one from the list — names are matched exactly, never as file paths.`,
-          plainMessage: `${BRAND.proseName} cannot find a workflow called \u201c${plainDisplayName(clean(String(name ?? ""), 120), "that")}\u201d. Pick one from the list below — nothing was run.`,
+          message: `No workflow named '${clean(typeof name === "string" ? name : "", 120)}'. Pick one from the list — names are matched exactly, never as file paths.`,
+          plainMessage: `${BRAND.proseName} cannot find a workflow called \u201c${plainDisplayName(clean(typeof name === "string" ? name : "", 120), "that")}\u201d. Pick one from the list below — nothing was run.`,
         },
       };
     }
@@ -769,8 +888,8 @@ export class BoardWorkflowManager {
         },
       };
     }
-    const known = workflows.map((w) => w.def.name).join(", ") || "none yet";
-    const plainKnown = workflows.map((w) => plainDisplayName(w.def.name, "a saved workflow")).join(", ") || "none yet";
+    const known = clean(workflows.slice(0, 32).map((w) => w.def.name).join(", "), 1000) || "none yet";
+    const plainKnown = clean(workflows.slice(0, 32).map((w) => plainDisplayName(w.def.name, "a saved workflow")).join(", "), 1000) || "none yet";
     return {
       failure: {
         ok: false,
@@ -789,7 +908,12 @@ export class BoardWorkflowManager {
     if (typeof raw !== "object" || Array.isArray(raw)) {
       return { failure: { ok: false, status: 400, error: "inputs_invalid", message: "Inputs must be an object of name → value." } };
     }
-    const entries = Object.entries(raw as Record<string, unknown>);
+    let entries: Array<[string, unknown]>;
+    try {
+      entries = Object.entries(raw as Record<string, unknown>);
+    } catch {
+      return { failure: { ok: false, status: 400, error: "inputs_invalid", message: "Inputs must be an object of name → value." } };
+    }
     if (entries.length > INPUT_COUNT_MAX) {
       return { failure: { ok: false, status: 400, error: "inputs_too_many", message: `Too many inputs (${entries.length}); the limit is ${INPUT_COUNT_MAX}.` } };
     }
@@ -888,12 +1012,16 @@ export class BoardWorkflowManager {
       const rawMsg = clean(e instanceof Error ? e.message : String(e), 1000);
       return { failure: { ok: false, status: 400, error: "pack_invalid", message: rawMsg, plainMessage: plainQuotedSlugs(plainMessageText(rawMsg).text, "a saved pack") } };
     }
-    return { preview: shapeWorkflowPreview(planDef, file, inputs, mode, packName), def, inputs, packName };
+    const preview = shapeWorkflowPreview(planDef, file, inputs, mode, packName);
+    if (!preview.name) {
+      return { failure: { ok: false, status: 422, error: "workflow_invalid", message: "That workflow is broken and cannot run. Nothing was run.", plainMessage: "That workflow is broken and cannot run. Nothing was run." } };
+    }
+    return { preview, def, inputs, packName };
   }
 
   /** Deny a previewed plan: token dies, nothing runs. */
   deny(token: unknown): boolean {
-    return typeof token === "string" && this.previews.delete(token);
+    return typeof token === "string" && token.length <= 128 && this.previews.delete(token);
   }
 
   /**
@@ -909,7 +1037,7 @@ export class BoardWorkflowManager {
       ...(plainMessage ? { plainMessage } : {}),
       snapshot: this.snapshot(),
     });
-    if (typeof token !== "string" || !token) {
+    if (typeof token !== "string" || !token || token.length > 128) {
       return fail(400, "approval_required", "Nothing was run: launching needs the approval from a plan preview. See the plan first, then approve it.");
     }
     const pending = this.previews.get(token);
@@ -920,7 +1048,9 @@ export class BoardWorkflowManager {
       this.previews.delete(token);
       return fail(410, "approval_expired", "Nothing was run: the plan preview expired. Look at the plan again and approve it fresh.");
     }
-    if (this.busy || this.opts.busyElsewhere?.()) {
+    let busyElsewhere = false;
+    try { busyElsewhere = Boolean(this.opts.busyElsewhere?.()); } catch { busyElsewhere = true; }
+    if (this.busy || busyElsewhere) {
       return fail(409, "run_busy", `${BRAND.proseName} is already working on something you started here. Let it finish, or press Stop first. Your approval is kept until it expires.`);
     }
     const resolved = await this.resolve(pending.name);
@@ -1027,7 +1157,7 @@ export class BoardWorkflowManager {
     const executor = this.opts.executor ?? defaultExecutor;
     void (async () => {
       try {
-        const outcome = await executor({
+        const rawOutcome = await executor({
           def,
           inputs,
           mode,
@@ -1035,18 +1165,22 @@ export class BoardWorkflowManager {
           packName,
           approvals: this.broker(),
           onProgress: (message) => {
-            this.progress.push(clean(message, 300));
+            try {
+              this.progress.push(clean(typeof message === "string" ? message.slice(0, 2000) : "", 300));
+            } catch { return; }
             if (this.progress.length > PROGRESS_MAX) this.progress.splice(0, this.progress.length - PROGRESS_MAX);
           },
         });
-        this.recordId = outcome.recordId ? clean(outcome.recordId, 200) : null;
-        this.stepsDone = outcome.stepsDone;
-        this.stepsTotal = outcome.stepsTotal;
-        this.tokensIn = outcome.tokensIn;
-        this.tokensOut = outcome.tokensOut;
-        this.costUsd = outcome.costUsd;
-        if (outcome.result) {
-          const safe = redact(outcome.result).text;
+        const safeOutcome = (rawOutcome && typeof rawOutcome === "object" ? rawOutcome : {}) as BoardWorkflowResult;
+        this.recordId = typeof safeOutcome.recordId === "string" && safeOutcome.recordId ? clean(safeOutcome.recordId, 200) : null;
+        this.stepsDone = boundedCount(safeOutcome.stepsDone);
+        this.stepsTotal = boundedCount(safeOutcome.stepsTotal);
+        this.tokensIn = boundedCount(safeOutcome.tokensIn);
+        this.tokensOut = boundedCount(safeOutcome.tokensOut);
+        this.costUsd = typeof safeOutcome.costUsd === "number" && Number.isFinite(safeOutcome.costUsd) && safeOutcome.costUsd > 0
+          ? Math.min(safeOutcome.costUsd, 1_000_000) : 0;
+        if (typeof safeOutcome.result === "string" && safeOutcome.result) {
+          const safe = redact(safeOutcome.result.slice(0, RESULT_MAX * 4)).text;
           this.resultTruncated = safe.length > RESULT_MAX;
           this.result = this.resultTruncated ? `${safe.slice(0, RESULT_MAX - 1)}…` : safe;
           const plain = plainApprovalText(this.result);
@@ -1056,15 +1190,20 @@ export class BoardWorkflowManager {
         if (this.stopRequested) {
           this.status = "stopped";
           this.setMessage("Stopped. Steps that already finished stay finished — the result below says what actually happened.");
-        } else if (outcome.status === "completed") {
+        } else if (safeOutcome.status === "completed") {
           this.status = "done";
-          this.setMessage(`Done — ${outcome.stepsDone} of ${outcome.stepsTotal} steps finished. Read the result below.`);
+          this.setMessage(`Done — ${this.stepsDone} of ${this.stepsTotal} steps finished. Read the result below.`);
         } else {
           this.status = "failed";
-          this.error = `The workflow ended as '${clean(outcome.status, 60)}' (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). The run record${this.recordId ? ` ${this.recordId}` : ""} has the per-step detail.`;
-          this.plainError = `It stopped before finishing (${outcome.stepsDone} of ${outcome.stepsTotal} steps finished). Advanced mode shows the exact record.`;
+          this.error = `The workflow ended as '${clean(typeof safeOutcome.status === "string" ? safeOutcome.status : "unknown", 60)}' (${this.stepsDone} of ${this.stepsTotal} steps finished). The run record${this.recordId ? ` ${this.recordId}` : ""} has the per-step detail.`;
+          this.plainError = `It stopped before finishing (${this.stepsDone} of ${this.stepsTotal} steps finished). Advanced mode shows the exact record.`;
           this.setMessage("That did not finish cleanly.");
         }
+        const outcome = {
+          ...safeOutcome,
+          model: typeof safeOutcome.model === "string" ? safeOutcome.model.slice(0, 200) : undefined,
+          toolCalls: Array.isArray(safeOutcome.toolCalls) ? safeOutcome.toolCalls.slice(0, 64) : undefined,
+        };
         if (this.result) this.record("assistant", this.result, outcome.model, outcome.toolCalls);
       } catch (e) {
         const text = clean(e instanceof Error ? e.message : String(e), 1000);
@@ -1092,6 +1231,8 @@ export class BoardWorkflowManager {
 
   /** Decide one parked per-tool approval. False when unknown/stale. */
   decide(id: string, decision: ApprovalDecision): boolean {
+    if (typeof id !== "string" || !id || id.length > 128) return false;
+    if (decision !== "allow-once" && decision !== "allow-session" && decision !== "allow-always" && decision !== "deny") return false;
     const parked = this.parked.get(id);
     if (!parked) return false;
     this.parked.delete(id);
@@ -1112,7 +1253,7 @@ export class BoardWorkflowManager {
       parked.resolve("deny");
       this.parked.delete(id);
     }
-    (this.opts.cancelActive ?? cancelRuns)();
+    try { (this.opts.cancelActive ?? cancelRuns)(); } catch { /* stopping still stands */ }
     this.setMessage(`Stopping… ${BRAND.proseName} cancels the helpers it can; a step already running a command may finish first. The result will say what actually happened.`);
     return true;
   }

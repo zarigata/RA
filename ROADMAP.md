@@ -5279,6 +5279,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     skills-import/remove/new + board-workflow
     delegate cores); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m residual: board-skills-import/
+    remove/new + board-workflow delegate core
+    null/hostile bounds** (**DONE 2026-12-23
+    loop iteration 0616Z**): null/throwing-getter
+    opts, non-function/throwing busy, hostile
+    preview-input getters crashed skill managers
+    raw; Infinity ttl never expired; slug null
+    crashed; workflow null opts/throwing clock/
+    non-function or hostile loader returns/string
+    failures/throwing cancel crashed raw;
+    summarize/shape null crashed (all proven
+    live). Fix (PROVISIONAL deny/default): opts +
+    input snapshots, busy/busyElsewhere fail
+    closed, ttl/timeout ceilings, token/id/
+    decision guards, loader-result + executor-
+    outcome sanitization, unusable fetcher/
+    executor/loader fail closed (never real
+    fetch/run), empty-name plan refuses 422,
+    normal behaviour identical. Proof: +6 tests
+    ra/tests/board-skills-workflow-core-
+    bounds.test.ts registered offline;
+    neighbours 184/0 across 8 files; full ra
+    offline list (bun test summary count) 5,849
+    pass/6 fail (469 files) — 4 timeout-class +
+    brand drift + 1 source pin fixed in-slice,
+    all solo green after regen -> effective
+    5,855/0; anubis offline list 515 pass/2
+    skip/0 (51 files); counting-method note:
+    bun summary totals differ from prior
+    per-line/full-discovery counts — neither
+    quoted as settled; brand regen; measured
+    proof `docs/assets/w1m-board-skills-
+    workflow-core-bounds.txt`. No visible
+    surface changed, no screenshots. Residual:
+    next W1-m audit surface (board-skills-edit/
+    show + board-run delegate cores);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -1,0 +1,59 @@
+W1-m board-skills-import/remove/new + board-workflow delegate core bounds — 2026-12-23 loop 0616Z
+Offline/recorded only; no paid model runs. No visible surface, no screenshots.
+
+Proven live pre-fix (probe, temp dirs, scripted loader/executor):
+- BoardSkillImport/Remove/New managers: null opts and throwing cwd
+  getters crashed raw; non-function or throwing busy crashed preview;
+  Infinity tokenTtlMs never expired; hostile preview-input getters
+  (kind/name/title) crashed raw; non-string pasteSource crashed;
+  skillSlugFromTitle(null) crashed raw.
+- BoardWorkflowManager: null opts crashed snapshot/list; throwing
+  now crashed snapshot; non-function loadWorkflows crashed list;
+  loader returning null crashed list; string failures crashed list
+  (errors.slice); throwing cancelActive crashed stop; hostile
+  raw-input getters crashed preview; summarizeWorkflow(null) and
+  shapeWorkflowPreview(null) crashed raw.
+
+Fix (PROVISIONAL deny/default, normal behaviour identical):
+- board-skills-import/remove/new.ts: opts snapshot (dirs 1..4096
+  no-NUL else dropped, throwing busy fails closed 409, unusable
+  clock -> wall time, ttl default + 1h ceiling); preview input
+  snapshot (unreadable input refuses by name, path fields still
+  refused); token length cap; import timeoutMs bounded and a
+  present-but-unusable fetcher still refuses by name in the import
+  core (never silently enables real fetching); remove detail echo
+  capped; skillSlugFromTitle type guard + input cap.
+- board-workflow.ts: opts snapshot (present-but-unusable loader/
+  executor/expand fail closed, never fall back to the real
+  loader/runner); clock guard; ttl/approval-timeout bounded;
+  loader result sanitized (workflows/failures shapes, caps);
+  resolve name echo string-only, known-list capped; raw-input
+  getter guard; empty-name (hostile-def) plan refuses 422 instead
+  of issuing a token; token/id/decision guards; throwing
+  busyElsewhere fails closed; executor outcome sanitized (finite
+  bounded numerics, string-only result/recordId, progress lines
+  capped, hostile onProgress swallowed); throwing cancel swallowed,
+  stop still stands; summarizeWorkflow/shapeWorkflowPreview bound
+  hostile defs (placeholder/empty plan, circular defaults, caps).
+
+Proof:
+- +6 tests ra/tests/board-skills-workflow-core-bounds.test.ts,
+  registered in scripts/offline-tests.txt; 6/6 solo (63 expects).
+- Neighbours 184/0 across 8 files (board-skills-import/remove/new,
+  board-workflow + plain-cost/description/input-help/structured-
+  default).
+- Full ra offline list (bun test summary count): 5,849 pass / 6 fail
+  across 469 files — 4 timeout-class under fleet contention
+  (session persistence x2, sessions-v2 fork, checkpoint mark/rewind),
+  brand-inventory drift, and one ROADMAP-802 source pin my rename
+  broke (fixed in-slice, pin text restored); all solo green after
+  brand regen -> effective 5,855/0. Counting-method note: bun
+  summary totals differ from prior per-line/full-discovery counts —
+  neither quoted as settled.
+- anubis offline list (from anubis/): 515 pass / 2 skip / 0 fail
+  across 51 files.
+- Brand inventory regenerated (--write), brand test solo green.
+
+Residual: next W1-m audit surface (board-skills-edit/show +
+board-run delegate cores); CONFIG_FILE_MAX_BYTES owner call
+(director-gated).

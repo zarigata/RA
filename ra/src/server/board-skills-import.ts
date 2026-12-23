@@ -53,6 +53,46 @@ export const SKILL_IMPORT_BODY_PREVIEW_CHARS = 800;
 const MAX_PENDING_TOKENS = 8;
 /** Fields a client may never use to name a filesystem location. */
 const PATH_FIELDS = ["path", "targetDir", "dir", "directory", "cwd", "home", "installedPath", "destination", "folder"];
+// W1-m (2026-12-23): delegate cores read opts/input directly — null
+// opts, throwing getters, non-function/throwing busy and hostile
+// input getters crashed raw; Infinity ttl never expired (proven
+// live). PROVISIONAL deny/default: snapshot once, unusable dirs
+// drop, throwing busy fails closed, unusable clock -> wall time,
+// ttl defaults + 1h cap, unreadable input refuses by name. Normal
+// behaviour identical.
+const snapField = (o: unknown, k: string): unknown => {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return undefined; }
+};
+const validDir = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : undefined;
+const busyFnOf = (v: unknown): (() => boolean) =>
+  typeof v === "function"
+    ? () => { try { return Boolean((v as () => unknown)()); } catch { return true; } }
+    : () => false;
+const nowFnOf = (v: unknown): (() => number) => () => {
+  if (typeof v === "function") {
+    try {
+      const n = (v as () => unknown)();
+      if (typeof n === "number" && Number.isFinite(n) && n > 0) return n;
+    } catch { /* wall time below */ }
+  }
+  return Date.now();
+};
+const ttlOf = (v: unknown, def: number): number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(Math.floor(v), 60 * 60_000) : def;
+const snapshotInput = (
+  input: unknown,
+  fields: string[],
+): { body: Record<string, unknown>; pathField?: string } | null => {
+  try {
+    const body: Record<string, unknown> = {};
+    for (const field of PATH_FIELDS) if (field in (input as object)) return { body, pathField: field };
+    for (const field of fields) body[field] = (input as Record<string, unknown>)[field];
+    return { body };
+  } catch { return null; }
+};
+
 
 export type SkillImportTarget = "user" | "project";
 
@@ -204,15 +244,21 @@ export class BoardSkillImportManager {
   private readonly tokens = new Map<string, PendingToken>();
 
   constructor(opts: BoardSkillImportOptions) {
-    this.cwd = opts.cwd;
-    this.home = opts.home;
-    this.bundledDir = opts.bundledDir;
-    this.busyFn = opts.busy ?? (() => false);
-    this.nowFn = opts.now ?? (() => Date.now());
-    this.ttlMs = opts.tokenTtlMs ?? SKILL_IMPORT_TOKEN_TTL_MS;
-    this.fetcher = opts.fetcher;
-    this.timeoutMs = opts.timeoutMs;
-    this.pasteSource = opts.pasteSource?.trim() ? opts.pasteSource.trim().slice(0, 80) : "pasted in the Board";
+    this.cwd = validDir(snapField(opts, "cwd")) ?? "";
+    this.home = validDir(snapField(opts, "home"));
+    this.bundledDir = validDir(snapField(opts, "bundledDir"));
+    this.busyFn = busyFnOf(snapField(opts, "busy"));
+    this.nowFn = nowFnOf(snapField(opts, "now"));
+    this.ttlMs = ttlOf(snapField(opts, "tokenTtlMs"), SKILL_IMPORT_TOKEN_TTL_MS);
+    // A present-but-unusable fetcher stays: the import core refuses
+    // it by name — dropping it would silently enable real fetching.
+    this.fetcher = snapField(opts, "fetcher") as SkillFetcher | undefined;
+    const timeoutMs = snapField(opts, "timeoutMs");
+    this.timeoutMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? Math.min(Math.floor(timeoutMs), 120_000) : undefined;
+    const pasteSource = snapField(opts, "pasteSource");
+    this.pasteSource = typeof pasteSource === "string" && pasteSource.trim()
+      ? pasteSource.trim().slice(0, 80) : "pasted in the Board";
   }
 
   private importOpts(target: SkillImportTarget, force: boolean) {
@@ -327,12 +373,12 @@ export class BoardSkillImportManager {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return fail(400, "skill_import_input_required", "Paste the skill text, or give a link to a SKILL.md file, then press Check it first. Nothing was added.");
     }
-    const body = input as Record<string, unknown>;
-    for (const field of PATH_FIELDS) {
-      if (field in body) {
-        return fail(400, "skill_import_path_refused", `This page never takes a folder or file location from the browser — ${BRAND.proseName} chooses where skills live on this computer. Nothing was added.`, `client-supplied '${field}' refused`);
-      }
+    const snapped = snapshotInput(input, ["kind", "target", "force", "text", "url"]);
+    if (!snapped) return fail(400, "skill_import_input_unreadable", "That request was not readable. Nothing was added.");
+    if (snapped.pathField) {
+      return fail(400, "skill_import_path_refused", `This page never takes a folder or file location from the browser — ${BRAND.proseName} chooses where skills live on this computer. Nothing was added.`, `client-supplied '${snapped.pathField}' refused`);
     }
+    const body = snapped.body;
     const kind = body.kind;
     if (kind !== "paste" && kind !== "url") {
       return fail(400, "skill_import_kind_required", "Choose one: paste the skill text, or give a link to a SKILL.md file. Nothing was added.");
@@ -497,7 +543,7 @@ export class BoardSkillImportManager {
 
   /** Confirm with the preview token. Any mismatch installs nothing. */
   confirm(token: unknown): SkillImportOutcome<SkillImportBoardResult> {
-    if (typeof token !== "string" || !token) {
+    if (typeof token !== "string" || !token || token.length > 128) {
       return fail(400, "skill_import_token_required", "Adding a skill needs the check-first step above — press Check it first, read the preview, then add. Nothing was added.");
     }
     const pending = this.tokens.get(token);
@@ -562,7 +608,7 @@ export class BoardSkillImportManager {
 
   /** Invalidate a preview token ("Cancel — add nothing"). */
   deny(token: unknown): boolean {
-    if (typeof token !== "string" || !token) return false;
+    if (typeof token !== "string" || !token || token.length > 128) return false;
     return this.tokens.delete(token);
   }
 }

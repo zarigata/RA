@@ -1,0 +1,22 @@
+W1-m runTaskAgent/orchestrator core bounds — measured proof 2026-12-23T01:53Z
+Probe: hostile shapes against runTaskAgent/runOrchestratorTurn/aggregateMoa/surfaceDisagreements (local temp dirs only, no model/network calls; hostile shapes that slipped through pre-fix died at the unreachable local provider, proving they reached it)
+
+Pre-fix throws/grants (probe 01:49Z, negative control 0 pass/5 fail):
+- runTaskAgent role null coerced to "null", passed the role regex, reached provider; role thrower raw-threw from the error template; task null/numeric reached provider
+- config/ctx/env/opts null raw TypeError (agent_limits/ctx.signal/env.RA_AIRGAP/opts.compactionPolicy); ctx {} and env/opts as strings reached provider; ctx.cwd numeric raw TypeError; throwing opts getter raw-threw
+- GRANT/DISARM: allowedTools "bash" (string) substring-matched the whitelist; maxBudgetUsd NaN/string/Infinity silently disabled the budget cap (budgetBreachMessage non-finite -> null); maxSteps Infinity unbounded the step loop, NaN/0/negative/string reached provider; permissionMode bogus fell back to "ask" instead of intended read-only; pinModel "false" truthy-pinned
+- onEvent/steerPoll/questionSurface/transports as strings crashed mid-run after model spend; images "x" sent to provider; longHorizon "x" silently armed default caps; sharedSurface "x" already refused by name downstream
+- runOrchestratorTurn userText null/numeric raw TypeError; read shortcut path-escape raw-threw instead of returning an Error: string; runOpts null/onEvent string crashed after the shortcut tool executed
+- surfaceDisagreements null/string/[null]/output-null raw TypeError; aggregateMoa null task/results reached provider, null config raw-threw
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- run entry bound validates role/task strings, config/ctx/env records + readable getters, ctx cwd/signal/capabilities/history/filesWritten/mutations shapes, env string values, maxSteps finite >0, and every RunTaskAgentOptions field the core dereferences (budget finite, allowedTools string array, images shaped, callbacks functions, string/boolean/enum fields exact, repairTotals/stageTimings/approvals/longHorizon/sharedSurface shaped)
+- unreadable = named Error refusal before any model call or tool execution; ablation fields keep their own named resolvers; Invalid agent role message unchanged for string roles
+- orchestrator shares the bound (user text named); read/ls shortcut failures return Error: strings like every other lane
+- surfaceDisagreements unreadable -> [] / unreadable entries skipped; aggregateMoa unreadable refused by name pre-model
+- normal behaviour identical (shortcuts, MoA notes, role/resolver errors pinned; neighbour + full suites green)
+
+Tests: ra/tests/agent-run-core-bounds.test.ts 5 pass/0 fail (249 expects); negative control pre-fix 0 pass/5 fail; registered offline
+Neighbours: new+dispatch/assistant-lane/chat-tool-calls/phase0/adaptive-run/approvals/offline-drift = 65 pass/0 fail across 8 files (1 drift 5s contention timeout in the batch, settled solo 3/0)
+full offline list (bun test $(cat scripts/offline-tests.txt), 511 files): 6,289 pass/2 skip/6 fail — 5 daemon/session contention timeouts (6.8-14.7s under parallel crews; settled solo daemon+sessions-v2 16/0, remote+session 13/0) + 1 brand-inventory drift (regen'd, settled 12/0) -> effective 6,295 pass/2 skip/0 fail; anubis full 524 pass/5 skip/0 fail (53 files)
+No visible surface changed, no screenshots.

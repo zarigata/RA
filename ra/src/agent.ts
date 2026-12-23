@@ -1783,10 +1783,149 @@ const lhElapsed = (lh: LongHorizonState) => lh.prior.elapsedMs + (Date.now() - l
 const lhTotals = (lh: LongHorizonState, u: { tokensIn: number; tokensOut: number; costUsd: number }): LongHorizonTotals =>
   ({ tokensIn: u.tokensIn, tokensOut: u.tokensOut, costUsd: u.costUsd, elapsedMs: lhElapsed(lh) });
 
+/**
+ * W1-m run/orchestrator entry bound (PROVISIONAL deny/default): every
+ * argument the run core dereferences must be readable and shaped, or
+ * the run is refused by name before any model call or tool execution.
+ * Hostile shapes previously raw-threw (null config/ctx/env/opts,
+ * numeric cwd, throwing getters), reached the provider (null role
+ * coerced to "null" past the role regex; null/numeric task; string
+ * env/opts), or silently disarmed a guard (string allowedTools
+ * substring-matched the whitelist; NaN/string maxBudgetUsd disabled
+ * the budget cap; Infinity maxSteps unbounded the step loop; bogus
+ * permissionMode fell back to "ask" instead of the intended
+ * read-only; string steerPoll/onEvent crashed mid-run after spend).
+ * Returns the unreadable part's name, or null when the run may
+ * proceed. Ablation fields keep their own named resolvers below.
+ * Normal internal callers pass shaped values and are unaffected.
+ */
+function runEntryUnreadable(
+  role: unknown, task: unknown, config: unknown, ctx: unknown,
+  env: unknown, maxStepsOrOpts: unknown,
+): string | null {
+  const rec = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  const get = (v: Record<string, unknown>, k: string): unknown => {
+    try { return v[k]; } catch { return DISPATCH_THROW; }
+  };
+  const scan = (v: Record<string, unknown>): boolean =>
+    Object.getOwnPropertyNames(v).every((k) => get(v, k) !== DISPATCH_THROW);
+  try {
+    if (typeof role !== "string") return "agent role";
+    if (typeof task !== "string") return "task";
+    if (!rec(config) || !scan(config)) return "config";
+    if (!rec(ctx) || !scan(ctx)) return "tool context";
+    const cwd = get(ctx, "cwd");
+    if (typeof cwd !== "string" || !cwd) return "tool context (missing project directory)";
+    const signal = get(ctx, "signal");
+    if (signal != null && (!rec(signal) || typeof get(signal, "throwIfAborted") !== "function")) return "tool context signal";
+    const caps = get(ctx, "capabilities");
+    if (caps != null && (!rec(caps) || !(get(caps, "tools") instanceof Set))) return "tool context capabilities";
+    const history = get(ctx, "history");
+    if (history !== undefined && (!Array.isArray(history)
+      || history.some((h) => !rec(h) || typeof get(h, "role") !== "string" || typeof get(h, "content") !== "string"))) {
+      return "tool context history";
+    }
+    const filesWritten = get(ctx, "filesWritten");
+    if (filesWritten !== undefined && !Array.isArray(filesWritten)) return "tool context filesWritten";
+    const mutations = get(ctx, "mutations");
+    if (mutations !== undefined && !rec(mutations)) return "tool context mutations";
+    if (!rec(env) || !scan(env)) return "environment";
+    for (const k of Object.getOwnPropertyNames(env)) {
+      if (typeof get(env, k) !== "string") return "environment";
+    }
+    if (typeof maxStepsOrOpts === "number") {
+      if (!Number.isFinite(maxStepsOrOpts) || maxStepsOrOpts <= 0) return "max steps";
+      return null;
+    }
+    if (!rec(maxStepsOrOpts) || !scan(maxStepsOrOpts)) return "run options";
+    return runOptsUnreadable(maxStepsOrOpts);
+  } catch {
+    return "run arguments";
+  }
+}
+
+/** Shape-check the RunTaskAgentOptions fields the core dereferences. */
+function runOptsUnreadable(opts: Record<string, unknown>): string | null {
+  const rec = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  const get = (v: Record<string, unknown>, k: string): unknown => {
+    try { return v[k]; } catch { return DISPATCH_THROW; }
+  };
+  try {
+    const maxSteps = get(opts, "maxSteps");
+    if (maxSteps !== undefined
+      && (typeof maxSteps !== "number" || !Number.isFinite(maxSteps) || maxSteps <= 0)) return "max steps";
+    const maxBudgetUsd = get(opts, "maxBudgetUsd");
+    if (maxBudgetUsd !== undefined
+      && (typeof maxBudgetUsd !== "number" || !Number.isFinite(maxBudgetUsd))) return "budget cap";
+    const allowedTools = get(opts, "allowedTools");
+    if (allowedTools !== undefined
+      && (!Array.isArray(allowedTools) || allowedTools.some((t) => typeof t !== "string"))) return "allowed tools";
+    const images = get(opts, "images");
+    if (images !== undefined && (!Array.isArray(images)
+      || images.some((im) => !rec(im) || typeof get(im, "mime") !== "string" || typeof get(im, "dataBase64") !== "string"))) {
+      return "task images";
+    }
+    for (const k of ["onEvent", "questionSurface", "steerPoll", "mentorTransport", "tribunalTransport"]) {
+      const v = get(opts, k);
+      if (v !== undefined && typeof v !== "function") return `run option ${k}`;
+    }
+    for (const k of ["harnessProfileId", "toolRole", "modelOverride"]) {
+      const v = get(opts, k);
+      if (v !== undefined && typeof v !== "string") return `run option ${k}`;
+    }
+    for (const k of ["pinModel", "softStepLimit"]) {
+      const v = get(opts, k);
+      if (v !== undefined && typeof v !== "boolean") return `run option ${k}`;
+    }
+    const permissionMode = get(opts, "permissionMode");
+    if (permissionMode !== undefined
+      && !["ask", "auto", "read-only", "plan"].includes(permissionMode as string)) return "permission mode";
+    const editReview = get(opts, "editReview");
+    if (editReview !== undefined && editReview !== "review" && editReview !== "auto") return "edit review mode";
+    const effort = get(opts, "effort");
+    if (effort !== undefined && !["low", "standard", "high"].includes(effort as string)) return "effort";
+    const repairTotals = get(opts, "repairTotals");
+    if (repairTotals !== undefined && (!rec(repairTotals)
+      || typeof get(repairTotals, "attempts") !== "number"
+      || typeof get(repairTotals, "failures") !== "number")) return "repair totals";
+    const stageTimings = get(opts, "stageTimings");
+    if (stageTimings !== undefined && (!rec(stageTimings)
+      || typeof get(stageTimings, "time") !== "function"
+      || typeof get(stageTimings, "add") !== "function")) return "stage timings";
+    const experienceStore = get(opts, "experienceStore");
+    if (experienceStore !== undefined && !rec(experienceStore)) return "experience store";
+    const approvals = get(opts, "approvals");
+    if (approvals !== undefined && (!rec(approvals)
+      || typeof get(approvals, "ask") !== "function"
+      || typeof get(approvals, "mode") !== "string")) return "approval broker";
+    const longHorizon = get(opts, "longHorizon");
+    if (longHorizon !== undefined) {
+      if (!rec(longHorizon)) return "long-horizon options";
+      const lhCaps = get(longHorizon, "caps");
+      if (lhCaps !== undefined && !rec(lhCaps)) return "long-horizon caps";
+      for (const k of ["checkpointPath", "resumeCheckpoint"]) {
+        const v = get(longHorizon, k);
+        if (v !== undefined && typeof v !== "string") return "long-horizon checkpoint";
+      }
+    }
+    const sharedSurface = get(opts, "sharedSurface");
+    if (sharedSurface !== undefined && !rec(sharedSurface)) return "shared-surface options";
+    return null;
+  } catch {
+    return "run options";
+  }
+}
+
 export async function runTaskAgent(
   role: string, task: string, config: RaConfig, ctx: ToolContext,
   env: Record<string, string>, maxStepsOrOpts: number | RunTaskAgentOptions = 16,
 ): Promise<TaskResult> {
+  const unreadable = runEntryUnreadable(role, task, config, ctx, env, maxStepsOrOpts);
+  if (unreadable) {
+    throw new Error(`unreadable ${unreadable}; run refused before any model call or tool execution`);
+  }
   if (!/^[a-z][a-z0-9_-]{0,63}$/i.test(role)) throw new Error(`Invalid agent role: ${role}`);
   const opts = typeof maxStepsOrOpts === "number" ? { maxSteps: maxStepsOrOpts } : maxStepsOrOpts;
   // P11.3: refuse a hostile/mistyped compaction policy by name before
@@ -3550,19 +3689,34 @@ export async function runOrchestratorTurn(
   ctx: ToolContext,
   runOpts: RunTaskAgentOptions = {},
 ): Promise<string> {
+  // W1-m: same entry bound as runTaskAgent — hostile shapes refuse by
+  // name instead of raw-throwing (null userText/ctx/runOpts) or
+  // executing a shortcut tool before crashing on a bogus callback.
+  const unreadable = runEntryUnreadable("ptah", userText, config, ctx, {}, runOpts);
+  if (unreadable) {
+    throw new Error(`unreadable ${unreadable === "task" ? "user text" : unreadable}; turn refused before any model call or tool execution`);
+  }
   const env = loadEnv(ANUBIS_HOME);
 
   // P11.2 residual: direct read/list shortcuts are executed tools —
-  // record them on the turn like any other tool call.
-  if (userText.startsWith("read ")) {
-    const out = await tools.toolRead(ctx, userText.slice(5).trim());
-    runOpts.onEvent?.({ type: "step.tool", step: 0, tool: "read", status: out.startsWith("Error:") ? "error" : "done", observation: out.slice(0, 4000) });
+  // record them on the turn like any other tool call. A shortcut tool
+  // failure (e.g. path escaping the project) returns as an Error:
+  // string like every other lane, never a raw throw.
+  const shortcut = async (tool: "read" | "list", run: () => Promise<string>): Promise<string> => {
+    let out: string;
+    try {
+      out = await run();
+    } catch (e) {
+      out = `Error: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    runOpts.onEvent?.({ type: "step.tool", step: 0, tool, status: out.startsWith("Error:") ? "error" : "done", observation: out.slice(0, 4000) });
     return out;
+  };
+  if (userText.startsWith("read ")) {
+    return shortcut("read", () => tools.toolRead(ctx, userText.slice(5).trim()));
   }
   if (/^ls(?:\s|$)/.test(userText) || userText === "list") {
-    const out = await tools.listDir(ctx, userText.replace(/^ls\s*/, "") || ".");
-    runOpts.onEvent?.({ type: "step.tool", step: 0, tool: "list", status: out.startsWith("Error:") ? "error" : "done", observation: out.slice(0, 4000) });
-    return out;
+    return shortcut("list", () => tools.listDir(ctx, userText.replace(/^ls\s*/, "") || "."));
   }
 
   // Assistant lane (plan step 2): conversational/research asks take a cheap
@@ -3740,6 +3894,15 @@ const FILE_RE = /(?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|jsx|py|go|rs|md|json|html|c
  * targets, or some roles erroring while others succeed. Pure — unit-tested.
  */
 export function surfaceDisagreements(results: MoAResult[]): string[] {
+  // W1-m: unreadable input yields no notes, never a raw throw;
+  // unreadable entries are skipped, readable ones judged as before.
+  if (!Array.isArray(results)) return [];
+  try {
+    results = results.filter((r) => typeof r === "object" && r !== null
+      && typeof r.role === "string" && typeof r.output === "string");
+  } catch {
+    return [];
+  }
   const notes: string[] = [];
   const fileSets = results.map((r) => ({
     role: r.role,
@@ -3765,6 +3928,23 @@ export function surfaceDisagreements(results: MoAResult[]): string[] {
 
 /** Synthesize MOA role outputs into one answer via the small model. */
 export async function aggregateMoa(task: string, results: MoAResult[], config: RaConfig): Promise<string> {
+  // W1-m: refuse unreadable shapes by name before any model call
+  // (null task/results previously reached the provider; null config
+  // raw-threw on agent_limits).
+  const rec = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  let moaUnreadable = typeof task !== "string" || !rec(config) || !Array.isArray(results);
+  if (!moaUnreadable) {
+    try {
+      moaUnreadable = (results as MoAResult[]).some((r) => !rec(r) || typeof r.role !== "string"
+        || typeof r.model !== "string" || typeof r.output !== "string");
+    } catch {
+      moaUnreadable = true;
+    }
+  }
+  if (moaUnreadable) {
+    throw new Error("unreadable MoA aggregation arguments; synthesis refused before any model call");
+  }
   return withAgentRun({ limits: config.agent_limits, tree: activeTracker }, () => withAgentScope("synthesis", task, async scope => {
   installIntelligencePolicy(config); // P7: gateway armed for MoA synthesis too
   const env = loadEnv(ANUBIS_HOME);

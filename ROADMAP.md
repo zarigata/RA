@@ -5515,6 +5515,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m audit surface (remaining
     server entry deps); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m residual: run-compare.ts entry
+    null/hostile bounds** (**DONE 2026-12-23 loop
+    iteration 0946Z**): records off disk, only
+    id+workflow proven strings by listWorkflowRuns;
+    null/totals-less record crashed summarize,
+    numeric fields leaked ("10null" tokens),
+    NaN/Infinity totals serialised null, 1 MB id
+    whole, throwing getter crashed; compare
+    crashed null/missing-steps/junk entries,
+    stack-overflowed 200k-deep + cyclic children,
+    2M steps unbounded ~5.3 s (all proven live).
+    Fix (PROVISIONAL deny/default): guarded field
+    snapshots, junk -> ""/0, finite non-negative
+    magnitude-capped numbers, string caps 512/256,
+    iterative flatten depth 64 + 100k step cap;
+    normal records identical. Proof: +8 tests
+    ra/tests/run-compare-entry-bounds.test.ts
+    registered offline (524 files); neighbours
+    91/0 (6 files); anubis 524 pass/5 skip/0 (53
+    files); full ra offline list not re-run
+    (clock, prior partial stands, re-run owed
+    quiet box), no full-list green claimed;
+    measured proof `docs/assets/w1m-run-compare-
+    entry-bounds.txt`. No visible surface changed,
+    no screenshots. Residual: next W1-m audit
+    surface (transcript.ts / plain-words.ts entry,
+    workflows/runs.ts startedAt sort on junk
+    records); CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).
 - [ ] W5 V1.0 GATE (IN PROGRESS 2026-12-11: fresh-clone proof 1635/0, CHANGELOG.md written; NVIDIA wave complete 8/8 with 0/5 tuned earned — iteration-2 repairs landed 2026-12-11 (TOOL:/bold-verb dialects, completion-repair bound, kimi retry raise, minimax search-replace pacing, laguna token discipline, nemotron aggressive repair; ra 1653/0, anubis 394/5skip/0, smoke 5672/5672); remaining = captain re-gates per benchmarks/ITERATION2_FIRE_LIST.md (≥4 tuned families) + hybrid 900s, then version 1.0.0): release criteria — all suites green; audit blockers zero; live tuned cells for ≥4 families; hybrid 900s re-fire evidence; docs complete; install path clean (`ra` runs from fresh clone); CHANGELOG. Version 1.0.0 only when the gate passes. Repairs landed ≠ tuned earned.

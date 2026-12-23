@@ -1,0 +1,31 @@
+W1-m run-compare.ts entry bounds — measured proof (2026-12-23 loop 0946Z)
+Records come off disk; listWorkflowRuns only proves id+workflow are
+strings, so totals/steps/etc. are untrusted at this entry.
+Pre-fix live probe:
+- summarizeWorkflowRun(null) THROW TypeError; totals-less record
+  (shape listWorkflowRuns lets through) THROW on r.totals.steps
+- numeric fields leaked: id 42, status 7, tokens "10null", costUsd "x"
+- NaN/Infinity totals serialised as null; wallMs -5 passed
+- 1 MB id passed whole; throwing totals getter THROW
+- compareWorkflowRuns(null) THROW; missing steps THROW; junk step
+  entries [null,42,{stepId:9}] THROW
+- 200k-deep children THROW RangeError (stack); cyclic children same
+- 2M steps walked unbounded, ~5.3 s, 2,000,000 diff rows
+- NaN/Infinity/string step numbers leaked into diff (null/"x")
+Post-fix same probe:
+- null/junk/totals-less summarize to ""/0 defaults, no crash
+- numeric fields default; pack omitted unless non-empty string
+- numbers finite, non-negative, magnitude-capped 1e15 (deltas finite)
+- strings capped 512 (stepId/kind/status 256); hostile getter = absent
+- compare junk workflow refuses by name (WorkflowCompareError);
+  missing/junk steps skipped honestly in onlyA/onlyB
+- flatten iterative: depth cap 64, total cap 100,000 steps
+  PROVISIONAL; 2M-step compare 269 ms; cyclic/deep bounded
+- normal record summary/diff/key order byte-identical (test-pinned)
+Tests: +8 ra/tests/run-compare-entry-bounds.test.ts registered
+offline (524 files); neighbours 91/0 (6 files: new + board-p55 +
+workflows + board-workflow + remote/auth bounds; one combined-run
+flake in board-p55 endpoints, green alone 10/0 and on re-run 18/0);
+anubis 524 pass/5 skip/0 (53 files). Full ra offline list not
+re-run (clock), no full-list green claimed. No visible surface,
+no screenshots.

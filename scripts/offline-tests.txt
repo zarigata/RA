@@ -521,3 +521,4 @@ ra/tests/board-api-deps-bounds.test.ts
 ra/tests/daemon-options-bounds.test.ts
 ra/tests/auth-entry-bounds.test.ts
 ra/tests/remote-entry-bounds.test.ts
+ra/tests/run-compare-entry-bounds.test.ts

@@ -1,0 +1,17 @@
+W1-m legion/claims.ts + legion/budgets.ts entry bounds — measured 2026-12-23 (logic-only, no UI change)
+Pre-fix live probe:
+  scopesOverlap(null/42, "src") -> raw TypeError; acquire("a", null) -> raw TypeError
+  acquire junk scope entry [42] -> stored, crashes later conflicts
+  mutating caller scopes array after acquire -> overlapping writer granted (exclusion broken)
+  duplicate id acquire -> held scopes overwritten, first claim stops excluding
+  BudgetLedger(NaN).reserve("a",1e9,1e9) -> true, remaining NaN
+  reserve cap -500 on 1000 budget -> remaining 1500 (inflated past budget)
+  settle(NaN) -> spent/remaining NaN, later reserve 99999 granted
+  BudgetLedger(Infinity) -> remaining/headroom NaN; string estimate "900" coerced
+Post-fix: junk/oversize/traversal scopes = whole tree (serialise), scopes
+snapshotted, per-acquire tokens (duplicate ids independent, release
+idempotent own-claim), queued waiters never jump earlier overlapping
+waiter; junk budget = 0 (deny), junk estimate/cap/id denies, junk
+actuals settle at cap, caps magnitude-bounded (PROVISIONAL 1e12,
+scopes 256, scope 4096 chars, id 512 chars).
+Normal disjoint/overlap + reserve/settle arithmetic unchanged (existing suite green).

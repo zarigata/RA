@@ -5732,6 +5732,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshots. Residual: next W1-m audit surface;
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: legion/claims.ts +
+    legion/budgets.ts entry null/hostile bounds**
+    (**DONE 2026-12-23 loop iteration 1246Z**):
+    junk shapes broke both guarantees (all proven
+    live) — scopesOverlap/acquire null crashed raw,
+    junk scope entry stored, mutating the caller's
+    scopes array rewrote the held claim so an
+    overlapping writer was granted, duplicate id
+    overwrote held scopes; NaN budget granted a
+    1e9 reserve, negative cap inflated remaining
+    past budget, settle(NaN) poisoned the ledger
+    so later reserves all granted, Infinity budget
+    made remaining/headroom NaN, string estimates
+    coerced. Fix (PROVISIONAL deny/default):
+    junk/oversize/traversal scopes = whole tree,
+    scope snapshots, per-acquire tokens (duplicate
+    ids independent, release idempotent own-claim,
+    no queue-jumping); junk budget = 0, junk
+    estimate/cap/id denies, junk actuals settle at
+    cap, magnitude caps. Proof: +8 tests
+    ra/tests/legion-claims-budgets-entry-bounds.
+    test.ts registered offline (531 files);
+    scoped legion+new 30/0, neighbours 23/0; full
+    ra offline 5,945 pass/6 fail (483 files) — 5
+    timeout-class under load + brand-inventory
+    drift, all 6 solo-green on re-run (23/0 + 18/0)
+    -> effective 5,951/0 across passes; anubis
+    515 pass/2 skip/0 (51 files, canonical list);
+    measured proof `docs/assets/w1m-legion-claims-
+    budgets-entry-bounds.txt`. Logic-only, no UI
+    change, no screenshots. Residual: next W1-m
+    audit surface; CONFIG_FILE_MAX_BYTES owner
+    call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

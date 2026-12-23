@@ -19,6 +19,56 @@ import {
 
 export { withPathWriteLock, withPathWriteLocks } from "../write-guard.ts";
 
+
+/** W1-m file-tool core bounds (PROVISIONAL deny/default): hostile
+ *  null/non-string shapes threw raw across the file tools, and some
+ *  granted — empty cwd resolved into the process cwd, edit new:null
+ *  wrote the literal "null", destinationApproved:1 moved, NaN
+ *  alreadyAttached defeated the image cap. Unreadable now = named
+ *  refusal / empty / deny; only exact values grant; normal
+ *  behaviour byte-identical. */
+const isStr = (v: unknown): v is string => typeof v === "string";
+function safeGet(o: unknown, k: string): unknown {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return undefined; }
+}
+function ctxCwd(ctx: unknown): string | null {
+  const c = safeGet(ctx, "cwd");
+  return isStr(c) && c.trim() ? c : null;
+}
+const UNREADABLE_CTX = "Error: unreadable tool context (missing project directory); no change made";
+function allowCred(ctx: unknown): string[] | undefined {
+  const a = safeGet(safeGet(ctx, "sandbox"), "allow_credential_paths");
+  return Array.isArray(a) ? a.filter(isStr) : undefined;
+}
+function capsOf(ctx: ToolContext): AgentCapabilities | undefined {
+  try { return ctx.capabilities; }
+  catch { return { tools: new Set<string>() } as AgentCapabilities; }
+}
+function guardHostile(ctx: unknown): boolean {
+  try {
+    const rf = (ctx as ToolContext).readFingerprints;
+    return rf !== undefined && !(rf instanceof Map);
+  } catch { return true; }
+}
+const UNREADABLE_GUARD = "Error: unreadable read-fingerprint state; refusing to mutate without the stale-read guard — re-READ and retry";
+function accountMutation(ctx: ToolContext, abs: string): void {
+  try {
+    const m = safeGet(ctx, "mutations") as { count?: unknown } | undefined;
+    if (m && typeof m === "object" && typeof m.count === "number" && Number.isFinite(m.count)) m.count++;
+    const fw = safeGet(ctx, "filesWritten");
+    if (Array.isArray(fw) && !fw.includes(abs)) fw.push(abs);
+  } catch { /* accounting is observability, never a post-write throw */ }
+}
+function validOps(ops: unknown): ops is EditOp[] {
+  return Array.isArray(ops) && ops.every((op) =>
+    !!op && typeof op === "object" && isStr(safeGet(op, "old")) && isStr(safeGet(op, "new")));
+}
+function safeSignal(ctx: unknown): AbortSignal | undefined {
+  const sig = safeGet(ctx, "signal") as AbortSignal | undefined;
+  return sig && typeof sig.throwIfAborted === "function" ? sig : undefined;
+}
+
 export interface ToolContext {
   cwd: string;
   filesWritten?: string[];
@@ -90,6 +140,7 @@ function agentReadRefusal(path: string, r: { reason: string; size?: number }): s
 }
 
 export function safePath(cwd: string, p: string): string {
+  if (!isStr(cwd) || !cwd.trim() || !isStr(p)) throw new Error("unreadable project path");
   // Accept containment under both the lexical root and its realpath (macOS
   // /var → /private/var): callers may pass a lexical cwd while artifact
   // paths arrive fully resolved, or vice versa. Symlink validation below
@@ -116,8 +167,9 @@ export function safePath(cwd: string, p: string): string {
 
 /** Run diagnostics (compiler/linter) on a file and return errors/warnings. */
 export async function toolDiagnose(ctx: ToolContext, path: string): Promise<string> {
+  if (!ctxCwd(ctx) || !isStr(path)) return UNREADABLE_CTX;
   safePath(ctx.cwd, path);
-  assertFileAccess(resolve(ctx.cwd, path), false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertFileAccess(resolve(ctx.cwd, path), false, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   const diags = await diagnoseFile(ctx.cwd, path, ctx);
   return `Diagnostics for ${path}:\n${formatDiagnostics(diags)}`;
 }
@@ -130,8 +182,9 @@ export async function toolDiagnose(ctx: ToolContext, path: string): Promise<stri
  * the fallback so the model knows the evidence class.
  */
 export async function toolLspNav(ctx: ToolContext, kind: "definition" | "references", path: string, symbol: string): Promise<string> {
+  if (!ctxCwd(ctx) || !isStr(path) || !isStr(symbol) || !symbol || (kind !== "definition" && kind !== "references")) return UNREADABLE_CTX;
   const abs = safePath(ctx.cwd, path);
-  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   const bounded = readFileBounded(abs, AGENT_FILE_READ_MAX_BYTES);
   if (!bounded.ok) return agentReadRefusal(path, bounded);
@@ -140,7 +193,7 @@ export async function toolLspNav(ctx: ToolContext, kind: "definition" | "referen
   const symIdx = lines.findIndex((l) => new RegExp(`\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(l));
   const server = findLspServer(path);
   if (server && hasLspServer(path) && symIdx >= 0) {
-    const client = new LspClient(server, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+    const client = new LspClient(server, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
     try {
       await client.start();
       await client.openDocument(path, src);
@@ -167,8 +220,9 @@ export async function toolLspNav(ctx: ToolContext, kind: "definition" | "referen
 }
 
 export function toolOutline(ctx: ToolContext, path: string): string {
+  if (!ctxCwd(ctx) || !isStr(path)) return UNREADABLE_CTX;
   const abs = safePath(ctx.cwd, path);
-  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
   if (statSync(abs).isDirectory()) return `Error: ${path} is a directory; use LIST on it or READ a file inside it`;
   const bounded = readFileBounded(abs, AGENT_FILE_READ_MAX_BYTES);
@@ -178,11 +232,12 @@ export function toolOutline(ctx: ToolContext, path: string): string {
 }
 
 export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200): string {
+  if (!ctxCwd(ctx) || !isStr(path)) return UNREADABLE_CTX;
   const abs = safePath(ctx.cwd, path);
-  assertTool(ctx.capabilities, "read");
-  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertTool(capsOf(ctx), "read");
+  assertFileAccess(abs, false, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   if (!existsSync(abs)) {
-    recordFingerprint(ctx, abs, null);
+    try { recordFingerprint(ctx, abs, null); } catch { /* unreadable store: read still served */ }
     return `Error: file not found: ${path}`;
   }
   const st = statSync(abs);
@@ -190,7 +245,7 @@ export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200
   const bounded = readFileBounded(abs, AGENT_FILE_READ_MAX_BYTES);
   if (!bounded.ok) return agentReadRefusal(path, bounded);
   const raw = bounded.buf;
-  recordFingerprint(ctx, abs, raw);
+  try { recordFingerprint(ctx, abs, raw); } catch { /* unreadable store: read still served */ }
   const start = Number.isFinite(offset) ? Math.max(1, Math.floor(offset)) : 1;
   const count = Number.isFinite(limit) ? Math.min(TOOL_READ_MAX_LINES, Math.max(1, Math.floor(limit))) : 200;
   const lines = raw.toString("utf-8").split("\n");
@@ -201,7 +256,9 @@ export function toolRead(ctx: ToolContext, path: string, offset = 1, limit = 200
 
 /** P7 M5: capture pre-write content once per file for the tribunal diff. */
 function captureBaseline(ctx: ToolContext, abs: string): void {
-  if (!ctx.baseline || ctx.baseline.has(abs)) return;
+  const baseline = safeGet(ctx, "baseline");
+  if (!(baseline instanceof Map) || baseline.has(abs)) return;
+  ctx = { ...ctx, baseline };
   if (!existsSync(abs)) { ctx.baseline.set(abs, null); return; }
   const bounded = readFileBounded(abs, AGENT_FILE_EDIT_MAX_BYTES);
   // Oversize/non-file: named placeholder, never the whole file and
@@ -213,9 +270,11 @@ function captureBaseline(ctx: ToolContext, abs: string): void {
 }
 
 export function toolWrite(ctx: ToolContext, path: string, content: string): string {
+  if (!ctxCwd(ctx) || !isStr(path) || !isStr(content)) return "Error: unreadable WRITE arguments; no change made";
+  if (guardHostile(ctx)) return UNREADABLE_GUARD;
   const abs = safePath(ctx.cwd, path);
-  assertTool(ctx.capabilities, "write");
-  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertTool(capsOf(ctx), "write");
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   // Empty content is almost always a truncated or malformed tool call, not
   // intent. Fail loudly so the model retries with the actual content.
   if (!content.trim()) return `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call`;
@@ -229,15 +288,16 @@ export function toolWrite(ctx: ToolContext, path: string, content: string): stri
   const safe = redact(content).text;
   writeFileSync(abs, safe, "utf-8");
   recordWrittenFingerprint(ctx, abs, safe);
-  if (ctx.mutations) ctx.mutations.count++;
-  if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
+  accountMutation(ctx, abs);
   return `Wrote ${relative(ctx.cwd, abs)} (${safe.length} bytes)`;
 }
 
 export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr: string): string {
+  if (!ctxCwd(ctx) || !isStr(path) || !isStr(oldStr) || !isStr(newStr)) return "Error: unreadable EDIT arguments; no change made";
+  if (guardHostile(ctx)) return UNREADABLE_GUARD;
   const abs = safePath(ctx.cwd, path);
-  assertTool(ctx.capabilities, "edit");
-  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertTool(capsOf(ctx), "edit");
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   const stale = staleReadRefusal(ctx, abs, path);
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
@@ -252,8 +312,7 @@ export function toolEdit(ctx: ToolContext, path: string, oldStr: string, newStr:
   const edited = redact(content.replace(oldStr, newStr)).text;
   writeFileSync(abs, edited, "utf-8");
   recordWrittenFingerprint(ctx, abs, edited);
-  if (ctx.mutations) ctx.mutations.count++;
-  if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
+  accountMutation(ctx, abs);
   return `Edited ${relative(ctx.cwd, abs)}`;
 }
 
@@ -269,9 +328,11 @@ export interface EditOp {
  * mutation accounting.
  */
 export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, profile: HarnessProfile): string {
+  if (!ctxCwd(ctx) || !isStr(path) || !isStr(editText) || !isStr(safeGet(profile, "editFormat"))) return "Error: unreadable APPLYEDIT arguments; no change made";
+  if (guardHostile(ctx)) return UNREADABLE_GUARD;
   const abs = safePath(ctx.cwd, path);
-  assertTool(ctx.capabilities, "edit");
-  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertTool(capsOf(ctx), "edit");
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   const stale = staleReadRefusal(ctx, abs, path);
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
@@ -288,8 +349,7 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
   const edited = redact(applied.content).text;
   writeFileSync(abs, edited, "utf-8");
   recordWrittenFingerprint(ctx, abs, edited);
-  if (ctx.mutations) ctx.mutations.count++;
-  if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
+  accountMutation(ctx, abs);
   return `Edited ${relative(ctx.cwd, abs)}`;
 }
 
@@ -299,9 +359,11 @@ export function toolApplyEdit(ctx: ToolContext, path: string, editText: string, 
  * in order. Snapshot is taken once before any change.
  */
 export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): string {
+  if (!ctxCwd(ctx) || !isStr(path) || !validOps(ops)) return "Error: unreadable MULTIEDIT arguments; no change made";
+  if (guardHostile(ctx)) return UNREADABLE_GUARD;
   const abs = safePath(ctx.cwd, path);
-  assertTool(ctx.capabilities, "multiedit");
-  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+  assertTool(capsOf(ctx), "multiedit");
+  assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   const stale = staleReadRefusal(ctx, abs, path);
   if (stale) return stale;
   if (!existsSync(abs)) return `Error: file not found: ${path}`;
@@ -319,8 +381,7 @@ export function toolMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): st
   const edited = redact(content).text;
   writeFileSync(abs, edited, "utf-8");
   recordWrittenFingerprint(ctx, abs, edited);
-  if (ctx.mutations) ctx.mutations.count++;
-  if (ctx.filesWritten && !ctx.filesWritten.includes(abs)) ctx.filesWritten.push(abs);
+  accountMutation(ctx, abs);
   return `Edited ${relative(ctx.cwd, abs)} (${ops.length} edits)`;
 }
 
@@ -343,9 +404,11 @@ export function toolMove(
   dest: string,
   opts: { destinationApproved?: boolean } = {},
 ): string {
+  if (!ctxCwd(ctx) || !isStr(src) || !isStr(dest)) return "Error: unreadable MOVE arguments; no change made";
+  if (guardHostile(ctx)) return UNREADABLE_GUARD;
   const srcAbs = safePath(ctx.cwd, src);
   const destAbs = safePath(ctx.cwd, dest);
-  assertTool(ctx.capabilities, "edit");
+  assertTool(capsOf(ctx), "edit");
   const rel = (abs: string) => relative(realpathSync(ctx.cwd), abs);
   if (isControlRelPath(rel(destAbs))) {
     return `Error: move refused (agent-state destination): ${dest} is agent state/control territory — moves onto it are never allowed. Pick a destination inside the project tree.`;
@@ -354,12 +417,12 @@ export function toolMove(
     return `Error: move refused (agent-state source): ${src} is agent state/control territory — it cannot be moved by the agent.`;
   }
   try {
-    assertFileAccess(srcAbs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
-    assertFileAccess(destAbs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+    assertFileAccess(srcAbs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
+    assertFileAccess(destAbs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   } catch (e) {
     return `Error: move refused (protected path): ${e instanceof Error ? e.message : String(e)}`;
   }
-  if (!opts.destinationApproved) {
+  if (safeGet(opts, "destinationApproved") !== true) {
     return `Error: move refused (destination approval required): MOVE ${src} -> ${dest} needs destination approval before it applies.`;
   }
   if (!existsSync(srcAbs)) return `Error: file not found: ${src}`;
@@ -376,8 +439,7 @@ export function toolMove(
   renameSync(srcAbs, destAbs);
   forgetFingerprint(ctx, srcAbs);
   recordFingerprintValue(ctx, destAbs, movedFingerprint);
-  if (ctx.mutations) ctx.mutations.count++;
-  if (ctx.filesWritten && !ctx.filesWritten.includes(destAbs)) ctx.filesWritten.push(destAbs);
+  accountMutation(ctx, destAbs);
   return `Moved ${relative(ctx.cwd, srcAbs)} -> ${relative(ctx.cwd, destAbs)}`;
 }
 
@@ -390,45 +452,48 @@ export function toolMove(
 export type EditPreview = { ok: true; oldText: string; newText: string } | { ok: false; error: string };
 
 function readForPreview(ctx: ToolContext, path: string): { abs: string; content: string } | { error: string } {
+  if (!ctxCwd(ctx) || !isStr(path)) return { error: UNREADABLE_CTX };
   let abs: string;
   try {
     abs = safePath(ctx.cwd, path);
-    assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+    assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   } catch (e) {
     return { error: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (!existsSync(abs)) {
-    recordFingerprintIfAbsent(ctx, abs, null);
+    try { recordFingerprintIfAbsent(ctx, abs, null); } catch { /* unreadable store */ }
     return { error: `Error: file not found: ${path}` };
   }
   if (statSync(abs).isDirectory()) return { error: `Error: ${path} is a directory; use LIST on it or READ a file inside it` };
   const bounded = readFileBounded(abs, AGENT_FILE_EDIT_MAX_BYTES);
   if (!bounded.ok) return { error: agentEditRefusal(path, bounded) };
-  recordFingerprintIfAbsent(ctx, abs, bounded.buf);
+  try { recordFingerprintIfAbsent(ctx, abs, bounded.buf); } catch { /* unreadable store */ }
   return { abs, content: bounded.buf.toString("utf-8") };
 }
 
 export function previewWrite(ctx: ToolContext, path: string, content: string): EditPreview {
+  if (!ctxCwd(ctx) || !isStr(path) || !isStr(content)) return { ok: false, error: "Error: unreadable WRITE arguments; no change made" };
   let abs: string;
   try {
     abs = safePath(ctx.cwd, path);
-    assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+    assertFileAccess(abs, true, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
   } catch (e) {
     return { ok: false, error: `Error: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (!content.trim()) return { ok: false, error: `Error: WRITE to ${path} had empty content; emit the full file body inside the tool call` };
   if (!existsSync(abs)) {
-    recordFingerprintIfAbsent(ctx, abs, null);
+    try { recordFingerprintIfAbsent(ctx, abs, null); } catch { /* unreadable store */ }
     return { ok: true, oldText: "", newText: redact(content).text };
   }
   if (statSync(abs).isDirectory()) return { ok: false, error: `Error: ${path} is a directory; use LIST on it or READ a file inside it` };
   const bounded = readFileBounded(abs, AGENT_FILE_EDIT_MAX_BYTES);
   if (!bounded.ok) return { ok: false, error: agentEditRefusal(path, bounded) };
-  recordFingerprintIfAbsent(ctx, abs, bounded.buf);
+  try { recordFingerprintIfAbsent(ctx, abs, bounded.buf); } catch { /* unreadable store */ }
   return { ok: true, oldText: bounded.buf.toString("utf-8"), newText: redact(content).text };
 }
 
 export function previewEdit(ctx: ToolContext, path: string, oldStr: string, newStr: string): EditPreview {
+  if (!isStr(oldStr) || !isStr(newStr)) return { ok: false, error: "Error: unreadable EDIT arguments; no change made" };
   const r = readForPreview(ctx, path);
   if ("error" in r) return { ok: false, error: r.error };
   if (!r.content.includes(oldStr)) return { ok: false, error: `Error: old_string not found in ${path}` };
@@ -437,6 +502,7 @@ export function previewEdit(ctx: ToolContext, path: string, oldStr: string, newS
 }
 
 export function previewMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]): EditPreview {
+  if (!validOps(ops)) return { ok: false, error: "Error: unreadable MULTIEDIT arguments; no change made" };
   const r = readForPreview(ctx, path);
   if ("error" in r) return { ok: false, error: r.error };
   let content = r.content;
@@ -449,6 +515,7 @@ export function previewMultiEdit(ctx: ToolContext, path: string, ops: EditOp[]):
 }
 
 export function previewApplyEdit(ctx: ToolContext, path: string, editText: string, profile: HarnessProfile): EditPreview {
+  if (!isStr(editText) || !isStr(safeGet(profile, "editFormat"))) return { ok: false, error: "Error: unreadable APPLYEDIT arguments; no change made" };
   const r = readForPreview(ctx, path);
   if ("error" in r) return { ok: false, error: r.error };
   const applied = applyProfileEdit(r.content, editText, profile);
@@ -495,10 +562,12 @@ export function walkGlobFiles(
   pattern: string,
   opts: { scanMax?: number; dirScanMax?: number; maxDepth?: number; matchMax?: number } = {},
 ): GlobWalkResult {
-  const scanMax = clampWalkCap(opts.scanMax ?? TOOL_GLOB_SCAN_MAX);
-  const dirScanMax = clampWalkCap(opts.dirScanMax ?? TOOL_GLOB_DIR_SCAN_MAX);
-  const maxDepth = clampWalkCap(opts.maxDepth ?? TOOL_GLOB_MAX_DEPTH);
-  const matchMax = opts.matchMax === undefined ? Number.MAX_SAFE_INTEGER : clampWalkCap(opts.matchMax);
+  if (!isStr(cwd) || !cwd.trim() || !isStr(pattern)) return { files: [], scanned: 0, truncated: true, moreMatches: false };
+  const opt = (k: string) => safeGet(opts, k) as number | undefined;
+  const scanMax = clampWalkCap(opt("scanMax") ?? TOOL_GLOB_SCAN_MAX);
+  const dirScanMax = clampWalkCap(opt("dirScanMax") ?? TOOL_GLOB_DIR_SCAN_MAX);
+  const maxDepth = clampWalkCap(opt("maxDepth") ?? TOOL_GLOB_MAX_DEPTH);
+  const matchMax = opt("matchMax") === undefined ? Number.MAX_SAFE_INTEGER : clampWalkCap(opt("matchMax")!);
   const prefix = pattern.startsWith("./") ? "./" : "";
   const pat = prefix ? pattern.slice(2) : pattern;
   const segments = pat.split("/");
@@ -549,6 +618,7 @@ export function walkGlobFiles(
 }
 
 function globPatternRefusal(pattern: string): string | null {
+  if (!isStr(pattern)) return "Error: unreadable glob pattern";
   if (!pattern.trim()) return "Error: glob pattern is empty";
   if (pattern.startsWith("/") || pattern.split("/").includes("..")) {
     return `Error: glob pattern must be relative and stay inside the project: ${pattern}`;
@@ -557,9 +627,10 @@ function globPatternRefusal(pattern: string): string | null {
 }
 
 export async function toolGlob(ctx: ToolContext, pattern: string): Promise<string> {
+  if (!ctxCwd(ctx)) return UNREADABLE_CTX;
   const refusal = globPatternRefusal(pattern);
   if (refusal) return refusal;
-  ctx.signal?.throwIfAborted();
+  safeSignal(ctx)?.throwIfAborted();
   const r = walkGlobFiles(ctx.cwd, pattern, { matchMax: TOOL_GLOB_MATCH_MAX });
   const lines = [...r.files];
   if (r.moreMatches) lines.push(`[glob truncated: more than ${TOOL_GLOB_MATCH_MAX} matches — narrow the pattern; results partial]`);
@@ -585,15 +656,18 @@ export function formatRgGrepResult(
   stdout: string,
   opts: { stdoutTruncated?: boolean; timedOut?: boolean } = {},
 ): string {
+  if (!isStr(stdout)) return "(no matches)";
+  const stdoutTruncated = safeGet(opts, "stdoutTruncated") === true;
+  const timedOut = safeGet(opts, "timedOut") === true;
   let lines = stdout.split("\n").map((l) => l.trimEnd()).filter((l) => l.length > 0)
     .map((l) => (l.startsWith("./") ? l.slice(2) : l));
   // Tail-sliced stdout: the first line may be a mid-path fragment.
-  if (opts.stdoutTruncated && lines.length > 0) lines = lines.slice(1);
+  if (stdoutTruncated && lines.length > 0) lines = lines.slice(1);
   const moreHits = lines.length > TOOL_GREP_HIT_MAX;
   const out = lines.slice(0, TOOL_GREP_HIT_MAX);
   if (moreHits) out.push(`[grep truncated: more than ${TOOL_GREP_HIT_MAX} hits — narrow the pattern; results partial]`);
-  if (opts.stdoutTruncated) out.push("[grep truncated: rg output exceeded the command output cap, earliest hits dropped — narrow the pattern; results partial]");
-  if (opts.timedOut) {
+  if (stdoutTruncated) out.push("[grep truncated: rg output exceeded the command output cap, earliest hits dropped — narrow the pattern; results partial]");
+  if (timedOut) {
     if (out.length === 0) return "(no matches before rg timed out after 10s — results partial)";
     out.push("[grep truncated: rg timed out after 10s — results partial]");
   }
@@ -601,6 +675,8 @@ export function formatRgGrepResult(
 }
 
 export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/*"): Promise<string> {
+  if (!ctxCwd(ctx)) return UNREADABLE_CTX;
+  if (!isStr(pattern)) return "Error: unreadable grep pattern";
   if (!pattern) return "Error: grep pattern is empty";
   const refusal = globPatternRefusal(globPat);
   if (refusal) return refusal;
@@ -613,13 +689,13 @@ export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/
     if (result.code !== 0 && result.code !== 1) throw new Error(result.stderr || "rg failed");
     return formatRgGrepResult(result.stdout, { stdoutTruncated: result.stdoutTruncated });
   } catch {
-    ctx.signal?.throwIfAborted();
+    safeSignal(ctx)?.throwIfAborted();
     const walk = walkGlobFiles(ctx.cwd, globPat, { scanMax: TOOL_GREP_SCAN_MAX });
     const hits: string[] = [];
     let moreHits = false;
     for (const m of walk.files) {
       try {
-        const path = safePath(ctx.cwd, m); assertFileAccess(path, false, ctx.cwd, { allowCredentialPaths: ctx.sandbox?.allow_credential_paths });
+        const path = safePath(ctx.cwd, m); assertFileAccess(path, false, ctx.cwd, { allowCredentialPaths: allowCred(ctx) });
         const bounded = readFileBounded(path, AGENT_FILE_READ_MAX_BYTES);
         if (bounded.ok && bounded.buf.toString("utf-8").includes(pattern)) {
           if (hits.length >= TOOL_GREP_HIT_MAX) { moreHits = true; break; }
@@ -1049,6 +1125,7 @@ const TODO_FILE = ".ra/todos.json";
 type TodosLoad = { todos: TodoItem[] } | { error: string };
 
 function loadTodos(ctx: ToolContext): TodosLoad {
+  if (!ctxCwd(ctx)) return { error: UNREADABLE_CTX };
   const abs = safePath(ctx.cwd, TODO_FILE);
   // W1-m residual (2026-12-20): todos.json was read whole unbounded,
   // and any failure read as [] — so the next TODO add silently
@@ -1065,7 +1142,7 @@ function loadTodos(ctx: ToolContext): TodosLoad {
     }
     return { todos: [] };
   }
-  return { todos: Array.isArray(r.value) ? (r.value as TodoItem[]) : [] };
+  return { todos: Array.isArray(r.value) ? (r.value as unknown[]).filter((t): t is TodoItem => !!t && typeof t === "object") : [] };
 }
 
 function saveTodos(ctx: ToolContext, todos: TodoItem[]): void {
@@ -1090,12 +1167,14 @@ function saveTodos(ctx: ToolContext, todos: TodoItem[]): void {
  *  byte-identical. */
 export const TODO_ECHO_ID_MAX_CHARS = 512;
 function boundTodoEchoId(value: unknown): string {
-  const text = String(value ?? "");
+  let text: string;
+  try { text = String(value ?? ""); } catch { text = ""; }
   if (text.length <= TODO_ECHO_ID_MAX_CHARS) return text;
   return `${text.slice(0, TODO_ECHO_ID_MAX_CHARS)}… [value truncated in todo echo: ${text.length} chars exceeds the ${TODO_ECHO_ID_MAX_CHARS}-char cap]`;
 }
 
 export function toolTodo(ctx: ToolContext, command: string): string {
+  if (!isStr(command)) return "Error: unreadable TODO command; no change made";
   const loaded = loadTodos(ctx);
   if ("error" in loaded) return loaded.error;
   const todos = loaded.todos;
@@ -1128,7 +1207,7 @@ export function toolTodo(ctx: ToolContext, command: string): string {
   if (op === "list" || op === "") {
     if (!todos.length) return "(no todos)";
     const shown = todos.slice(0, TODOS_RENDER_ROWS_MAX);
-    const lines = shown.map((t) => `${t.done ? "[x]" : "[ ]"} #${boundTodoEchoId(t.id)} ${boundTodosRenderText(t.text)}`);
+    const lines = shown.map((t) => `${safeGet(t, "done") === true ? "[x]" : "[ ]"} #${boundTodoEchoId(safeGet(t, "id"))} ${boundTodosRenderText(safeGet(t, "text") as string)}`);
     if (todos.length > shown.length) lines.push(`  Showing ${shown.length} of ${todos.length} todos (${todos.length - shown.length} more omitted in todo list: exceeds the ${TODOS_RENDER_ROWS_MAX}-row cap; trim the todo file).`);
     return lines.join("\n");
   }
@@ -1150,17 +1229,18 @@ export const TODOS_RENDER_TEXT_MAX_CHARS = 2_048;
 export const TODOS_RENDER_ROWS_MAX = 1_000;
 const TODOS_RENDER_TRUNCATED_RE = /… \[text truncated in todos render: \d+ chars exceeds the \d+-char cap\]$/;
 function boundTodosRenderText(text: string): string {
-  if (typeof text !== "string") return String(text ?? "");
+  if (typeof text !== "string") { try { return String(text ?? ""); } catch { return ""; } }
   if (text.length <= TODOS_RENDER_TEXT_MAX_CHARS || TODOS_RENDER_TRUNCATED_RE.test(text)) return text;
   return `${text.slice(0, TODOS_RENDER_TEXT_MAX_CHARS)}… [text truncated in todos render: ${text.length} chars exceeds the ${TODOS_RENDER_TEXT_MAX_CHARS}-char cap]`;
 }
 
 /** Render the todo list as a user-facing checklist. */
 export function formatTodos(todos: TodoItem[]): string {
-  if (!todos.length) return "(no todos — the agent adds them via TODO add)";
-  const shown = todos.slice(0, TODOS_RENDER_ROWS_MAX);
-  const lines = shown.map((t) => `${t.done ? "\u2611" : "\u2610"} #${t.id} ${boundTodosRenderText(t.text)}`);
-  if (todos.length > shown.length) lines.push(`  Showing ${shown.length} of ${todos.length} todos (${todos.length - shown.length} more omitted in todos render: exceeds the ${TODOS_RENDER_ROWS_MAX}-row cap; trim the todo file).`);
+  const valid = Array.isArray(todos) ? todos.filter((t) => !!t && typeof t === "object") : [];
+  if (!valid.length) return "(no todos — the agent adds them via TODO add)";
+  const shown = valid.slice(0, TODOS_RENDER_ROWS_MAX);
+  const lines = shown.map((t) => `${safeGet(t, "done") === true ? "\u2611" : "\u2610"} #${boundTodoEchoId(safeGet(t, "id"))} ${boundTodosRenderText(safeGet(t, "text") as string)}`);
+  if (valid.length > shown.length) lines.push(`  Showing ${shown.length} of ${valid.length} todos (${valid.length - shown.length} more omitted in todos render: exceeds the ${TODOS_RENDER_ROWS_MAX}-row cap; trim the todo file).`);
   return lines.join("\n");
 }
 
@@ -1168,6 +1248,7 @@ export function formatTodos(todos: TodoItem[]): string {
  *  (a renamed binary must not ride to the provider as a fake image, and a
  *  real PNG with a wrong extension still attaches honestly). */
 export function sniffImageMime(buf: Uint8Array): string | null {
+  if (!(buf instanceof Uint8Array)) return null;
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
   if (buf.length >= 6 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
@@ -1209,6 +1290,8 @@ export interface ExpandedMentions {
  * punctuation after a mention ("@shot.png?") is not part of the path.
  */
 export function expandMentionsWithImages(input: string, cwd: string): ExpandedMentions {
+  if (!isStr(input)) return { text: "", images: [], attached: [], refused: [] };
+  if (!isStr(cwd) || !cwd.trim()) return { text: input, images: [], attached: [], refused: [] };
   const images: ExpandedMentions["images"] = [];
   const attached: string[] = [];
   const refused: string[] = [];
@@ -1349,6 +1432,8 @@ function uploadedImageName(raw: unknown): string {
  * the mention seam (director may retune both together).
  */
 export function validateUploadedImages(raw: unknown, alreadyAttached = 0): UploadedImages {
+  if (typeof alreadyAttached !== "number" || !Number.isFinite(alreadyAttached) || alreadyAttached < 0) alreadyAttached = MAX_ATTACHED_IMAGES;
+  else alreadyAttached = Math.floor(alreadyAttached);
   const out: UploadedImages = { images: [], attached: [], refused: [], placeholders: [] };
   if (!Array.isArray(raw)) return out;
   const seen = new Set<string>();
@@ -1422,6 +1507,7 @@ export function validateUploadedImages(raw: unknown, alreadyAttached = 0): Uploa
 export const LIST_DIR_MAX_ENTRIES = 1000;
 
 export function listDir(ctx: ToolContext, dir = "."): string {
+  if (!ctxCwd(ctx) || !isStr(dir)) return UNREADABLE_CTX;
   const abs = safePath(ctx.cwd, dir);
   if (!existsSync(abs)) return `Error: not found: ${dir}`;
   const { names, truncated } = readDirNamesBounded(abs, LIST_DIR_MAX_ENTRIES);

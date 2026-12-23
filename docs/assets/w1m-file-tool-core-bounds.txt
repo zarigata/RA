@@ -1,0 +1,23 @@
+W1-m file-tool core bounds — measured proof 2026-12-23T00:20Z
+Probe: hostile shapes against ra/src/tools/index.ts file-tool core (safePath, read/write/edit/multiedit/applyedit/move, previews, glob/grep/walk, outline/diagnose/lsp, listDir, todo, sniff/mentions/uploads; local temp dirs only, no model calls)
+
+Pre-fix throws/misbehaviour (probe 00:18Z, negative control 0 pass/13 fail):
+- safePath empty cwd resolved into the PROCESS cwd (escape grant); null/non-string cwd/path raw TypeError across read/outline/list/diagnose/todo
+- edit new:null wrote the literal "null" into the file; move destinationApproved:1 moved (truthy grant); validateUploadedImages alreadyAttached NaN/"x" defeated the 4-image cap; sniffImageMime accepted a plain number array as PNG
+- write/edit/multi/apply/preview null/non-string content/old/new/ops/profile raw throw (string ops char-split); hostile filesWritten/mutations threw AFTER the write landed; hostile readFingerprints would throw post-write / break the stale guard
+- sandbox allow_credential_paths truthy non-array raw throw in credential check; capabilities/sandbox/cwd throwing getters raw throw
+- glob/grep/walk/formatRg null pattern/stdout/opts raw throw; grep numeric pattern silently "(no matches)"; lsp bogus kind/null symbol fell through
+- todo null command/ctx, formatTodos null/string/[null] raw throw; stored done:"yes" rendered done; expandMentions null input raw throw
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- unreadable ctx/path/args = named refusal, no mutation; safePath unreadable = named throw; empty cwd never resolves
+- only exact-true destinationApproved moves; only string-array credential opt-in grants; capabilities getter throw = deny-all; sandbox getter throw = no opt-in
+- hostile accounting/baseline ignored safely (no post-write throw); hostile readFingerprints = mutation refused by name, reads still served
+- glob/grep/walk unreadable = refusal/empty-truncated (never scans process cwd); formatRg flags exact-true only; lsp kind/symbol validated
+- todo stored/render hostile entries filtered, done exact-true only, echo String() throw-safe; sniff requires real Uint8Array; mentions unreadable input = empty, unreadable cwd = literal text; alreadyAttached unreadable = cap reached
+- normal behaviour byte-identical (neighbour suites green)
+
+Tests: ra/tests/file-tool-core-bounds.test.ts 13 pass/0 fail (126 expects); negative control pre-fix 0 pass/13 fail; registered offline
+Neighbours: agent-read/agent-edit/glob-walk/grep-rg/image-attach/board-image-attach/edge-boot/readdir/phase0/misc-render/table-todo-echo/sandbox-credential + new + brand-inventory regen'd = 148 pass/0 fail (14 files, brand 12/0)
+full ra offline: 5,758 pass/1 fail (457 files) — sole fail the tmp-leak mkdtemp-cleanup pin on this slice's new test file, fixed (afterEach rmSync), scoped re-run new+tmp-leak 18/0; anubis full: 524 pass/5 skip/0 fail (53 files)
+No visible surface changed, no screenshots.

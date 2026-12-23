@@ -1,0 +1,23 @@
+W1-m agent.ts tool-dispatch core bounds — measured proof 2026-12-23T01:20Z
+Probe: hostile shapes against execToolBlock/splitToolBlocks/validateUpdatedInput (local temp dirs only, no model/network calls)
+
+Pre-fix throws/grants (probe 01:18Z, negative control 0 pass/6 fail):
+- splitToolBlocks null/numeric/throwing content raw TypeError; validateUpdatedInput null verb/input raw TypeError
+- execToolBlock null ctx, null/numeric/throwing/object content raw TypeError
+- GRANT: agentPerms as string "deny" RAN bash; {bash:123} fell through to allow and ran; throwing permission getter raw-threw
+- config as string proceeded (broker ask-denial for bash, READ unaffected); spawn non-function raw TypeError, spawn throw raw-propagated, spawn returning 123 coerced into note
+- mcpCall returning null produced note:null (broke {done,note:string} contract)
+- bashPatterns string/[null] raw TypeError in resolveBashLevel; harness {}/profile-null/string raw TypeError in repair
+- ctx.signal {throwIfAborted:"x"} and capabilities {tools:"x"} raw TypeError
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- dispatch entry bound validates ctx/cwd/signal/capabilities, exact-string content, config record + readable getters, agentPerms values exactly allow/ask/deny, spawn/mcpCall functions, bashPatterns shaped rules, harness profile/repairState/hooks/approvals/questionSurface/subset/catalog/editReview + throwing-getter probe
+- unreadable = "Error: unreadable <part>; no tool executed", fail closed, nothing runs
+- splitToolBlocks unreadable -> []; validateUpdatedInput unreadable -> named error (never null/valid)
+- spawn throw / non-string result and MCP non-string result = named Error notes; wrapper shape defense keeps {done,note:string}
+- normal behaviour identical (READ/DONE/deny/pattern-deny/TASK/MCP pinned, neighbour suites green)
+
+Tests: ra/tests/agent-dispatch-core-bounds.test.ts 6 pass/0 fail (108 expects); negative control pre-fix 0 pass/6 fail; registered offline
+Neighbours: new+hooks/bare-fence/tool-catalog/agent-catalog-economy/skill-catalog/harness-wiring/code-mode/bash-web/offline-drift = 153 pass/0 fail (1006 expects) across 10 files
+full ra offline: 5,771 pass/4 fail (459 files) — brand-inventory drift (regen'd), 2 long-horizon spawn-breach tests caught spawn-catch swallowing BudgetError (fixed: BudgetError/CheckUnavailableError rethrow, pin added), 1 sessions-v2 5s contention timeout (settled solo 9/0) -> effective 5,775/0; anubis full 524 pass/5 skip/0 fail (53 files)
+No visible surface changed, no screenshots.

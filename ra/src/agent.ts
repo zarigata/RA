@@ -599,6 +599,8 @@ export function loadProjectMemory(cwd: string): string {
  * single verb (the normal case) return [content] unchanged.
  */
 export function splitToolBlocks(content: string): string[] {
+  // W1-m: unreadable content has no blocks (never raw-throw, never coerce).
+  if (typeof content !== "string") return [];
   const verb = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GREP|CODE|BASH_BG|BASH_POLL|BASH|WEBFETCH|WEBSEARCH|TODO|AGENTSEARCH|TASK|MCPSEARCH|MCP|SKILLSEARCH|SKILL|REPOMAP|TEST|OUTPUT|QUESTION|LSPDEFS|LSPREFS)\b/m;
   const lines = content.split("\n");
   const starts: number[] = [];
@@ -649,12 +651,106 @@ const TOOL_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|MOVE|READ|OUTLINE|DIAGNOSE|GLOB|GRE
  * A hook may rewrite arguments, never smuggle a different tool.
  */
 export function validateUpdatedInput(originalVerb: string, updated: string): string | null {
+  // W1-m: unreadable verb/input is invalid, never valid (null).
+  if (typeof originalVerb !== "string" || !originalVerb || typeof updated !== "string") {
+    return "updatedInput is unreadable (verb and input must be strings)";
+  }
   const verb = updated.trim().match(TOOL_VERB_RE)?.[1]?.toLowerCase();
   if (!verb) return "updatedInput is not a tool call";
   if (verb !== originalVerb.toLowerCase()) return `updatedInput changes the tool (${originalVerb} → ${verb})`;
   if (splitToolBlocks(updated).length !== 1) return "updatedInput must contain exactly one tool call";
   return null;
 }
+
+/**
+ * W1-m dispatch entry bound (PROVISIONAL deny/default): every argument
+ * the dispatcher dereferences must be readable and shaped, or no tool
+ * runs. Hostile shapes previously raw-threw (null ctx/content, string
+ * bashPatterns, empty harness) or GRANTED (agentPerms "deny" as a
+ * string ran bash; invalid permission values fell through to allow).
+ * Returns the unreadable part's name, or null when dispatch may proceed.
+ * Normal internal callers pass shaped values and are unaffected.
+ */
+function dispatchUnreadable(
+  ctx: unknown, content: unknown, config: unknown, agentPerms: unknown,
+  spawn: unknown, bashPatterns: unknown, mcpCall: unknown, harness: unknown,
+): string | null {
+  const rec = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  const get = (v: Record<string, unknown>, k: string): unknown => {
+    try { return v[k]; } catch { return DISPATCH_THROW; }
+  };
+  try {
+    if (!rec(ctx)) return "tool context";
+    const cwd = get(ctx, "cwd");
+    if (typeof cwd !== "string" || !cwd) return "tool context (missing project directory)";
+    const signal = get(ctx, "signal");
+    if (signal === DISPATCH_THROW) return "tool context signal";
+    if (signal != null && (!rec(signal) || typeof get(signal, "throwIfAborted") !== "function")) return "tool context signal";
+    const caps = get(ctx, "capabilities");
+    if (caps === DISPATCH_THROW) return "tool context capabilities";
+    if (caps != null && (!rec(caps) || !(get(caps, "tools") instanceof Set))) return "tool context capabilities";
+    if (get(ctx, "toolOutputs") === DISPATCH_THROW) return "tool context outputs";
+    if (typeof content !== "string") return "tool call";
+    if (config !== undefined) {
+      if (!rec(config)) return "config";
+      for (const k of ["permission", "permissions", "edit_review", "sandbox", "airgap", "question_policy", ...Object.getOwnPropertyNames(config)]) {
+        if (get(config, k) === DISPATCH_THROW) return "config";
+      }
+    }
+    if (agentPerms != null) {
+      if (!rec(agentPerms)) return "agent permissions";
+      for (const k of Object.getOwnPropertyNames(agentPerms)) {
+        const v = get(agentPerms, k);
+        if (v !== "allow" && v !== "ask" && v !== "deny") return "agent permissions";
+      }
+    }
+    if (spawn !== undefined && typeof spawn !== "function") return "subagent spawn";
+    if (mcpCall !== undefined && typeof mcpCall !== "function") return "MCP caller";
+    if (bashPatterns !== undefined) {
+      if (!Array.isArray(bashPatterns)) return "bash permission patterns";
+      for (const r of bashPatterns) {
+        if (!rec(r) || typeof get(r, "pattern") !== "string"
+          || !["allow", "ask", "deny"].includes(get(r, "level") as string)) {
+          return "bash permission patterns";
+        }
+      }
+    }
+    if (harness !== undefined) {
+      if (!rec(harness)) return "harness context";
+      const profile = get(harness, "profile");
+      const repairState = get(harness, "repairState");
+      if (!rec(profile) || typeof get(profile, "id") !== "string" || !get(profile, "id")
+        || !rec(get(profile, "toolCall")) || typeof get(profile, "editFormat") !== "string"
+        || !rec(get(profile, "toolOutput"))) return "harness profile";
+      if (!rec(repairState) || typeof get(repairState, "attempts") !== "number") return "harness repair state";
+      const hooks = get(harness, "hooks");
+      if (hooks === DISPATCH_THROW) return "harness hooks";
+      if (hooks != null && (!rec(hooks) || typeof get(hooks, "hasHooks") !== "function"
+        || typeof get(hooks, "fire") !== "function")) return "harness hooks";
+      const approvals = get(harness, "approvals");
+      if (approvals === DISPATCH_THROW) return "approval broker";
+      if (approvals != null && (!rec(approvals) || typeof get(approvals, "ask") !== "function"
+        || typeof get(approvals, "mode") !== "string")) return "approval broker";
+      const qs = get(harness, "questionSurface");
+      if (qs !== undefined && typeof qs !== "function") return "question surface";
+      const subset = get(harness, "toolSubset");
+      if (subset === DISPATCH_THROW || (subset !== undefined && !rec(subset))) return "tool subset";
+      const mcpTools = get(harness, "mcpTools");
+      if (mcpTools !== undefined && !Array.isArray(mcpTools)) return "MCP catalog";
+      const editReview = get(harness, "editReview");
+      if (editReview !== undefined && editReview !== "review" && editReview !== "auto") return "edit review mode";
+      // The wrapper spreads harness; a throwing getter anywhere in it
+      // (or the profile) must refuse here, not raw-throw mid-dispatch.
+      for (const k of Object.getOwnPropertyNames(harness)) if (get(harness, k) === DISPATCH_THROW) return "harness context";
+      for (const k of Object.getOwnPropertyNames(profile)) if (get(profile, k) === DISPATCH_THROW) return "harness profile";
+    }
+    return null;
+  } catch {
+    return "tool dispatch arguments";
+  }
+}
+const DISPATCH_THROW = Symbol("dispatch-throw");
 
 export async function execToolBlock(
   ctx: ToolContext,
@@ -666,8 +762,16 @@ export async function execToolBlock(
   mcpCall?: (name: string, args: Record<string, unknown>) => Promise<string>,
   harness?: HarnessToolContext,
 ): Promise<{ done: boolean; note: string }> {
+  const unreadable = dispatchUnreadable(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness);
+  if (unreadable) {
+    return { done: false, note: `Error: unreadable ${unreadable}; no tool executed` };
+  }
   const hookNotes: string[] = [];
-  const inner = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness ? { ...harness, hookNotes } : harness);
+  const rawInner = await execToolBlockInner(ctx, content, config, agentPerms, spawn, bashPatterns, mcpCall, harness ? { ...harness, hookNotes } : harness);
+  // W1-m shape defense: the dispatch contract is {done, note:string}.
+  const inner = rawInner && typeof rawInner.note === "string"
+    ? rawInner
+    : { done: false, note: "Error: tool dispatch returned an unreadable result" };
   // P6.4 error-visibility fidelity: shape oversized tool results
   // under the profile policy (head+tail + preserved error lines +
   // labelled, retrievable cut). OUTPUT retrievals are never shaped —
@@ -1050,7 +1154,9 @@ async function execToolBlockInner(
     if (!mcpCall) return { done: false, note: "Error: MCP tools not available" };
     try {
       const args = mcp[2] ? (JSON.parse(mcp[2]) as Record<string, unknown>) : {};
-      return { done: false, note: await mcpCall(mcp[1], args) };
+      const out = await mcpCall(mcp[1], args);
+      if (typeof out !== "string") return { done: false, note: "Error: MCP call returned an unreadable result" };
+      return { done: false, note: out };
     } catch (e) {
       return { done: false, note: `Error: MCP call failed: ${String(e)}` };
     }
@@ -1125,8 +1231,16 @@ async function execToolBlockInner(
     if (!spawn) return { done: false, note: "Error: subagent spawn not available" };
     const role = task[1].trim();
     const sub = task[2].trim();
-    const out = await spawn(role, sub);
-    return { done: false, note: `Subagent ${role} result:\n${out}` };
+    try {
+      const out = await spawn(role, sub);
+      if (typeof out !== "string") return { done: false, note: `Error: subagent ${role} returned an unreadable result` };
+      return { done: false, note: `Subagent ${role} result:\n${out}` };
+    } catch (e) {
+      // Budget/check-unavailable breaches stop the run by name —
+      // they are not tool errors the model can route around.
+      if (e instanceof BudgetError || e instanceof CheckUnavailableError) throw e;
+      return { done: false, note: `Error: subagent ${role} failed: ${String(e)}` };
+    }
   }
   // P8 W1-M9: structured question to the user. Interactive surface
   // answers; headless auto-resolves by policy — never hangs.

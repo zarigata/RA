@@ -33,10 +33,65 @@ function boundSandboxEcho(v: unknown, label: string, cap = SANDBOX_RENDER_ID_MAX
   return s.length <= cap ? s : `${s.slice(0, cap)}… [${label} truncated in sandbox render: ${s.length} chars exceeds the ${cap}-char cap]`;
 }
 
+/* W1-m entry bounds (PROVISIONAL, 2026-12-23): dispatch entry
+ * raw-threw on junk shapes (null args TypeError, string args
+ * iterated char-wise, null cwd silently accepted, numeric cwd
+ * raw TypeError in path join, null config TypeError, hostile
+ * config getter raw throw, junk sandbox string spread char-wise,
+ * junk allow_credential_paths TypeError), accepted unbounded
+ * argv (100k --json), and NUL/newline cwd rendered whole. Caps
+ * mirror prior W1-m: argv 256 (exec command lines, cf. MOA/TOOL
+ * argv caps), echoes already bounded above. Huge string cwd
+ * keeps the pinned render-cap behaviour (data whole); junk
+ * cwd/config refuses by name, never silently falls back. */
+export const SANDBOX_ARGS_MAX = 256;
+const SANDBOX_LIST_MAX = 256;
+
 export async function sandboxCommand(args: string[], cwd: string, config: RaConfig) {
+  if (!Array.isArray(args)) throw new UsageError("sandbox arguments must be a list of strings (fix: pass the action and flags as separate arguments, e.g. ra sandbox status)");
+  if (args.length > SANDBOX_ARGS_MAX) throw new UsageError(`sandbox arguments: ${args.length} given, over the ${SANDBOX_ARGS_MAX}-argument cap; refused whole (fix: pass only the action, flags and command, e.g. ra sandbox exec -- <command>)`);
+  for (const arg of args) {
+    if (typeof arg !== "string") throw new UsageError("every sandbox argument must be a string (fix: pass the action, flags and command as plain text arguments)");
+  }
+  if (typeof cwd !== "string" || !cwd || cwd.includes("\x00") || cwd.includes("\n")) {
+    throw new UsageError("sandbox workspace must be a directory path (fix: run from inside the workspace directory)");
+  }
+  let sandboxOpt: unknown;
+  try {
+    sandboxOpt = config == null ? undefined : config.sandbox;
+  } catch {
+    throw new UsageError("sandbox config could not be read (fix: pass a plain config object, e.g. { sandbox: { mode: \"read-only\" } })");
+  }
+  if (config != null && (typeof config !== "object" || Array.isArray(config))) {
+    throw new UsageError("sandbox config must be an object (fix: pass the loaded ra.json config)");
+  }
+  if (sandboxOpt !== undefined && (sandboxOpt === null || typeof sandboxOpt !== "object" || Array.isArray(sandboxOpt))) {
+    throw new UsageError("sandbox config section must be an object (fix: set sandbox to an object in ra.json, e.g. { \"sandbox\": { \"mode\": \"read-only\" } })");
+  }
+  let settings: SandboxConfig;
+  try {
+    const raw = (sandboxOpt ?? {}) as SandboxConfig;
+    settings = { mode: raw.mode, network: raw.network, allow_unsandboxed: raw.allow_unsandboxed, hosts: raw.hosts, allow_credential_paths: raw.allow_credential_paths };
+  } catch {
+    throw new UsageError("sandbox config could not be read (fix: pass a plain config object, e.g. { sandbox: { mode: \"read-only\" } })");
+  }
+  if (settings.mode !== undefined && settings.mode !== "workspace-write" && settings.mode !== "read-only" && settings.mode !== "off") {
+    throw new UsageError("sandbox.mode must be workspace-write, read-only or off (fix: set sandbox.mode in ra.json to one of those)");
+  }
+  if (settings.network !== undefined && settings.network !== "deny" && settings.network !== "allow") {
+    throw new UsageError("sandbox.network must be deny or allow (fix: set sandbox.network in ra.json to deny or allow)");
+  }
+  if (settings.allow_unsandboxed !== undefined && typeof settings.allow_unsandboxed !== "boolean") {
+    throw new UsageError("sandbox.allow_unsandboxed must be true or false (fix: set it to a boolean in ra.json)");
+  }
+  for (const key of ["hosts", "allow_credential_paths"] as const) {
+    const list = settings[key];
+    if (list !== undefined && (!Array.isArray(list) || list.length > SANDBOX_LIST_MAX || list.some(v => typeof v !== "string"))) {
+      throw new UsageError(`sandbox.${key} must be a list of at most ${SANDBOX_LIST_MAX} strings (fix: set sandbox.${key} in ra.json to a list of plain strings)`);
+    }
+  }
   const [action = "status"] = args;
   if (action === "help") return { code: 0, data: { help: SANDBOX_HELP }, text: SANDBOX_HELP };
-  const settings: SandboxConfig = { ...config.sandbox };
   if (action === "status") {
     if (args.slice(1).some(a => a !== "--json")) throw new UsageError("unexpected sandbox status argument (fix: ra sandbox status [--json])");
     const data = { ...sandboxSettings({ cwd, sandbox: settings }), cwd, environment: "allowlist; private HOME and temporary directory", protected: ["credentials", "Git metadata", "agent policy", `installed ${BRAND.proseName} runtime`], credentialStores: { policy: "denied by default", masked: credentialMaskPaths({ cwd, allow: settings.allow_credential_paths }).map(m => m.path), allowCredentialPaths: settings.allow_credential_paths ?? [] } };
@@ -63,7 +118,14 @@ export async function sandboxCommand(args: string[], cwd: string, config: RaConf
     }
     else throw new UsageError(`unknown sandbox option: ${boundSandboxEcho(args[i], "option")} (fix: ra sandbox exec [--mode workspace-write|read-only|off] [--network deny|allow] -- <command>)`);
   }
-  const context = { cwd, sandbox: settings, signal: runSignal(), capabilities: resolveCapabilities({ ...config, sandbox: settings }) };
+  let capabilities;
+  try {
+    capabilities = resolveCapabilities({ ...(config ?? {}), sandbox: settings });
+  } catch (e) {
+    if (e instanceof UsageError) throw e;
+    throw new UsageError("sandbox config could not be read (fix: pass a plain config object, e.g. { sandbox: { mode: \"read-only\" } })");
+  }
+  const context = { cwd, sandbox: settings, signal: runSignal(), capabilities };
   const data = await runCommand(context, args.slice(separator + 1));
   const notes = commandTruncationNotes(data);
   return { code: data.code ?? 1, data, text: `[${boundSandboxEcho(data.sandbox, "sandbox")}]\n${data.stdout}${data.stderr ? `\nstderr:\n${data.stderr}` : ""}${notes.length ? `\n${notes.join("\n")}` : ""}` };

@@ -1,0 +1,36 @@
+W1-m commands/sandbox.ts dispatch entry null/hostile bounds
+2026-12-23 loop 2146Z, negative control at 91c2267 (probe)
+
+Pre-fix proven live:
+- null args: raw TypeError (destructure crash)
+- string args "status": iterated char-wise, unknown action 's'
+- null cwd: silently accepted (code 0, data cwd null)
+- numeric cwd: raw TypeError from path join
+- null config: raw TypeError; hostile sandbox getter: raw Error boom
+- junk sandbox "x": spread char-wise, silently accepted
+- junk allow_credential_paths "~/.ssh": raw TypeError (.some)
+- junk sandbox.mode 42: plain Error, not UsageError
+- 100k argv (status + --json x100k): accepted, unbounded
+- NUL/newline cwd: accepted, rendered whole
+- huge action 100k echo already bounded (1,616 chars, prior slice)
+
+Fix (mirrors commands/plugins.ts + teams.ts W1-m):
+- args must be array of <=256 strings (SANDBOX_ARGS_MAX; exec
+  command lines, cf. MOA/TOOL argv caps), else UsageError naming
+  the fix; at-cap argv still parses
+- cwd: non-string / empty / NUL / newline refuses by name;
+  huge string cwd keeps pinned render-cap (data whole)
+- config read once; hostile getter -> UsageError; null config =
+  omitted; non-object config/sandbox section refuses by name
+- sandbox fields validated: mode/network enums,
+  allow_unsandboxed boolean, hosts/allow_credential_paths
+  lists of <=256 strings; junk refuses by name
+- exactly-cap (512) and normal dispatch byte-identical
+
+Tests: +6 ra/tests/commands-sandbox-entry-bounds.test.ts,
+registered scripts/offline-tests.txt (548 files);
+scoped+neighbours 35/0 across 4 files.
+Logic-only, no UI change, no screenshots.
+Residual: next W1-m delegate entry-bounds audit surface
+(list-imported/verify manifest-row renders unbounded);
+CONFIG_FILE_MAX_BYTES director-gated, untouched.

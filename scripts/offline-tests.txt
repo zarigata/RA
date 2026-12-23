@@ -545,3 +545,4 @@ ra/tests/swarm-load-entry-bounds.test.ts
 ra/tests/commands-teams-entry-bounds.test.ts
 ra/tests/agents-catalog-hint-search-category-naming.test.ts
 ra/tests/commands-plugins-entry-bounds.test.ts
+ra/tests/commands-sandbox-entry-bounds.test.ts

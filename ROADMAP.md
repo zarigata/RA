@@ -6476,6 +6476,53 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     verify manifest-row renders unbounded);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m commands/sandbox.ts dispatch
+    entry null/hostile bounds (2026-12-23
+    loop 2146Z):** pre-fix proven live at
+    91c2267: null args raw TypeError,
+    string args iterated char-wise, null
+    cwd silently accepted, numeric cwd raw
+    TypeError, null config TypeError,
+    hostile config getter raw throw, junk
+    sandbox string spread char-wise, junk
+    allow_credential_paths TypeError, 100k
+    argv accepted, NUL/newline cwd whole
+    (huge action echo already bounded
+    1,616). Fix mirroring commands/
+    plugins.ts: args array of <=256 strings
+    (SANDBOX_ARGS_MAX, exec command lines),
+    junk cwd (non-string/empty/NUL/newline)
+    refuses by name, huge string cwd keeps
+    pinned render-cap, config read once
+    (hostile getter refuses by name, null =
+    omitted), junk config/sandbox section
+    and fields (mode/network enums,
+    allow_unsandboxed boolean, hosts/
+    allow_credential_paths <=256 strings)
+    refuse by name, exactly-cap/normal
+    byte-identical. Proof: +6 tests
+    ra/tests/commands-sandbox-entry-
+    bounds.test.ts registered offline (548
+    files), scoped+neighbours 35/0 across
+    4 files; measured proof
+    `docs/assets/w1m-commands-sandbox-
+    entry-bounds.txt`; brand inventory
+    regenerated. Full offline temp-HOME
+    2 chunks: ra 6606 pass / 2 skip / 4
+    fail across 551 files — 2 pack-
+    inventory temp-HOME env + 1 stale brand
+    inventory + 1 contention timeout;
+    failing files re-run scoped post-regen
+    real-HOME 24/0, so no defect remains
+    but a clean full-list green is NOT
+    claimed; anubis 524/5skip/0 across 53
+    files. Logic-only, no UI change, no
+    screenshots. Residual: next W1-m
+    delegate entry-bounds audit surface
+    (list-imported/verify manifest-row
+    renders unbounded);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

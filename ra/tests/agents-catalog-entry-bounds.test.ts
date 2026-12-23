@@ -14,7 +14,7 @@
 // capped. Normal behaviour identical. No paid runs.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -106,6 +106,35 @@ describe("agents/catalog entry bounds", () => {
     const evil = entry({ role: { toString() { throw new Error("boom"); } } });
     expect(() => searchAgentCatalog([evil], "scout")).not.toThrow();
     expect(() => renderAgentCatalogHint([evil])).not.toThrow();
+  });
+
+  test("parse-cap truncation is named in catalog render, never silent", () => {
+    // Regression (2026-12-23): entry slice capped description at
+    // parse, so formatCatalog's render bound saw exactly-cap text
+    // and truncation went unnamed (agent-profile-prose fail).
+    const huge = parseAgentFrontmatter(
+      `---\ndescription: ${"x".repeat(100_000)}\ncategory: ${"y".repeat(100_000)}\n---\nbody`);
+    expect(huge.description.length).toBe(CATALOG_DESCRIPTION_MAX_CHARS);
+    expect(huge.descriptionTruncatedFrom).toBe(100_000);
+    expect(huge.categoryTruncatedFrom).toBe(100_000);
+    const exact = parseAgentFrontmatter(
+      `---\ndescription: ${"x".repeat(CATALOG_DESCRIPTION_MAX_CHARS)}\ncategory: ${"y".repeat(CATALOG_CATEGORY_MAX_CHARS)}\n---\nbody`);
+    expect(exact.descriptionTruncatedFrom).toBeUndefined();
+    expect(exact.categoryTruncatedFrom).toBeUndefined();
+    const dir = mkdtempSync(join(tmpdir(), "ra-catalog-"));
+    try {
+      mkdirSync(join(dir, ".ra", "agents"), { recursive: true });
+      writeFileSync(join(dir, ".ra", "agents", "huge.md"),
+        `---\ndescription: ${"x".repeat(100_000)}\ncategory: ${"y".repeat(100_000)}\nmode: subagent\n---\nbody\n`);
+      refreshCatalog();
+      const out = formatCatalog(dir, {});
+      expect(out).toContain("x".repeat(2_048) +
+        "… [description truncated in catalog render: 100000 chars exceeds the 2048-char cap]");
+      expect(out).toContain("y".repeat(512) +
+        "… [category truncated in catalog render: 100000 chars exceeds the 512-char cap]");
+      expect(out).not.toContain("x".repeat(2_049));
+      expect(out).not.toContain("y".repeat(513));
+    } finally { refreshCatalog(); rmSync(dir, { recursive: true, force: true }); }
   });
 
   test("normal catalog surface unchanged", () => {

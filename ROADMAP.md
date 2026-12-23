@@ -6307,6 +6307,49 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: commands/teams.ts dispatch
     entry audit; CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m catalog parse-cap truncation
+    named (2026-12-23 loop 1946Z):** fixed
+    the pre-existing full-suite sole fail
+    (agent-profile-prose hostile-prose).
+    Root cause: 855365d capped frontmatter
+    description/category at parse
+    (2048/512), so formatCatalog's render
+    bound saw exactly-cap text and a
+    100,000-char description rendered with
+    NO truncation marker — silent
+    truncation. Fix: parse retains
+    descriptionTruncatedFrom /
+    categoryTruncatedFrom (only when over
+    cap, normal shape unchanged), catalog
+    carries them, render names truncation
+    with original length; stored fields
+    stay capped. Proof: +1 regression test
+    ra/tests/agents-catalog-entry-
+    bounds.test.ts (already registered
+    offline), negative control pre-fix
+    6 pass / 1 fail, prose test pre-fix
+    4/1; post-fix scoped 12/0 across both
+    files, catalog neighbours 56/0 across
+    6 files; brand inventory regenerated.
+    Measured proof
+    `docs/assets/w1m-catalog-parse-
+    truncation-named.txt`. Full offline
+    list: ra 6066 pass / 5 fail across 496
+    files — 4 were 5s timeouts under
+    cross-crew CPU contention + 1 stale
+    brand inventory; all 5 files re-run
+    scoped post-regen 57/0 across 7 files
+    (incl. prose + entry-bounds), so no
+    defect remains but a clean full-list
+    green is NOT claimed this iteration;
+    anubis 515 pass / 2 skip / 0 fail
+    across 51 files. Logic-only, no UI
+    change, no screenshots. Residual:
+    commands/teams.ts dispatch entry
+    audit; hint/search category naming
+    for parse-capped categories;
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

@@ -28,6 +28,11 @@ export interface CatalogEntry {
   role: string;
   category: string;
   description: string;
+  /** Original frontmatter length when the parse cap truncated the
+   *  field (2026-12-23): render bounds name the truncation instead
+   *  of the parse slice silently swallowing it. Absent = whole. */
+  descriptionTruncatedFrom?: number;
+  categoryTruncatedFrom?: number;
   mode: AgentMode;
   scope: AgentScope;
   path: string;
@@ -36,6 +41,8 @@ export interface CatalogEntry {
 export interface ParsedFrontmatter {
   description: string;
   category?: string;
+  descriptionTruncatedFrom?: number;
+  categoryTruncatedFrom?: number;
   mode: AgentMode;
 }
 
@@ -86,14 +93,22 @@ export function parseAgentFrontmatter(raw: string): ParsedFrontmatter {
   const fm = raw.slice(0, AGENT_FILE_MAX_BYTES).match(/^---\r?\n([\s\S]*?)\r?\n---/); // \r?\n: CRLF files (Wave 3a)
   if (!fm) return { description: "", mode: "subagent" };
   const body = fm[1];
-  const desc = (body.match(/^description:[ \t]*(.+)$/m)?.[1]?.trim() ?? "").slice(0, CATALOG_DESCRIPTION_MAX_CHARS);
-  const category = body.match(/^category:[ \t]*(.+)$/m)?.[1]?.trim().slice(0, CATALOG_CATEGORY_MAX_CHARS);
+  const rawDesc = body.match(/^description:[ \t]*(.+)$/m)?.[1]?.trim() ?? "";
+  const desc = rawDesc.slice(0, CATALOG_DESCRIPTION_MAX_CHARS);
+  const rawCategory = body.match(/^category:[ \t]*(.+)$/m)?.[1]?.trim();
+  const category = rawCategory?.slice(0, CATALOG_CATEGORY_MAX_CHARS);
   const rawMode = body.match(/^mode:[ \t]*(\w+)$/m)?.[1]?.trim().toLowerCase();
   const mode: AgentMode =
     rawMode === "primary" || rawMode === "hidden" || rawMode === "all" || rawMode === "subagent"
       ? (rawMode as AgentMode)
       : "subagent";
-  return { description: desc, category, mode };
+  return {
+    description: desc, category, mode,
+    ...(rawDesc.length > CATALOG_DESCRIPTION_MAX_CHARS
+      ? { descriptionTruncatedFrom: rawDesc.length } : {}),
+    ...(rawCategory !== undefined && rawCategory.length > CATALOG_CATEGORY_MAX_CHARS
+      ? { categoryTruncatedFrom: rawCategory.length } : {}),
+  };
 }
 
 /** Resolve the winning file for a role across scopes (project > user > builtin). */
@@ -144,6 +159,10 @@ export function listCatalog(cwd = process.cwd()): CatalogEntry[] {
         role,
         category: parsed.category ?? (scope === "builtin" ? "core" : "custom"),
         description: parsed.description,
+        ...(parsed.descriptionTruncatedFrom !== undefined
+          ? { descriptionTruncatedFrom: parsed.descriptionTruncatedFrom } : {}),
+        ...(parsed.categoryTruncatedFrom !== undefined
+          ? { categoryTruncatedFrom: parsed.categoryTruncatedFrom } : {}),
         mode: parsed.mode,
         scope,
         path,
@@ -325,10 +344,15 @@ export const CATALOG_RENDER_CATEGORY_MAX_CHARS = 512;
 export const CATALOG_RENDER_DESCRIPTION_MAX_CHARS = 2_048;
 export const CATALOG_RENDER_ROWS_MAX = 1_000;
 const CATALOG_RENDER_TRUNCATED_RE = /… \[(?:category|description|role) truncated in catalog render: \d+ chars exceeds the \d+-char cap\]$/;
-function boundCatalogRenderCell(text: string, cap: number, label: "category" | "description" | "role"): string {
+function boundCatalogRenderCell(text: string, cap: number, label: "category" | "description" | "role", truncatedFrom?: number): string {
   if (typeof text !== "string") return typeof text === "number" || typeof text === "boolean" ? String(text) : "";
-  if (text.length <= cap || CATALOG_RENDER_TRUNCATED_RE.test(text)) return text;
-  return `${text.slice(0, cap)}… [${label} truncated in catalog render: ${text.length} chars exceeds the ${cap}-char cap]`;
+  if (CATALOG_RENDER_TRUNCATED_RE.test(text)) return text;
+  // Parse-capped fields arrive exactly at cap; the retained original
+  // length lets the render still name the truncation (2026-12-23).
+  const original = typeof truncatedFrom === "number" && Number.isFinite(truncatedFrom)
+    ? Math.max(Math.floor(truncatedFrom), text.length) : text.length;
+  if (original <= cap) return text;
+  return `${text.slice(0, cap)}… [${label} truncated in catalog render: ${original} chars exceeds the ${cap}-char cap]`;
 }
 
 /** Human-readable grouped listing for `ra agents` and the /agents command. */
@@ -346,10 +370,11 @@ export function formatCatalog(cwd = process.cwd(), env: Record<string, string | 
     if (shown >= CATALOG_RENDER_ROWS_MAX) break;
     const window = list.slice(0, CATALOG_RENDER_ROWS_MAX - shown);
     shown += window.length;
-    out.push("", `${boundCatalogRenderCell(category, CATALOG_RENDER_CATEGORY_MAX_CHARS, "category")} (${list.length})`);
+    const categoryFrom = Math.max(0, ...list.map((e) => e.categoryTruncatedFrom ?? 0)) || undefined;
+    out.push("", `${boundCatalogRenderCell(category, CATALOG_RENDER_CATEGORY_MAX_CHARS, "category", categoryFrom)} (${list.length})`);
     for (const e of window) {
       const scope = e.scope === "builtin" ? "" : ` · ${e.scope}`;
-      out.push(`  ${boundCatalogRenderCell(roleDisplayName(e.role, env), CATALOG_RENDER_CATEGORY_MAX_CHARS, "role")}${scope} — ${boundCatalogRenderCell(e.description, CATALOG_RENDER_DESCRIPTION_MAX_CHARS, "description")}`);
+      out.push(`  ${boundCatalogRenderCell(roleDisplayName(e.role, env), CATALOG_RENDER_CATEGORY_MAX_CHARS, "role")}${scope} — ${boundCatalogRenderCell(e.description, CATALOG_RENDER_DESCRIPTION_MAX_CHARS, "description", e.descriptionTruncatedFrom)}`);
     }
   }
   const omitted = entries.length - shown;

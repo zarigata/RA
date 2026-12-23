@@ -1,0 +1,29 @@
+W1-m catalog parse-cap truncation named — measured proof
+2026-12-23 loop iteration 1946Z (logic-only, no UI change, no screenshots)
+No paid model runs.
+
+Defect (pre-existing full-suite sole fail, agent-profile-prose-feverbug
+hostile-prose, proven at clean 32f389e and reproduced at HEAD 1bc9c83:
+scoped 4 pass / 1 fail):
+  Root cause: 855365d (agents/catalog entry bounds) capped frontmatter
+  description/category at parse (2048/512). formatCatalog's render
+  bound then saw exactly-cap text and returned it whole, so a
+  100,000-char description rendered as 2,048 x's with NO truncation
+  marker — silent truncation, violating the named-truncation law the
+  2026-12-21 render bounds established. Category same class.
+  Negative control: new regression test pre-fix 6 pass / 1 fail
+  (descriptionTruncatedFrom undefined).
+
+Fix: parseAgentFrontmatter retains descriptionTruncatedFrom /
+categoryTruncatedFrom (original length, only when over cap; normal
+shape unchanged), listCatalog carries them on CatalogEntry,
+formatCatalog's boundCatalogRenderCell names the truncation with the
+original length. Stored fields stay capped (memory bound intact);
+exactly-cap fields carry no marker; already-marked text un-re-truncated.
+
+Post-fix scoped: agents-catalog-entry-bounds + agent-profile-prose-
+feverbug 12 pass / 0 fail; catalog neighbours 56 pass / 0 fail across
+6 files. Full offline numbers in ROADMAP tick for this slice.
+Residual: hint/search category naming for parse-capped categories;
+commands/teams.ts dispatch entry audit; CONFIG_FILE_MAX_BYTES
+director-gated.

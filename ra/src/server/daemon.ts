@@ -930,17 +930,75 @@ export function sanitizeShutdownReason(reason: string | undefined): string {
   return clean || "shutdown";
 }
 
+/** Ceiling for an injected body-read deadline: past this the
+ *  slowloris guard is effectively off, so it clamps instead of
+ *  applying. PROVISIONAL. */
+export const REQUEST_BODY_READ_TIMEOUT_CEILING_MS = 60_000;
+
+/** Resolve an injected body-read deadline: invalid values fall
+ *  back to the default, oversized clamp (same pattern as the
+ *  handler deadline). */
+export function resolveBodyReadTimeoutMs(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return REQUEST_BODY_READ_TIMEOUT_MS;
+  return Math.min(Math.floor(value), REQUEST_BODY_READ_TIMEOUT_CEILING_MS);
+}
+
+/** A usable TCP port: integer 0-65535 (0 = ephemeral, tests).
+ *  Digit strings apply (env/CLI parity); anything else is
+ *  unusable and the caller falls back — never a raw Bun.serve
+ *  RangeError after managers/intervals already started. */
+export function resolveDaemonPort(value: unknown, envValue?: string): number {
+  const usable = (v: unknown): number | null => {
+    const n = typeof v === "string" && /^\d{1,5}$/.test(v.trim()) ? Number(v.trim()) : v;
+    return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 65535 ? n : null;
+  };
+  return usable(value) ?? usable(envValue) ?? DEFAULT_PORT;
+}
+
+/** A usable bind host: short printable label (hostname/IP, incl.
+ *  `::`), no whitespace/control. Anything else falls back to
+ *  the env host, then loopback — fail closed, never widen:
+ *  empty host previously bound Bun's `localhost` default and a
+ *  huge host echoed unbounded into a raw DNS error. */
+export function resolveDaemonHost(value: unknown, envValue?: string): string {
+  const usable = (v: unknown): string | null => {
+    if (typeof v !== "string") return null;
+    const h = v.trim();
+    return h.length >= 1 && h.length <= 253 && !/[\s\x00-\x1f\x7f]/.test(h) ? h : null;
+  };
+  return usable(value) ?? usable(envValue) ?? DEFAULT_HOST;
+}
+
+const DAEMON_OPTION_KEYS = [
+  "port", "host", "token", "cwd", "bodyReadTimeoutMs", "maxSseSubscribers",
+  "maxSseQueuedBytes", "authFailureLimit", "authFailureWindowMs",
+  "handlerTimeoutMs", "maxInFlightRequests", "shutdownDrainMs",
+] as const;
+
+/** Snapshot caller options once (W1-m): null/junk opts and
+ *  throwing getters drop to defaults instead of crashing raw;
+ *  each known field is read exactly once. */
+export function snapshotDaemonOptions(opts: unknown): DaemonOptions {
+  const out: Record<string, unknown> = {};
+  if (!opts || typeof opts !== "object") return out as DaemonOptions;
+  for (const key of DAEMON_OPTION_KEYS) {
+    try { out[key] = (opts as Record<string, unknown>)[key]; } catch { /* unreadable drops */ }
+  }
+  return out as DaemonOptions;
+}
+
 /** Start the daemon HTTP server. Returns the server handle (with `raAuth`). */
 export function startDaemon(opts: DaemonOptions = {}) {
-  const envPort = process.env.RA_DAEMON_PORT ? Number(process.env.RA_DAEMON_PORT) : NaN;
-  const port = opts.port ?? (Number.isFinite(envPort) && envPort > 0 ? envPort : DEFAULT_PORT);
-  const host = opts.host ?? process.env.RA_DAEMON_HOST ?? DEFAULT_HOST;
-  const cwd = opts.cwd ?? process.cwd();
-  const bodyReadTimeoutMs =
-    opts.bodyReadTimeoutMs !== undefined && Number.isFinite(opts.bodyReadTimeoutMs) && opts.bodyReadTimeoutMs > 0
-      ? opts.bodyReadTimeoutMs
-      : REQUEST_BODY_READ_TIMEOUT_MS;
-  const auth: ResolvedAuth = resolveAuth(host, opts.token);
+  const snap = snapshotDaemonOptions(opts);
+  const port = resolveDaemonPort(snap.port, process.env.RA_DAEMON_PORT);
+  const host = resolveDaemonHost(snap.host, process.env.RA_DAEMON_HOST);
+  const cwd = typeof snap.cwd === "string" && snap.cwd.trim() ? snap.cwd : process.cwd();
+  const bodyReadTimeoutMs = resolveBodyReadTimeoutMs(snap.bodyReadTimeoutMs);
+  // A non-string/empty token is no token: resolveAuth then uses
+  // env/persisted/minted (non-loopback stays enforced); a junk
+  // token previously "enforced" with an unmatchable value.
+  const token = typeof snap.token === "string" && snap.token ? snap.token : undefined;
+  const auth: ResolvedAuth = resolveAuth(host, token);
 
   const startedAt = Date.now();
   const treeStore = new AgentTreeStore();
@@ -958,13 +1016,13 @@ export function startDaemon(opts: DaemonOptions = {}) {
     // personal-secret env dropped. Loopback stays a local run.
     sharedSurface: auth.enforced,
   });
-  const sseHub = new SseHub(opts.maxSseSubscribers, opts.maxSseQueuedBytes);
-  const authFailures = new AuthFailureLimiter(opts.authFailureLimit, opts.authFailureWindowMs);
+  const sseHub = new SseHub(snap.maxSseSubscribers, snap.maxSseQueuedBytes);
+  const authFailures = new AuthFailureLimiter(snap.authFailureLimit, snap.authFailureWindowMs);
   // Secret-free refusal audit (auth.ts): wrong-token / rate-limited /
   // drive-by, bounded ring + totals since daemon start.
   const authAudit = new AuthAuditLog();
-  const inFlight = new InFlightRequestLimiter(opts.maxInFlightRequests);
-  const shutdownDrainMs = resolveShutdownDrainMs(opts.shutdownDrainMs);
+  const inFlight = new InFlightRequestLimiter(snap.maxInFlightRequests);
+  const shutdownDrainMs = resolveShutdownDrainMs(snap.shutdownDrainMs);
   let shuttingDown = false;
 
   function broadcastState(): void {
@@ -1477,7 +1535,7 @@ export function startDaemon(opts: DaemonOptions = {}) {
     return json({ error: "not found" }, 404);
   }
 
-  const handlerTimeoutMs = resolveHandlerTimeoutMs(opts.handlerTimeoutMs);
+  const handlerTimeoutMs = resolveHandlerTimeoutMs(snap.handlerTimeoutMs);
   const server = Bun.serve({
     port,
     hostname: host,

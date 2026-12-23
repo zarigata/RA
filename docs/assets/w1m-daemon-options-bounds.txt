@@ -1,0 +1,17 @@
+W1-m daemon wiring / startDaemon options bounds — measured 2026-12-23T08:17-08:21Z
+Probe (live, pre-fix): null opts TypeError; throwing port getter raw;
+port NaN/-5/999999/8799.7 raw Bun.serve RangeError; host 12345 TypeError
+(host.trim); host "" bound localhost; host 100k chars raw ENOTFOUND echo;
+cwd 42/"" accepted into Board managers; token 123 loopback "enforced"
+unmatchable; token "" non-loopback enforced via persisted/minted (safe).
+Post-fix same probe: all start, junk port/host -> 8080/127.0.0.1,
+port "8799" still applies, empty host -> 127.0.0.1 (never widen).
+Tests: +6 ra/tests/daemon-options-bounds.test.ts (521 offline files);
+neighbours 62 pass/1 fail (daemon listSessions 5s timeout under
+contention; solo re-run daemon.test.ts 7/0) -> effective 63/0, 7 files;
+anubis 524 pass/5 skip/0 (53 files); brand regen no diff.
+Full ra offline list not re-run (clock; prior partial stands, re-run
+owed quiet box); no full-list green claimed. No visible surface, no
+screenshots. Residual: next W1-m audit surface (remaining server entry
+deps: remote.ts client / auth.ts entry); CONFIG_FILE_MAX_BYTES
+director-gated.

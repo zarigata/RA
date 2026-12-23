@@ -64,11 +64,68 @@ export type UiSettingsOutcome =
 
 const MAX_CONFIG_BYTES = 1_000_000;
 
-function selectedCandidate(deps: UiSettingsDeps) {
-  const env = deps.env ?? (process.env as Record<string, string | undefined>);
+// W1-m (2026-12-23): delegate core read deps/env/body shapes
+// directly — null deps, throwing deps/env/body getters and
+// wrong-type root/cwd/home crashed raw, non-string env values were
+// misreported as the deciding layer, and unknown-setting echoes
+// were unbounded (all proven live). PROVISIONAL deny/default:
+// snapshot once, unreadable fields drop, present-but-unusable dirs
+// fail closed as config_unreadable (never fall through to the real
+// config), body snapshot refuses by name, echoes capped. Normal
+// behaviour identical.
+const UNREADABLE = Symbol("unreadable");
+const snapField = (o: unknown, k: string): unknown => {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return UNREADABLE; }
+};
+const validDir = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : undefined;
+const ENV_PATH_KEYS = ["RA_CONFIG", "XDG_CONFIG_HOME"] as const;
+const ENV_FLAG_KEYS = ["RA_EGYPTIAN", "RA_SPLASH", "RA_NO_SPLASH"] as const;
+
+interface SnapDeps {
+  env: Record<string, string | undefined>;
+  cwd?: string;
+  home?: string;
+  root?: string;
+  /** A dir field was present but unusable: fail closed. */
+  badDir: boolean;
+}
+
+function snapshotDeps(deps: unknown): SnapDeps {
+  const rawEnv = snapField(deps, "env");
+  const envSrc: unknown = rawEnv === undefined || rawEnv === null || rawEnv === UNREADABLE
+    ? process.env
+    : rawEnv;
+  const env: Record<string, string | undefined> = {};
+  for (const k of ENV_PATH_KEYS) {
+    const v = validDir(snapField(envSrc, k));
+    if (v !== undefined) env[k] = v;
+  }
+  for (const k of ENV_FLAG_KEYS) {
+    const v = snapField(envSrc, k);
+    if (typeof v === "string" && v.length <= 64) env[k] = v;
+  }
+  const dir = (k: string): { v?: string; bad: boolean } => {
+    const raw = snapField(deps, k);
+    if (raw === undefined) return { bad: false };
+    const v = validDir(raw);
+    return v === undefined ? { bad: true } : { v, bad: false };
+  };
+  const root = dir("root"), cwd = dir("cwd"), home = dir("home");
   return {
     env,
-    selected: configCandidates(deps.root ?? RA_HOME, env, {
+    ...(root.v ? { root: root.v } : {}),
+    ...(cwd.v ? { cwd: cwd.v } : {}),
+    ...(home.v ? { home: home.v } : {}),
+    badDir: root.bad || cwd.bad || home.bad,
+  };
+}
+
+function selectedCandidate(deps: SnapDeps) {
+  return {
+    env: deps.env,
+    selected: configCandidates(deps.root ?? RA_HOME, deps.env, {
       cwd: deps.cwd ?? process.cwd(),
       ...(deps.home ? { home: deps.home } : {}),
     }).find((c) => c.selected)!,
@@ -76,7 +133,7 @@ function selectedCandidate(deps: UiSettingsDeps) {
 }
 
 /** Parse the selected config when it is the user's own; never throws. */
-function readOwnConfig(deps: UiSettingsDeps): {
+function readOwnConfig(deps: SnapDeps): {
   env: Record<string, string | undefined>;
   path: string;
   source: string;
@@ -84,6 +141,9 @@ function readOwnConfig(deps: UiSettingsDeps): {
   data: Record<string, unknown> | null;
   problem: string | null;
 } {
+  if (deps.badDir) {
+    return { env: deps.env, path: "", source: "root", exists: false, data: null, problem: "config_unreadable" };
+  }
   const { env, selected } = selectedCandidate(deps);
   const base = { env, path: selected.path, source: selected.source, exists: selected.exists };
   if (!selected.exists) return { ...base, data: null, problem: "config_missing" };
@@ -110,7 +170,7 @@ const REASON_PLAIN: Record<string, string> = {
 };
 
 export function readUiSettings(deps: UiSettingsDeps = {}): UiSettingsState {
-  const { env, path, exists, data, problem } = readOwnConfig(deps);
+  const { env, path, exists, data, problem } = readOwnConfig(snapshotDeps(deps));
   const optIns: UiOptInConfig = data ? uiOptInsFromConfigData(data) : {};
   const envSet = (v: string | undefined) => v !== undefined && v !== "";
   const egyptian: UiSettingState = {
@@ -152,11 +212,21 @@ export function writeUiSettings(body: unknown, deps: UiSettingsDeps = {}): UiSet
     return refuse(400, "invalid_body", "ui-settings body must be an object { egyptian?, splash? }",
       `${BRAND.proseName} could not read that switch change, so nothing was saved.`);
   }
-  const rec = body as Record<string, unknown>;
-  const keys = Object.keys(rec);
+  let rec: Record<string, unknown>;
+  let keys: string[];
+  try {
+    keys = Object.keys(body as Record<string, unknown>);
+    rec = {};
+    for (const k of keys) rec[k] = (body as Record<string, unknown>)[k];
+  } catch {
+    return refuse(400, "invalid_body", "ui-settings body was not readable",
+      `${BRAND.proseName} could not read that switch change, so nothing was saved.`);
+  }
   const unknown = keys.filter((k) => k !== "egyptian" && k !== "splash");
   if (unknown.length) {
-    return refuse(400, "unknown_setting", `unknown ui setting(s): ${unknown.join(", ")} (only egyptian, splash)`,
+    const shown = unknown.slice(0, 8).map((k) => k.slice(0, 40)).join(", ");
+    const more = unknown.length > 8 ? `, +${unknown.length - 8} more` : "";
+    return refuse(400, "unknown_setting", `unknown ui setting(s): ${shown}${more} (only egyptian, splash)`,
       `That switch does not exist here, so nothing was saved.`);
   }
   if (!keys.length) {
@@ -169,7 +239,8 @@ export function writeUiSettings(body: unknown, deps: UiSettingsDeps = {}): UiSet
         `That switch only takes on or off, so nothing was saved.`);
     }
   }
-  const { path, data, problem } = readOwnConfig(deps);
+  const snap = snapshotDeps(deps);
+  const { path, data, problem } = readOwnConfig(snap);
   if (problem || !data) {
     const p = problem ?? "config_unreadable";
     return refuse(409, p, `cannot write ui settings: ${p} (${path})`, REASON_PLAIN[p]!);
@@ -194,5 +265,5 @@ export function writeUiSettings(body: unknown, deps: UiSettingsDeps = {}): UiSet
     return refuse(500, "config_write_failed", `could not write ${path}: ${e instanceof Error ? e.message : String(e)}`,
       `${BRAND.proseName} could not save that switch. Nothing else was changed — try again.`);
   }
-  return { ok: true, state: readUiSettings(deps) };
+  return { ok: true, state: readUiSettings(snap) };
 }

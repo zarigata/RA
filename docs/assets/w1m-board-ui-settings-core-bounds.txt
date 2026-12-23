@@ -1,0 +1,44 @@
+W1-m board-ui-settings delegate core bounds — 2026-12-23 loop 0716Z
+Offline/recorded only; no paid model runs. No visible surface, no screenshots.
+
+Proven live pre-fix (probe, temp config only):
+- readUiSettings/writeUiSettings: null deps crashed raw
+  (deps.env), throwing deps.env getter crashed raw, wrong-type
+  root/cwd/home (number/object) crashed raw in path join.
+- Throwing env getter (RA_EGYPTIAN) crashed raw; non-string env
+  value (number/object) misreported source "env" with
+  effective false, overriding config on garbage.
+- writeUiSettings: throwing body getter and throwing Proxy
+  ownKeys crashed raw; unknown-setting echo unbounded
+  (100k keys / 100k-char name echoed whole in message).
+- __proto__ body key already refused, no pollution (pinned).
+
+Fix (PROVISIONAL deny/default, normal behaviour identical):
+- snapshotDeps: deps/env snapshotted once via guarded field reads;
+  env reduced to known keys (RA_CONFIG/XDG_CONFIG_HOME paths
+  <=4096 no NUL, RA_EGYPTIAN/RA_SPLASH/RA_NO_SPLASH strings
+  <=64), unreadable/non-string fields drop so config decides;
+  null/unreadable env falls back to process.env snapshot as before.
+- Present-but-unusable root/cwd/home (wrong type, empty, >4096,
+  NUL) fails closed as config_unreadable — never falls through
+  to the real config; write refuses 409, file untouched.
+- Body keys+values snapshotted in try/catch; unreadable body
+  refuses 400 invalid_body by name; unknown-setting echo capped
+  (8 names x 40 chars + count).
+
+Proof:
+- +5 tests ra/tests/board-ui-settings-core-bounds.test.ts
+  registered in scripts/offline-tests.txt; with neighbour
+  board-ui-settings.test.ts 22 pass/0 fail (neighbour solo 17/0
+  after one 5s timeout-class flake).
+- anubis tests/ 524 pass/5 skip/0 fail (53 files).
+- Full ra offline list (519 files) NOT completed: 540s cap,
+  5,714 pass lines, 2 fails — session listSessions 5s timeout
+  (solo rerun 6/0 cleared) and brand-inventory drift (regen,
+  brand suite 12/0). No full-list green claimed; re-run owed
+  on a quiet box.
+- Brand inventory regenerated (docs/FEVERBUG-BRAND-INVENTORY.md).
+
+Residual: next W1-m audit surface (web.ts board API handler
+delegate deps); full ra offline list re-run owed quiet box;
+CONFIG_FILE_MAX_BYTES director-gated.

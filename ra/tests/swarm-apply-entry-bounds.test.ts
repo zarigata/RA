@@ -107,7 +107,9 @@ describe("swarm worktree/apply entry bounds", () => {
     tamper((man) => { man.integrationWorktree = repo; man.integrationBranch = integrationBranch; });
     expect(() => applySwarm(repo, m.id)).toThrow(/integration/i);
     tamper((man) => { man.integrationWorktree = 42; });
-    expect(() => applySwarm(repo, m.id)).toThrow(/integration/i);
+    // Non-string integrationWorktree now refuses in readManifest shape
+    // validation (W1-m swarm load), before apply's integration check.
+    expect(() => applySwarm(repo, m.id)).toThrow(/Invalid swarm manifest|integration/i);
     tamper((man) => { man.integrationWorktree = huge; });
     expect(() => applySwarm(repo, m.id)).toThrow(/integration/i);
     // Nothing was created or merged by any refused apply.

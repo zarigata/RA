@@ -6260,6 +6260,53 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: loadSwarm/listSwarms entry
     audit; CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m swarm.ts loadSwarm/listSwarms
+    entry null/hostile bounds (2026-12-23
+    loop 1916Z):** pre-fix proven live at
+    32f389e: null/42 cwd raw TypeError, empty
+    cwd silently resolved to the process repo
+    (another project's swarms), 5M cwd
+    ENAMETOOLONG echoed whole, NUL cwd raw
+    TypeError, null manifest raw TypeError,
+    junk-field manifest (tasks non-array,
+    results [null], created string, status/
+    concurrency junk) accepted — one such
+    file threw inside Board readSwarms and
+    dropped the whole swarm section, string
+    created NaN'd list ordering; scanMax
+    1e12 defeated the scan cap. Fix
+    (PROVISIONAL named refusal mirroring
+    prior W1-m): cwd via swarmPathArg before
+    discovery; manifest shape validated
+    whole on read (writer shape: finite
+    created, status enum, concurrency 1-16,
+    tasks/results 1-16 typed records) so
+    list skips junk per-manifest and load
+    refuses by name; finite scanMax clamps
+    to SWARM_DIR_SCAN_MAX, NaN/negative/
+    Infinity fail-closed as pinned. Two
+    neighbour fixtures updated to the
+    earlier refusal (apply integrationWorktree
+    message; workflow minimal manifest to
+    full writer shape). Proof: +6 tests
+    ra/tests/swarm-load-entry-bounds.test.ts
+    registered offline (544 files), negative
+    control pre-fix 1 pass / 5 fail;
+    scoped+swarm neighbours 53/0 across 8
+    files, teams/team/drift/brand 59 with
+    only brand-inventory stale (regenerated);
+    measured proof
+    `docs/assets/w1m-swarm-load-entry-
+    bounds.txt`. Full offline: ra 6584 pass / 2 skip /
+    1 fail across 547 files (sole fail
+    agent-profile-prose hostile-prose,
+    proven pre-existing at clean HEAD
+    32f389e, unrelated); anubis 524/5skip/0
+    across 53 files.
+    Logic-only, no UI change, no screenshots.
+    Residual: commands/teams.ts dispatch
+    entry audit; CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

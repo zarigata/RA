@@ -176,24 +176,67 @@ function save(manifest: SwarmManifest): void {
   writeFileSync(path + ".tmp", redact(JSON.stringify(manifest, null, 2)).text + "\n", "utf-8");
   renameSync(path + ".tmp", path);
 }
+/** PROVISIONAL entry bounds (W1-m swarm load, 2026-12-23): junk
+ *  cwd previously raw-threw TypeError/ENAMETOOLONG (huge path echoed
+ *  whole) or, when empty, silently resolved to the process repo and
+ *  read another project's swarms; a null manifest raw-threw, and a
+ *  junk-field manifest (tasks non-array, results [null], created a
+ *  string) was accepted — one such file then threw inside the
+ *  Board's readSwarms map and dropped the whole swarm section, and
+ *  NaN created broke list ordering. Manifest shape is validated
+ *  whole on read (writer always emits it), so listSwarms skips junk
+ *  per-manifest and loadSwarm refuses by name. A finite scanMax
+ *  above the cap clamps to it (1e12 previously defeated the scan
+ *  cap); NaN/negative/Infinity keep bounded-dir fail-closed. */
+const SWARM_STATUSES = new Set(["running", "ready", "partial", "failed", "cancelled", "conflict", "applied"]);
+function validManifestShape(m: unknown): m is SwarmManifest {
+  if (!swarmRec(m)) return false;
+  if (typeof m.base !== "string" || typeof m.baseRef !== "string") return false;
+  if (typeof m.created !== "number" || !Number.isFinite(m.created)) return false;
+  if (typeof m.status !== "string" || !SWARM_STATUSES.has(m.status)) return false;
+  if (!Number.isInteger(m.concurrency) || (m.concurrency as number) < 1 || (m.concurrency as number) > 16) return false;
+  if (!Array.isArray(m.tasks) || !m.tasks.length || m.tasks.length > 16) return false;
+  for (const t of m.tasks) {
+    if (!swarmRec(t) || !validId(t.id) || typeof t.prompt !== "string") return false;
+    if (t.model !== undefined && typeof t.model !== "string") return false;
+    if (t.files !== undefined && (!Array.isArray(t.files) || t.files.some(f => typeof f !== "string"))) return false;
+  }
+  if (!Array.isArray(m.results) || !m.results.length || m.results.length > 16) return false;
+  for (const r of m.results) {
+    if (!swarmRec(r) || typeof r.taskId !== "string" || !r.taskId || typeof r.branch !== "string"
+      || typeof r.status !== "string" || typeof r.ok !== "boolean" || typeof r.output !== "string") return false;
+    for (const k of ["worktree", "commit", "model", "error"] as const) {
+      if (r[k] !== undefined && typeof r[k] !== "string") return false;
+    }
+    if (r.files !== undefined && (!Array.isArray(r.files) || r.files.some(f => typeof f !== "string"))) return false;
+  }
+  for (const k of ["integrationWorktree", "integrationBranch", "error"] as const) {
+    if (m[k] !== undefined && typeof m[k] !== "string") return false;
+  }
+  if (m.conflicts !== undefined && (!Array.isArray(m.conflicts) || m.conflicts.some(c => typeof c !== "string"))) return false;
+  return true;
+}
 function readManifest(repo: string, root: string, id: string): SwarmManifest {
   const path = join(root, id, "manifest.json");
   if (!existsSync(path)) throw new Error(`Swarm not found: ${id}`);
   const bounded = readJsonFileBounded(path, SWARM_MANIFEST_MAX_BYTES);
   if (!bounded.ok) throw new Error(`Invalid swarm manifest${bounded.reason === "too_large" ? `: ${bounded.size} bytes, over the ${SWARM_MANIFEST_MAX_BYTES}-byte read cap` : ` (${bounded.reason})`}`);
   const manifest = bounded.value as SwarmManifest;
-  if (manifest.id !== id || manifest.repo !== repo || !Array.isArray(manifest.results)) throw new Error("Invalid swarm manifest");
+  if (!validManifestShape(manifest) || manifest.id !== id || manifest.repo !== repo) throw new Error("Invalid swarm manifest");
   return manifest;
 }
 export function loadSwarm(cwd: string, id: string): SwarmManifest {
+  const cwdArg = swarmPathArg(cwd, "loadSwarm cwd");
   if (!validId(id)) throw new Error("Invalid swarm ID");
-  const repo = repository(cwd);
+  const repo = repository(cwdArg);
   return readManifest(repo, storeRoot(repo), id);
 }
 export function listSwarms(cwd: string, scanMax: number = SWARM_DIR_SCAN_MAX): SwarmManifest[] {
-  const repo = repository(cwd), root = storeRoot(repo);
+  const cwdArg = swarmPathArg(cwd, "listSwarms cwd");
+  const cap = Number.isFinite(scanMax) ? Math.min(scanMax, SWARM_DIR_SCAN_MAX) : scanMax;
+  const repo = repository(cwdArg), root = storeRoot(repo);
   if (!existsSync(root)) return [];
-  return readDirNamesOrRefuse(root, scanMax, () => new SwarmDirTooLargeError(root, scanMax)).filter(validId).flatMap(id => {
+  return readDirNamesOrRefuse(root, cap, () => new SwarmDirTooLargeError(root, cap)).filter(validId).flatMap(id => {
     try { return [readManifest(repo, root, id)]; } catch { return []; }
   }).sort((a, b) => b.created - a.created);
 }

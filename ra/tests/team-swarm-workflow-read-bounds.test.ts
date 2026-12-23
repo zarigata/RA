@@ -123,8 +123,15 @@ describe("swarm bounds", () => {
       // gitdir line first, then >64KiB of padding the old whole read ate.
       writeFileSync(join(work, ".git"), `gitdir: ${real}\n` + "x".repeat(200_000));
       mkdirSync(join(real, "ra-swarms", "s2"), { recursive: true });
+      // Full writer shape: readManifest validates manifest shape whole
+      // (W1-m swarm load); this test's subject is the pointer head read.
       writeFileSync(join(real, "ra-swarms", "s2", "manifest.json"),
-        JSON.stringify({ id: "s2", repo: work, results: [] }));
+        JSON.stringify({
+          id: "s2", repo: work, base: "0".repeat(40), baseRef: "refs/heads/main",
+          created: 1000, status: "ready", concurrency: 1,
+          tasks: [{ id: "t1", prompt: "x" }],
+          results: [{ taskId: "t1", branch: "b", status: "ready", ok: true, output: "" }],
+        }));
       expect(loadSwarm(work, "s2").id).toBe("s2");
     } finally { rmSync(d, { recursive: true, force: true }); }
   });

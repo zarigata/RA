@@ -1,0 +1,50 @@
+W1-m swarm.ts loadSwarm/listSwarms entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1916Z (logic-only, no UI change, no screenshots)
+No paid model runs; temp git repos only.
+
+Pre-fix probe (live, HEAD 32f389e):
+  loadSwarm/listSwarms null/42 cwd         raw TypeError paths[0]
+  empty cwd                                silently resolved to the
+                                           process repo (reads another
+                                           project's swarms)
+  5M-char cwd                              ENAMETOOLONG, path echoed
+                                           whole in the message
+  NUL cwd                                  raw TypeError
+  manifest body "null"                     raw TypeError manifest.id
+  junk-field manifest (tasks "nope",
+    results [null,42,"x"], created
+    "yesterday", status 42,
+    concurrency "many")                    accepted as valid; Board
+                                           readSwarms map then throws
+                                           on tasks.length /
+                                           results[].status and drops
+                                           the WHOLE swarm section;
+                                           string created breaks list
+                                           ordering (NaN comparator)
+  listSwarms scanMax 1e12                  scan cap defeated
+                                           (4097-entry store scanned
+                                           whole, returned [])
+
+Fix (PROVISIONAL named refusal mirroring prior W1-m): cwd validated
+by swarmPathArg (<=4096, non-empty, no control chars) before any
+repository discovery; manifest shape validated whole on read in
+readManifest (record, base/baseRef strings, finite created, status
+enum, concurrency int 1-16, tasks/results 1-16 records with typed
+fields, optional fields string/array-of-string when present) — the
+writer always emits this shape, so valid manifests are unchanged;
+listSwarms skips junk per-manifest (existing catch), loadSwarm
+refuses "Invalid swarm manifest" by name; finite scanMax above
+SWARM_DIR_SCAN_MAX clamps to it, NaN/negative/Infinity keep
+bounded-dir fail-closed (pinned). Two neighbour fixtures updated
+to the earlier refusal: swarm-apply integrationWorktree=42 message,
+team-swarm-workflow minimal manifest -> full writer shape (test
+subject was the .git pointer head read).
+
+Proof: +6 tests ra/tests/swarm-load-entry-bounds.test.ts
+registered offline (544 files); negative control pre-fix suite
+1 pass (valid round-trip) / 5 fail; scoped+swarm neighbours 53/0
+across 8 files; teams/team/drift/brand neighbours 59 tests with
+only brand-inventory stale (regenerated, then 15/0 with
+offline-list-drift). Full offline list run: ra 6584 pass / 2 skip / 1 fail across 547 files (sole fail agent-profile-prose-feverbug hostile-prose, proven pre-existing at clean HEAD 32f389e in a temp worktree, unrelated to this slice); anubis 524 pass / 5 skip / 0 fail across 53 files.
+Residual: commands/teams.ts dispatch entry audit;
+CONFIG_FILE_MAX_BYTES owner call (director-gated).

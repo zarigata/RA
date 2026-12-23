@@ -28,6 +28,24 @@ export interface SchedulerOptions {
   maxQueue?: number;
 }
 
+/** Hard caps: junk options can never unbound a lane or its queue. */
+export const SCHEDULER_MAX_CONCURRENCY = 128;
+export const SCHEDULER_MAX_QUEUE = 100_000;
+
+function boundedConcurrency(value: unknown, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1) return fallback;
+  return Math.min(Math.floor(value), SCHEDULER_MAX_CONCURRENCY);
+}
+
+function boundedQueue(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 256;
+  return Math.min(Math.max(Math.floor(value), 0), SCHEDULER_MAX_QUEUE);
+}
+
+function boundedPriority(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 export class Scheduler {
   private lanes: Record<Lane, { concurrency: number; running: number; queue: Job<unknown>[] }> = {
     llm: { concurrency: 4, running: 0, queue: [] },
@@ -39,19 +57,31 @@ export class Scheduler {
   peakRunning: Record<Lane, number> = { llm: 0, tool: 0 };
 
   constructor(opts: SchedulerOptions = {}) {
-    if (opts.llmConcurrency) this.lanes.llm.concurrency = opts.llmConcurrency;
-    if (opts.toolConcurrency) this.lanes.tool.concurrency = opts.toolConcurrency;
-    this.maxQueue = opts.maxQueue ?? 256;
+    // Entry bounds (W1-m): junk options (null, NaN, Infinity,
+    // negative, string) fall back to defaults/clamps — a hostile
+    // concurrency must never hang the lane (negative) or unbound
+    // it (Infinity), and a NaN queue cap must never disable
+    // backpressure.
+    const o = (opts && typeof opts === "object" ? opts : {}) as SchedulerOptions;
+    this.lanes.llm.concurrency = boundedConcurrency(o.llmConcurrency, 4);
+    this.lanes.tool.concurrency = boundedConcurrency(o.toolConcurrency, 16);
+    this.maxQueue = boundedQueue(o.maxQueue);
   }
 
   submit<T>(lane: Lane, priority: number, run: () => Promise<T>): Promise<T> {
+    if (lane !== "llm" && lane !== "tool") {
+      return Promise.reject(new TypeError(`legion scheduler: unknown lane ${String(lane)}`));
+    }
+    if (typeof run !== "function") {
+      return Promise.reject(new TypeError("legion scheduler: run must be a function"));
+    }
     const l = this.lanes[lane];
     if (l.running + l.queue.length >= l.concurrency + this.maxQueue) {
       return Promise.reject(new QueueFullError(lane, this.maxQueue));
     }
     return new Promise<T>((resolve, reject) => {
       l.queue.push({
-        priority,
+        priority: boundedPriority(priority),
         seq: this.seq++,
         run: run as () => Promise<unknown>,
         resolve: resolve as (v: unknown) => void,
@@ -74,9 +104,16 @@ export class Scheduler {
       const [job] = l.queue.splice(best, 1);
       l.running++;
       this.peakRunning[lane] = Math.max(this.peakRunning[lane], l.running);
-      job!
-        .run()
-        .then(
+      // A sync-throwing or non-promise-returning run must settle
+      // through the same path as an async rejection — never leak
+      // the lane slot (a leaked slot deadlocks the lane forever).
+      let result: Promise<unknown>;
+      try {
+        result = Promise.resolve(job!.run());
+      } catch (e) {
+        result = Promise.reject(e);
+      }
+      result.then(
           (v) => {
             this.completed++;
             job!.resolve(v);

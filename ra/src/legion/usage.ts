@@ -61,8 +61,15 @@ function sanitiseTokens(value: unknown): number {
   return Math.min(Math.ceil(value), Number.MAX_SAFE_INTEGER);
 }
 
+/** Per-figure cost cap: absurd costs read as absent (price-table
+ * fallback) so sums can never overflow to Infinity. */
+export const USAGE_COST_MAX_USD = 1_000_000_000;
+/** Report-count cap per reconcile: excess reports count as ignored. */
+export const USAGE_REPORTS_MAX = 100_000;
+
 function sanitiseCost(value: unknown): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > USAGE_COST_MAX_USD)
+    return undefined;
   return value;
 }
 
@@ -98,6 +105,11 @@ export function reconcileUsage(
   seen: Set<string> = new Set<string>(),
 ): ReconciledUsage {
   const b = sanitiseUsage(base);
+  // Entry bounds (W1-m residual): non-array appended / junk seen
+  // registry read as empty/fresh instead of crashing accounting.
+  const reports = Array.isArray(appended) ? appended : [];
+  const registry = seen instanceof Set ? seen : new Set<string>();
+  const selfKey = typeof selfId === "string" ? selfId.trim() : undefined;
   let appendedTokensIn = 0;
   let appendedTokensOut = 0;
   let appendedCostUsd: number | undefined;
@@ -105,13 +117,16 @@ export function reconcileUsage(
   let reportsIgnored = 0;
   const add = (a: number, n: number) => Math.min(a + n, Number.MAX_SAFE_INTEGER);
 
-  for (const report of appended ?? []) {
-    const id = (report as UsageReport | null)?.id;
-    if (!report || typeof report !== "object" || typeof id !== "string" || !id.trim()) {
+  if (reports.length > USAGE_REPORTS_MAX) reportsIgnored += reports.length - USAGE_REPORTS_MAX;
+  for (const report of reports.slice(0, USAGE_REPORTS_MAX)) {
+    const rawId = (report as UsageReport | null)?.id;
+    if (!report || typeof report !== "object" || typeof rawId !== "string" || !rawId.trim()) {
       reportsIgnored++;
       continue;
     }
-    if (seen.has(id)) {
+    // Whitespace variants of one id are the same spend.
+    const id = rawId.trim();
+    if (registry.has(id)) {
       reportsIgnored++;
       continue;
     }
@@ -119,21 +134,22 @@ export function reconcileUsage(
     // skipped (in-session / self re-report): that spend is already
     // inside some base usage, so a later appended re-report of the
     // same id — same task or another — must not add it again.
-    seen.add(id);
-    if (report.inSession || (selfId !== undefined && id === selfId)) {
+    registry.add(id);
+    if (report.inSession === true || (selfKey !== undefined && id === selfKey)) {
       reportsIgnored++;
       continue;
     }
     const u = sanitiseUsage(report);
     appendedTokensIn = add(appendedTokensIn, u.tokensIn);
     appendedTokensOut = add(appendedTokensOut, u.tokensOut);
-    if (u.costUsd !== undefined) appendedCostUsd = (appendedCostUsd ?? 0) + u.costUsd;
+    if (u.costUsd !== undefined)
+      appendedCostUsd = Math.min((appendedCostUsd ?? 0) + u.costUsd, Number.MAX_SAFE_INTEGER);
     reportsAppended++;
   }
 
   const costUsd =
     b.costUsd !== undefined || appendedCostUsd !== undefined
-      ? (b.costUsd ?? 0) + (appendedCostUsd ?? 0)
+      ? Math.min((b.costUsd ?? 0) + (appendedCostUsd ?? 0), Number.MAX_SAFE_INTEGER)
       : undefined;
   return {
     tokensIn: add(b.tokensIn, appendedTokensIn),

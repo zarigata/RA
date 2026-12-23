@@ -5765,6 +5765,42 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     change, no screenshots. Residual: next W1-m
     audit surface; CONFIG_FILE_MAX_BYTES owner
     call (director-gated).
+  - [x] **W1-m residual: legion/scheduler.ts +
+    legion/usage.ts entry null/hostile bounds**
+    (**DONE 2026-12-23 loop iteration 1316Z**):
+    junk shapes broke backpressure + accounting
+    (all proven live) — Scheduler(null) crashed,
+    negative concurrency hung the lane forever,
+    Infinity unbound it (peak 50/50), NaN maxQueue
+    disabled the queue cap (294 queued, 0
+    rejected), string opts coerced, junk/__proto__
+    lane crashed raw, sync-throwing/null/non-
+    promise run leaked the lane slot permanently
+    (next job never ran), NaN priority jumped
+    priority 5; usage cost 1e308+1e308 summed to
+    Infinity, non-array appended / junk seen
+    crashed, whitespace-variant ids double-counted,
+    inSession "false" skipped real spend. Fix
+    (PROVISIONAL deny/default/clamp): junk opts =
+    defaults, concurrency [1,128], queue
+    [0,100000], junk priority = 0, junk lane/run
+    reject cleanly, sync/non-promise runs settle
+    normally; absurd cost reads absent, sums
+    saturate, reports capped 100000, ids trimmed,
+    inSession strictly boolean. Proof: +9 tests
+    ra/tests/legion-scheduler-usage-entry-bounds.
+    test.ts registered offline (532 files); scoped
+    legion+new 53/0; full offline list 6,472 pass/
+    2 skip/3 fail (535 files) — 3 timeout-class
+    under load, solo re-run green 23/0 -> effective
+    6,475/2skip/0 across passes; anubis canonical
+    515 pass/2 skip/0 (51 files); brand inventory
+    regenerated; measured proof `docs/assets/w1m-
+    legion-scheduler-usage-entry-bounds.txt`.
+    Logic-only, no UI change, no screenshots.
+    Residual: next W1-m audit surface (remaining
+    legion/*: cache/context/lead/pilot/tool-workers);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

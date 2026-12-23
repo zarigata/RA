@@ -1,0 +1,25 @@
+W1-m legion/scheduler.ts + legion/usage.ts entry bounds — measured 2026-12-23 (logic-only, no UI change)
+Pre-fix live probe:
+  new Scheduler(null) -> raw TypeError
+  llmConcurrency -1 -> job never ran (lane hung, queued 1)
+  llmConcurrency Infinity -> peak 50/50 concurrent (unbounded)
+  maxQueue NaN, concurrency 1, 300 submits -> 294 queued, 0 rejected (backpressure off)
+  string opts {llmConcurrency:"2"} -> stats concurrency "2" (coerced)
+  submit("bogus"/"__proto__") -> raw TypeError on undefined lane
+  sync-throwing run -> rejects but running stuck 1, completed 0, next job never ran (slot leak = lane deadlock)
+  run=null / run=()=>42 -> raw TypeError, slot leaked the same way
+  NaN priority queued behind gate -> ran before priority 5 and Infinity
+  reconcileUsage cost 1e308 + appended 1e308 -> costUsd Infinity
+  reconcileUsage appended=42 -> TypeError not iterable; seen={} -> TypeError seen.has
+  ids "a" + " a " -> both appended (double-counted spend)
+  inSession:"false" (string) -> real spend skipped as in-session
+Post-fix: junk opts = defaults (llm 4 / tool 16 / queue 256),
+concurrency clamped [1,128], queue [0,100000], junk priority = 0,
+junk lane/run reject TypeError cleanly with no slot consumed,
+sync-throw/non-promise runs settle through the normal path (slot
+always released); absurd cost (>1e9 USD) reads absent for price-table
+fallback, cost sums saturate, reports capped at 100000 (excess
+ignored), ids trimmed for dedupe/self-match, inSession strictly
+boolean, junk appended/seen/selfId read empty/fresh/absent.
+Normal concurrency/priority/queue-cap + usage accounting unchanged
+(existing suites green).

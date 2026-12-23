@@ -520,3 +520,4 @@ ra/tests/board-ui-settings-core-bounds.test.ts
 ra/tests/board-api-deps-bounds.test.ts
 ra/tests/daemon-options-bounds.test.ts
 ra/tests/auth-entry-bounds.test.ts
+ra/tests/remote-entry-bounds.test.ts

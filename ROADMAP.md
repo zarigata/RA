@@ -5479,6 +5479,42 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
+  - [x] **W1-m residual: remote.ts client
+    entry null/hostile bounds** (**DONE
+    2026-12-23 loop iteration 0916Z**): null
+    opts + throwing getters crashed raw;
+    numeric/1 MB/empty URL fetched verbatim;
+    hostile timeout fallback returned
+    NaN/Infinity/1e12/-5 defeating the deadline
+    guard; parseRemoteUrl(null) crashed and
+    numeric/1 MB/flag values passed through;
+    loadSession(null cwd) crashed in local
+    fallback; deleteSession(null) sent id=null;
+    appendMessage sent numeric role/content and
+    50 MB body unbounded; junk/empty-chunk reader
+    looped in microtask queue forever starving
+    the deadline timer (all proven live). Fix
+    (PROVISIONAL deny/default): options
+    snapshotted once, junk URL/fetch seam fails
+    closed to local fallbacks, trailing slash
+    normalised, fallback sanitised+clamped,
+    parse bounded, junk cwd -> process cwd, junk
+    id/role/content dropped, append payload cap
+    1 MiB (daemon body cap), chunk type +
+    1M iteration cap; normal behaviour
+    identical. Proof: +8 tests ra/tests/
+    remote-entry-bounds.test.ts registered
+    offline (523 files); neighbours 51/0 (6
+    files); anubis 524 pass/5 skip/0 (53 files);
+    brand regen n/a (no brand surface); full ra
+    offline list not re-run (clock, prior
+    partial stands, re-run owed quiet box), no
+    full-list green claimed; measured proof
+    `docs/assets/w1m-remote-entry-bounds.txt`.
+    No visible surface changed, no screenshots.
+    Residual: next W1-m audit surface (remaining
+    server entry deps); CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).
 - [ ] W5 V1.0 GATE (IN PROGRESS 2026-12-11: fresh-clone proof 1635/0, CHANGELOG.md written; NVIDIA wave complete 8/8 with 0/5 tuned earned — iteration-2 repairs landed 2026-12-11 (TOOL:/bold-verb dialects, completion-repair bound, kimi retry raise, minimax search-replace pacing, laguna token discipline, nemotron aggressive repair; ra 1653/0, anubis 394/5skip/0, smoke 5672/5672); remaining = captain re-gates per benchmarks/ITERATION2_FIRE_LIST.md (≥4 tuned families) + hybrid 900s, then version 1.0.0): release criteria — all suites green; audit blockers zero; live tuned cells for ≥4 families; hybrid 900s re-fire evidence; docs complete; install path clean (`ra` runs from fresh clone); CHANGELOG. Version 1.0.0 only when the gate passes. Repairs landed ≠ tuned earned.

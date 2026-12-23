@@ -1,0 +1,30 @@
+W1-m remote.ts client entry bounds — measured proof (2026-12-23 loop 0916Z)
+Pre-fix live probe (mocked fetch seam only, no paid runs):
+- new RemoteClient(null) THROW TypeError; throwing timeoutMs getter THROW
+- url numeric fetched "123/health" => health true; 1 MB url fetched
+  (1,000,016 chars) => true; empty url fetched "/health" => true;
+  trailing slash fetched "http://x//health"
+- resolveRemoteTimeoutMs fallback NaN/Infinity/1e12/-5 returned as-is
+  (deadline guard defeated)
+- parseRemoteUrl(null) THROW; numeric elem returned 123; 1 MB arg and
+  1 MB RA_REMOTE returned whole; "--remote --help" returned "--help"
+- loadSession(null cwd) THROW TypeError in local fallback (cwd.replace)
+- deleteSession(null) sent id=null => true
+- appendMessage numeric role/content sent; 50 MB content sent unbounded
+- junk-chunk reader (value:"str") and empty-chunk reader looped forever
+  in microtask queue, starving deadline timer (probe killed)
+Post-fix same probe:
+- null/junk opts, throwing getters: no crash, health/delete false
+- numeric/oversize/empty url: never fetched, health false;
+  trailing slash normalised to http://daemon/health
+- fallback NaN/Infinity/neg => 10000; 1e12 => 120000 ceiling
+- parse junk => null; normal arg/env unchanged
+- loadSession(null) => process.cwd() session; delete junk => false, no fetch
+- append junk/oversize (>1 MiB daemon body cap) never sent; normal body
+  byte-identical; throwing opts getter omits extra, message lands
+- junk chunk health false immediately; empty chunks false in ~0.9 s
+  (1,000,000 iteration cap PROVISIONAL)
+Tests: +8 ra/tests/remote-entry-bounds.test.ts registered offline
+(523 files); neighbours 51/0 (6 files: remote x4 + auth/daemon bounds);
+anubis 524 pass/5 skip/0 (53 files). Full ra offline list not re-run
+(clock), no full-list green claimed. No visible surface, no screenshots.

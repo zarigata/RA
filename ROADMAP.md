@@ -5383,6 +5383,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     deps); full ra offline list re-run owed on a
     quiet box; CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: web.ts board API handler
+    delegate deps null/hostile bounds** (**DONE
+    2026-12-23 loop iteration 0746Z**): null deps,
+    junk/throwing managers, non-function finder,
+    null req/url crashed raw (all proven live).
+    Fix (PROVISIONAL deny/default): snapshot known
+    deps fields once per handler, unreadable drop,
+    present-but-unusable dirs become impossible
+    sentinel dir (bounded cores fail closed, never
+    real cwd/home/config), junk managers/loaders
+    drop to daemon defaults, busy-only partial
+    managers kept for busy truth, safeBusy, sync
+    handlers + dispatch refuse by name 503,
+    unreadable req/url fall through null; normal
+    behaviour identical. Proof: +6 tests ra/tests/
+    board-api-deps-bounds.test.ts registered
+    offline (520 files); neighbours 294/0 (12
+    files); anubis 524 pass/5 skip/0 (53 files);
+    brand regen no diff; full ra offline list not
+    re-run (clock, prior partial stands, re-run
+    owed quiet box), no full-list green claimed;
+    measured proof `docs/assets/w1m-board-api-
+    deps-bounds.txt`. No visible surface changed,
+    no screenshots. Residual: next W1-m audit
+    surface (daemon wiring of BoardApiDeps /
+    remaining server entry deps);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

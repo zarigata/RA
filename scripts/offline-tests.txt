@@ -517,3 +517,4 @@ ra/tests/board-undo-skill-import-core-bounds.test.ts
 ra/tests/board-skills-workflow-core-bounds.test.ts
 ra/tests/board-skills-edit-show-run-core-bounds.test.ts
 ra/tests/board-ui-settings-core-bounds.test.ts
+ra/tests/board-api-deps-bounds.test.ts

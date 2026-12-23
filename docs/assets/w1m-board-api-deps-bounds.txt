@@ -1,0 +1,40 @@
+W1-m web.ts board API handler delegate deps bounds — 2026-12-23 loop 0746Z
+Offline/recorded only; no paid model runs. No visible surface, no screenshots.
+
+Proven live pre-fix (probe):
+- handleRunStatusApi(null) / junk boardRun {} / throwing snapshot:
+  raw TypeError/Error.
+- handleTranscriptApi(null deps) and findSessionById=42: raw TypeError.
+- handleUiSettingsApi(null), handleUndoPreviewApi(junk boardUndo):
+  raw TypeError.
+- handleBoardApi(null req) / (null url): raw TypeError.
+
+Fix (PROVISIONAL deny/default, normal behaviour identical):
+- snapshotBoardApiDeps at every handler entry (32 handlers):
+  known fields read once via guarded getters; unreadable drop;
+  present-but-unusable cwd/home/uiSettingsRoot become an impossible
+  NUL sentinel dir so bounded cores fail closed (never fall through
+  to the real cwd/home/config); non-function loaders/finder/fetcher
+  and junk managers drop to daemon defaults; busy-only partial
+  run/workflow managers kept when they honestly report busy (undo/
+  skill-edit busy refusal is safety truth — neighbour test caught
+  this), method calls on them refuse by name downstream.
+- safeBusy: hostile busy getter reads as not-busy, never throws.
+- Sync handlers (run/workflow status+stop, undo preview, transcript
+  finder, ui-settings) refuse by name 503 on throwing delegates.
+- handleBoardApi: unreadable req/url return null (daemon
+  fallthrough); dispatch throw -> named 503 board_unavailable.
+
+Proof:
+- +6 tests ra/tests/board-api-deps-bounds.test.ts registered in
+  scripts/offline-tests.txt (520 files): 6 pass / 0 fail.
+- Neighbours 12 files (board-p9/run/workflow/undo/transcript/
+  options/skills-import/remove/new/ui-settings-bounds/plain-
+  transcript-error + new): 294 pass / 0 fail.
+- anubis: 524 pass / 5 skip / 0 fail (53 files).
+- Brand inventory regen: no diff.
+- Full ra offline list NOT re-run this iteration (clock; prior
+  540 s-cap partial stands, re-run owed on a quiet box); no
+  full-list green claimed.
+Residual: next W1-m audit surface (daemon wiring of BoardApiDeps /
+remaining server entry deps); CONFIG_FILE_MAX_BYTES director-gated.

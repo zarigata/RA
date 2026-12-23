@@ -7164,6 +7164,74 @@ export interface BoardApiDeps {
   uiSettingsRoot?: string;
 }
 
+
+// W1-m (2026-12-23): board API handlers read deps directly — null
+// deps, throwing getters, wrong-type cwd/home/root, non-function
+// loaders/finders and junk managers crashed raw (proven live:
+// run-status/transcript/ui-settings/undo-preview TypeErrors,
+// handleBoardApi null req/url). PROVISIONAL deny/default, same law
+// as the board-* delegate cores: snapshot known fields once,
+// unreadable fields drop, present-but-unusable dirs become an
+// impossible sentinel dir so bounded cores fail closed (never fall
+// through to the real cwd/home/config), junk managers/loaders drop
+// to the daemon defaults. Normal behaviour identical.
+const BOARD_DEPS_UNREADABLE = Symbol("board-deps-unreadable");
+const BOARD_BAD_DIR = "\0board-deps-invalid-dir";
+function snapBoardField(o: unknown, k: string): unknown {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return BOARD_DEPS_UNREADABLE; }
+}
+function snapBoardDir(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  return typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : BOARD_BAD_DIR;
+}
+function snapBoardManager<T>(v: unknown, methods: readonly string[], busyOnly = false): T | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  for (const m of methods) {
+    let f: unknown;
+    try { f = (v as Record<string, unknown>)[m]; } catch { f = undefined; }
+    // A busy-only partial manager is a real embedding pattern (busy
+    // truth for undo/skill-edit refusal): keep it when it honestly
+    // reports busy; method calls on it refuse by name downstream.
+    if (typeof f !== "function") return busyOnly && safeBusy(v as { busy?: unknown }) ? (v as T) : undefined;
+  }
+  return v as T;
+}
+/** Busy read that can never throw (hostile busy getter = not busy). */
+function safeBusy(m: { busy?: unknown } | undefined | null): boolean {
+  try { return m?.busy === true; } catch { return false; }
+}
+function snapshotBoardApiDeps(deps: unknown): BoardApiDeps {
+  if (!deps || typeof deps !== "object") return {};
+  const out: BoardApiDeps = {};
+  const cwd = snapBoardDir(snapBoardField(deps, "cwd")); if (cwd) out.cwd = cwd;
+  const home = snapBoardDir(snapBoardField(deps, "home")); if (home) out.home = home;
+  const root = snapBoardDir(snapBoardField(deps, "uiSettingsRoot")); if (root) out.uiSettingsRoot = root;
+  const env = snapBoardField(deps, "uiSettingsEnv");
+  if (env && typeof env === "object" && !Array.isArray(env)) out.uiSettingsEnv = env as Record<string, string | undefined>;
+  const loadSkills = snapBoardField(deps, "loadSkillsModule");
+  if (typeof loadSkills === "function") out.loadSkillsModule = loadSkills as BoardApiDeps["loadSkillsModule"];
+  const loadPromptUp = snapBoardField(deps, "loadPromptUpModule");
+  if (typeof loadPromptUp === "function") out.loadPromptUpModule = loadPromptUp as BoardApiDeps["loadPromptUpModule"];
+  const fetcher = snapBoardField(deps, "skillImportFetcher");
+  if (typeof fetcher === "function") out.skillImportFetcher = fetcher as SkillFetcher;
+  const find = snapBoardField(deps, "findSessionById");
+  if (typeof find === "function") out.findSessionById = find as BoardApiDeps["findSessionById"];
+  const run = snapBoardManager<BoardRunManager>(snapBoardField(deps, "boardRun"), ["snapshot", "stop", "decide", "start"], true);
+  if (run) out.boardRun = run;
+  const workflow = snapBoardManager<BoardWorkflowManager>(snapBoardField(deps, "boardWorkflow"), ["list", "preview", "launch", "deny", "snapshot", "stop", "decide"], true);
+  if (workflow) out.boardWorkflow = workflow;
+  const undo = snapBoardManager<BoardUndoManager>(snapBoardField(deps, "boardUndo"), ["preview", "confirm", "deny"]);
+  if (undo) out.boardUndo = undo;
+  const imp = snapBoardManager<BoardSkillImportManager>(snapBoardField(deps, "boardSkillImport"), ["preview", "confirm", "deny"]);
+  if (imp) out.boardSkillImport = imp;
+  const rem = snapBoardManager<BoardSkillRemoveManager>(snapBoardField(deps, "boardSkillRemove"), ["preview", "confirm", "deny"]);
+  if (rem) out.boardSkillRemove = rem;
+  const neu = snapBoardManager<BoardSkillNewManager>(snapBoardField(deps, "boardSkillNew"), ["preview", "confirm", "deny"]);
+  if (neu) out.boardSkillNew = neu;
+  return out;
+}
+
 export const PROMPT_MAX_CHARS = 50_000;
 
 function apiJson(body: unknown, status = 200): Response {
@@ -7309,6 +7377,7 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
 
 /** GET /api/skills — native skills registry, honest fallback. */
 export async function handleSkillsApi(deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   try {
     const load = deps.loadSkillsModule ?? (() => import("../skills.ts"));
     const mod = (await load()) as { listSkills?: unknown };
@@ -7488,6 +7557,7 @@ function normalizePromptUp(raw: unknown, original: string): PromptUpResult | nul
 
 /** POST /api/promptup {prompt} — PromptUp before/after, never silent. */
 export async function handlePromptUpApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const validated = await readPromptBody(req);
   if (!validated.ok) return validated.response;
   try {
@@ -7565,6 +7635,7 @@ function boardWorkflowManager(deps: BoardApiDeps): BoardWorkflowManager {
  * start, 409 while a Board run is already going (never queued).
  */
 export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const validated = await readPromptBody(req);
   if (!validated.ok) return validated.response;
   const manager = boardRunManager(deps);
@@ -7682,11 +7753,18 @@ export async function handleRunApi(req: Request, deps: BoardApiDeps = {}): Promi
 
 /** GET /api/run — current Board run snapshot (status + approvals). */
 export function handleRunStatusApi(deps: BoardApiDeps = {}): Response {
-  return apiJson({ ok: true, run: boardRunManager(deps).snapshot() });
+  deps = snapshotBoardApiDeps(deps);
+  try { return apiJson({ ok: true, run: boardRunManager(deps).snapshot() }); }
+  catch { return apiJson({ ok: false, error: "run_unavailable", message: "The run status could not be read on this computer." }, 503); }
 }
 
 /** POST /api/run/stop — deny pending approvals + cancel the run. */
 export function handleRunStopApi(deps: BoardApiDeps = {}): Response {
+  deps = snapshotBoardApiDeps(deps);
+  try { return handleRunStopApiInner(deps); }
+  catch { return apiJson({ ok: false, error: "run_unavailable", message: "That stop request could not be handled on this computer." }, 503); }
+}
+function handleRunStopApiInner(deps: BoardApiDeps): Response {
   const manager = boardRunManager(deps);
   if (!manager.stop()) {
     return apiJson(
@@ -7699,6 +7777,7 @@ export function handleRunStopApi(deps: BoardApiDeps = {}): Response {
 
 /** POST /api/run/approval {id, decision} — decide a parked approval. */
 export async function handleRunApprovalApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   let body: unknown;
   try {
     body = await req.json();
@@ -7740,7 +7819,10 @@ export async function handleRunApprovalApi(req: Request, deps: BoardApiDeps = {}
  * primary session), hence no charset restriction, just a length cap.
  */
 export function handleTranscriptApi(url: URL, deps: BoardApiDeps = {}): Response {
-  const id = url.searchParams.get("id") ?? "";
+  deps = snapshotBoardApiDeps(deps);
+  let id = "";
+  try { id = url.searchParams.get("id") ?? ""; } catch { id = ""; }
+  if (typeof id !== "string") id = "";
   // Stable error code + advanced message (exact id kept — the user
   // supplied it, and advanced is decision/debug evidence) + starter
   // plainMessage, which must never carry the id: ids can be project
@@ -7758,7 +7840,9 @@ export function handleTranscriptApi(url: URL, deps: BoardApiDeps = {}): Response
     plainMessage: `That conversation could not be opened — the name ${BRAND.proseName} was given for it is far too long to be one of yours. Nothing changed. Pick one from your past conversations and try again.`,
   }, 400);
   const find = deps.findSessionById ?? findSession;
-  const session = find(id);
+  let session: Session | null;
+  try { session = find(id); }
+  catch { return apiJson({ ok: false, error: "transcript_unavailable", message: "That conversation could not be opened on this computer. Nothing changed.", plainMessage: `${BRAND.proseName} could not open that conversation just now. Nothing changed. Pick one from your past conversations and try again.` }, 503); }
   if (!session) return apiJson({
     ok: false,
     error: "transcript_unknown_session",
@@ -7783,6 +7867,7 @@ async function readJsonBody(req: Request): Promise<Record<string, unknown> | nul
  * for the safety contract (deny/expiry/changed plan = nothing runs).
  */
 export async function handleWorkflowsApi(deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   try {
     const { workflows, failures } = await boardWorkflowManager(deps).list();
     return apiJson({ ok: true, workflows, failures });
@@ -7792,6 +7877,7 @@ export async function handleWorkflowsApi(deps: BoardApiDeps = {}): Promise<Respo
 }
 
 export async function handleWorkflowPreviewApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   const outcome = await boardWorkflowManager(deps).preview(body.name, body.inputs, body.mode);
@@ -7800,6 +7886,7 @@ export async function handleWorkflowPreviewApi(req: Request, deps: BoardApiDeps 
 }
 
 export async function handleWorkflowLaunchApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was run." }, 400);
   const outcome = await boardWorkflowManager(deps).launch(body.token);
@@ -7808,6 +7895,7 @@ export async function handleWorkflowLaunchApi(req: Request, deps: BoardApiDeps =
 }
 
 export async function handleWorkflowDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   if (!boardWorkflowManager(deps).deny(body.token)) {
@@ -7817,10 +7905,17 @@ export async function handleWorkflowDenyApi(req: Request, deps: BoardApiDeps = {
 }
 
 export function handleWorkflowRunStatusApi(deps: BoardApiDeps = {}): Response {
-  return apiJson({ ok: true, run: boardWorkflowManager(deps).snapshot() });
+  deps = snapshotBoardApiDeps(deps);
+  try { return apiJson({ ok: true, run: boardWorkflowManager(deps).snapshot() }); }
+  catch { return apiJson({ ok: false, error: "workflow_unavailable", message: "The workflow status could not be read on this computer." }, 503); }
 }
 
 export function handleWorkflowStopApi(deps: BoardApiDeps = {}): Response {
+  deps = snapshotBoardApiDeps(deps);
+  try { return handleWorkflowStopApiInner(deps); }
+  catch { return apiJson({ ok: false, error: "workflow_unavailable", message: "That stop request could not be handled on this computer." }, 503); }
+}
+function handleWorkflowStopApiInner(deps: BoardApiDeps): Response {
   const manager = boardWorkflowManager(deps);
   if (!manager.stop()) {
     return apiJson({ ok: false, error: "nothing_running", message: "No workflow you started here is running.", run: manager.snapshot() }, 409);
@@ -7829,6 +7924,7 @@ export function handleWorkflowStopApi(deps: BoardApiDeps = {}): Response {
 }
 
 export async function handleWorkflowApprovalApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   const { id, decision } = body;
@@ -7862,7 +7958,7 @@ function boardUndoManager(deps: BoardApiDeps): BoardUndoManager {
     entry = {
       manager: new BoardUndoManager({
         cwd,
-        busy: () => Boolean(entry?.run?.busy || entry?.workflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy),
+        busy: () => safeBusy(entry?.run) || safeBusy(entry?.workflow) || safeBusy(defaultBoardRun) || safeBusy(defaultBoardWorkflow),
       }),
     };
     undoManagers.set(cwd, entry);
@@ -7874,13 +7970,17 @@ function boardUndoManager(deps: BoardApiDeps): BoardUndoManager {
 
 /** POST /api/undo/preview — describe latest undo point; mutates nothing. */
 export function handleUndoPreviewApi(deps: BoardApiDeps = {}): Response {
-  const outcome = boardUndoManager(deps).preview();
+  deps = snapshotBoardApiDeps(deps);
+  let outcome: ReturnType<BoardUndoManager["preview"]>;
+  try { outcome = boardUndoManager(deps).preview(); }
+  catch { return apiJson({ ok: false, error: "undo_unavailable", message: "Undo could not be checked on this computer. Nothing was changed." }, 503); }
   if (!outcome.ok) return apiJson({ ok: false, error: outcome.error, message: outcome.message }, outcome.status);
   return apiJson({ ok: true, ...outcome.value });
 }
 
 /** POST /api/undo {token} — confirm exactly the previewed undo. */
 export async function handleUndoApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was changed." }, 400);
   // Token only: any path/cwd/checkpoint fields are ignored by design.
@@ -7891,6 +7991,7 @@ export async function handleUndoApi(req: Request, deps: BoardApiDeps = {}): Prom
 
 /** POST /api/undo/deny {token} — "Keep everything". */
 export async function handleUndoDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   if (!boardUndoManager(deps).deny(body.token)) {
@@ -7920,7 +8021,7 @@ function boardSkillImportManager(deps: BoardApiDeps): BoardSkillImportManager {
         cwd,
         ...(deps.home ? { home: deps.home } : {}),
         ...(deps.skillImportFetcher ? { fetcher: deps.skillImportFetcher } : {}),
-        busy: () => Boolean(entry?.run?.busy || entry?.workflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy),
+        busy: () => safeBusy(entry?.run) || safeBusy(entry?.workflow) || safeBusy(defaultBoardRun) || safeBusy(defaultBoardWorkflow),
       }),
     };
     skillImportManagers.set(key, entry);
@@ -7932,6 +8033,7 @@ function boardSkillImportManager(deps: BoardApiDeps): BoardSkillImportManager {
 
 /** POST /api/skills/import/preview {kind, text|url, target?, force?}. */
 export async function handleSkillImportPreviewApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was added." }, 400);
   const outcome = await boardSkillImportManager(deps).preview(body);
@@ -7941,6 +8043,7 @@ export async function handleSkillImportPreviewApi(req: Request, deps: BoardApiDe
 
 /** POST /api/skills/import/confirm {token} — token only, never a path. */
 export async function handleSkillImportConfirmApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was added." }, 400);
   const outcome = boardSkillImportManager(deps).confirm(body.token);
@@ -7950,6 +8053,7 @@ export async function handleSkillImportConfirmApi(req: Request, deps: BoardApiDe
 
 /** POST /api/skills/import/deny {token} — "Cancel — add nothing". */
 export async function handleSkillImportDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   if (!boardSkillImportManager(deps).deny(body.token)) {
@@ -7978,7 +8082,7 @@ function boardSkillRemoveManager(deps: BoardApiDeps): BoardSkillRemoveManager {
       manager: new BoardSkillRemoveManager({
         cwd,
         ...(deps.home ? { home: deps.home } : {}),
-        busy: () => Boolean(entry?.run?.busy || entry?.workflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy),
+        busy: () => safeBusy(entry?.run) || safeBusy(entry?.workflow) || safeBusy(defaultBoardRun) || safeBusy(defaultBoardWorkflow),
       }),
     };
     skillRemoveManagers.set(key, entry);
@@ -7990,6 +8094,7 @@ function boardSkillRemoveManager(deps: BoardApiDeps): BoardSkillRemoveManager {
 
 /** POST /api/skills/remove/preview {name, origin?} — name only, never a path. */
 export async function handleSkillRemovePreviewApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was removed." }, 400);
   const outcome = boardSkillRemoveManager(deps).preview(body);
@@ -7999,6 +8104,7 @@ export async function handleSkillRemovePreviewApi(req: Request, deps: BoardApiDe
 
 /** POST /api/skills/remove/confirm {token} — token only, never a path. */
 export async function handleSkillRemoveConfirmApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was removed." }, 400);
   const outcome = boardSkillRemoveManager(deps).confirm(body.token);
@@ -8008,6 +8114,7 @@ export async function handleSkillRemoveConfirmApi(req: Request, deps: BoardApiDe
 
 /** POST /api/skills/remove/deny {token} — "Cancel — keep this skill". */
 export async function handleSkillRemoveDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   if (!boardSkillRemoveManager(deps).deny(body.token)) {
@@ -8036,7 +8143,7 @@ function boardSkillNewManager(deps: BoardApiDeps): BoardSkillNewManager {
       manager: new BoardSkillNewManager({
         cwd,
         ...(deps.home ? { home: deps.home } : {}),
-        busy: () => Boolean(entry?.run?.busy || entry?.workflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy),
+        busy: () => safeBusy(entry?.run) || safeBusy(entry?.workflow) || safeBusy(defaultBoardRun) || safeBusy(defaultBoardWorkflow),
       }),
     };
     skillNewManagers.set(key, entry);
@@ -8048,6 +8155,7 @@ function boardSkillNewManager(deps: BoardApiDeps): BoardSkillNewManager {
 
 /** POST /api/skills/new/preview {title, description, whenToUse?, instructions} — plain words, never a path. */
 export async function handleSkillNewPreviewApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was created." }, 400);
   const outcome = boardSkillNewManager(deps).preview(body);
@@ -8057,6 +8165,7 @@ export async function handleSkillNewPreviewApi(req: Request, deps: BoardApiDeps 
 
 /** POST /api/skills/new/confirm {token} — token only, never a path. */
 export async function handleSkillNewConfirmApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was created." }, 400);
   const outcome = boardSkillNewManager(deps).confirm(body.token);
@@ -8066,6 +8175,7 @@ export async function handleSkillNewConfirmApi(req: Request, deps: BoardApiDeps 
 
 /** POST /api/skills/new/deny {token} — "Cancel — create nothing". */
 export async function handleSkillNewDenyApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable." }, 400);
   if (!boardSkillNewManager(deps).deny(body.token)) {
@@ -8076,6 +8186,7 @@ export async function handleSkillNewDenyApi(req: Request, deps: BoardApiDeps = {
 
 /** POST /api/skills/show {name} — read one skill, name only, never a path. */
 export async function handleSkillShowApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable.", plainMessage: `${BRAND.proseName} could not tell which skill to open. Pick Read this skill on a card and try again.` }, 400);
   const outcome = showBoardSkill(body, { cwd: deps.cwd ?? process.cwd(), ...(deps.home ? { home: deps.home } : {}) });
@@ -8092,11 +8203,12 @@ export async function handleSkillShowApi(req: Request, deps: BoardApiDeps = {}):
  * managers already in deps (one busy source of truth).
  */
 function boardSkillEditBusy(deps: BoardApiDeps): boolean {
-  return Boolean(deps.boardRun?.busy || deps.boardWorkflow?.busy || defaultBoardRun?.busy || defaultBoardWorkflow?.busy);
+  return safeBusy(deps.boardRun) || safeBusy(deps.boardWorkflow) || safeBusy(defaultBoardRun) || safeBusy(defaultBoardWorkflow);
 }
 
 /** POST /api/skills/edit/load {name, mode} — name only, never a path. */
 export async function handleSkillEditLoadApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable.", plainMessage: `${BRAND.proseName} could not tell which skill to edit. Pick Edit this skill on a card and try again. Nothing was changed.` }, 400);
   const outcome = loadBoardSkillEdit(body, { cwd: deps.cwd ?? process.cwd(), ...(deps.home ? { home: deps.home } : {}) });
@@ -8106,6 +8218,7 @@ export async function handleSkillEditLoadApi(req: Request, deps: BoardApiDeps = 
 
 /** POST /api/skills/edit {name, mode, baseSha256, description, whenToUse?, instructions}. */
 export async function handleSkillEditSaveApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was changed.", plainMessage: `${BRAND.proseName} could not read those changes, so nothing was saved. Your words are still in the editor — try again.` }, 400);
   const outcome = saveBoardSkillEdit(body, { cwd: deps.cwd ?? process.cwd(), ...(deps.home ? { home: deps.home } : {}), busy: () => boardSkillEditBusy(deps) });
@@ -8123,10 +8236,13 @@ function uiSettingsDeps(deps: BoardApiDeps): UiSettingsDeps {
 }
 
 export function handleUiSettingsApi(deps: BoardApiDeps = {}): Response {
-  return apiJson({ ok: true, settings: readUiSettings(uiSettingsDeps(deps)) });
+  deps = snapshotBoardApiDeps(deps);
+  try { return apiJson({ ok: true, settings: readUiSettings(uiSettingsDeps(deps)) }); }
+  catch { return apiJson({ ok: false, error: "ui_settings_unavailable", message: "Display settings could not be read on this computer." }, 503); }
 }
 
 export async function handleUiSettingsWriteApi(req: Request, deps: BoardApiDeps = {}): Promise<Response> {
+  deps = snapshotBoardApiDeps(deps);
   const body = await readJsonBody(req);
   if (!body) return apiJson({ ok: false, error: "invalid_json", message: "That request was not readable. Nothing was changed.", plainMessage: `${BRAND.proseName} could not read that switch change, so nothing was saved.` }, 400);
   const outcome = writeUiSettings(body, uiSettingsDeps(deps));
@@ -8172,36 +8288,44 @@ export const BOARD_API_ROUTES: Readonly<Record<string, readonly string[]>> = {
 };
 
 export async function handleBoardApi(req: Request, url: URL, deps: BoardApiDeps = {}): Promise<Response | null> {
-  if (req.method === "GET" && url.pathname === "/api/skills") return handleSkillsApi(deps);
-  if (req.method === "GET" && url.pathname === "/api/session-transcript") return handleTranscriptApi(url, deps);
-  if (req.method === "POST" && url.pathname === "/api/promptup") return handlePromptUpApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/run") return handleRunApi(req, deps);
-  if (req.method === "GET" && url.pathname === "/api/run") return handleRunStatusApi(deps);
-  if (req.method === "POST" && url.pathname === "/api/run/stop") return handleRunStopApi(deps);
-  if (req.method === "POST" && url.pathname === "/api/run/approval") return handleRunApprovalApi(req, deps);
-  if (req.method === "GET" && url.pathname === "/api/workflows") return handleWorkflowsApi(deps);
-  if (req.method === "POST" && url.pathname === "/api/workflows/preview") return handleWorkflowPreviewApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/workflows/launch") return handleWorkflowLaunchApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/workflows/deny") return handleWorkflowDenyApi(req, deps);
-  if (req.method === "GET" && url.pathname === "/api/workflows/run") return handleWorkflowRunStatusApi(deps);
-  if (req.method === "POST" && url.pathname === "/api/workflows/stop") return handleWorkflowStopApi(deps);
-  if (req.method === "POST" && url.pathname === "/api/workflows/approval") return handleWorkflowApprovalApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/undo/preview") return handleUndoPreviewApi(deps);
-  if (req.method === "POST" && url.pathname === "/api/undo") return handleUndoApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/undo/deny") return handleUndoDenyApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/import/preview") return handleSkillImportPreviewApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/import/confirm") return handleSkillImportConfirmApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/import/deny") return handleSkillImportDenyApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/remove/preview") return handleSkillRemovePreviewApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/remove/confirm") return handleSkillRemoveConfirmApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/remove/deny") return handleSkillRemoveDenyApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/new/preview") return handleSkillNewPreviewApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/new/confirm") return handleSkillNewConfirmApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/new/deny") return handleSkillNewDenyApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/show") return handleSkillShowApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/edit/load") return handleSkillEditLoadApi(req, deps);
-  if (req.method === "POST" && url.pathname === "/api/skills/edit") return handleSkillEditSaveApi(req, deps);
-  if (req.method === "GET" && url.pathname === "/api/ui-settings") return handleUiSettingsApi(deps);
-  if (req.method === "POST" && url.pathname === "/api/ui-settings") return handleUiSettingsWriteApi(req, deps);
+  deps = snapshotBoardApiDeps(deps);
+  let method: unknown, pathname: unknown;
+  try { method = req?.method; pathname = url?.pathname; } catch { return null; }
+  if (typeof method !== "string" || typeof pathname !== "string") return null;
+  try { return await dispatchBoardApi(req, url, deps, method, pathname); }
+  catch { return apiJson({ ok: false, error: "board_unavailable", message: "That Board request could not be handled on this computer. Nothing was changed." }, 503); }
+}
+async function dispatchBoardApi(req: Request, url: URL, deps: BoardApiDeps, method: string, pathname: string): Promise<Response | null> {
+  if (method === "GET" && pathname === "/api/skills") return handleSkillsApi(deps);
+  if (method === "GET" && pathname === "/api/session-transcript") return handleTranscriptApi(url, deps);
+  if (method === "POST" && pathname === "/api/promptup") return handlePromptUpApi(req, deps);
+  if (method === "POST" && pathname === "/api/run") return handleRunApi(req, deps);
+  if (method === "GET" && pathname === "/api/run") return handleRunStatusApi(deps);
+  if (method === "POST" && pathname === "/api/run/stop") return handleRunStopApi(deps);
+  if (method === "POST" && pathname === "/api/run/approval") return handleRunApprovalApi(req, deps);
+  if (method === "GET" && pathname === "/api/workflows") return handleWorkflowsApi(deps);
+  if (method === "POST" && pathname === "/api/workflows/preview") return handleWorkflowPreviewApi(req, deps);
+  if (method === "POST" && pathname === "/api/workflows/launch") return handleWorkflowLaunchApi(req, deps);
+  if (method === "POST" && pathname === "/api/workflows/deny") return handleWorkflowDenyApi(req, deps);
+  if (method === "GET" && pathname === "/api/workflows/run") return handleWorkflowRunStatusApi(deps);
+  if (method === "POST" && pathname === "/api/workflows/stop") return handleWorkflowStopApi(deps);
+  if (method === "POST" && pathname === "/api/workflows/approval") return handleWorkflowApprovalApi(req, deps);
+  if (method === "POST" && pathname === "/api/undo/preview") return handleUndoPreviewApi(deps);
+  if (method === "POST" && pathname === "/api/undo") return handleUndoApi(req, deps);
+  if (method === "POST" && pathname === "/api/undo/deny") return handleUndoDenyApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/import/preview") return handleSkillImportPreviewApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/import/confirm") return handleSkillImportConfirmApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/import/deny") return handleSkillImportDenyApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/remove/preview") return handleSkillRemovePreviewApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/remove/confirm") return handleSkillRemoveConfirmApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/remove/deny") return handleSkillRemoveDenyApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/new/preview") return handleSkillNewPreviewApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/new/confirm") return handleSkillNewConfirmApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/new/deny") return handleSkillNewDenyApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/show") return handleSkillShowApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/edit/load") return handleSkillEditLoadApi(req, deps);
+  if (method === "POST" && pathname === "/api/skills/edit") return handleSkillEditSaveApi(req, deps);
+  if (method === "GET" && pathname === "/api/ui-settings") return handleUiSettingsApi(deps);
+  if (method === "POST" && pathname === "/api/ui-settings") return handleUiSettingsWriteApi(req, deps);
   return null;
 }

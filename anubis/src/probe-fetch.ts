@@ -10,6 +10,7 @@
 // honest bounded errors. Callers validate the JSON shape themselves.
 
 import { scrubEndpointText } from "./endpoint-errors.ts";
+import { safeErrText } from "./truncate.ts";
 
 /** Injectable fetch seam — tests use fake fetch only (mocked lane). */
 export type ProbeFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -83,7 +84,7 @@ export async function probeJson(
     } catch (e) {
       if (e instanceof ProbeError) throw e;
       if (timedOut) throw new ProbeError(`timed out after ${timeoutMs}ms`, "timeout");
-      const cause = scrubEndpointText(e instanceof Error ? e.message : String(e), 200);
+      const cause = scrubEndpointText(safeErrText(e), 200);
       throw new ProbeError(cause || "network error", "network");
     }
     if (!res.ok) {
@@ -117,7 +118,7 @@ export async function probeJson(
     } catch (e) {
       if (e instanceof ProbeError) throw e;
       if (timedOut) throw new ProbeError(`timed out after ${timeoutMs}ms`, "timeout");
-      const cause = scrubEndpointText(e instanceof Error ? e.message : String(e), 200);
+      const cause = scrubEndpointText(safeErrText(e), 200);
       throw new ProbeError(cause || "network error", "network");
     }
     if (total === 0) throw new ProbeError("malformed JSON response (empty body)", "malformed");

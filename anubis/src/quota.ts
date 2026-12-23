@@ -5,7 +5,7 @@
 // State persists in ~/.ra/quota.json (RA_QUOTA_PATH overrides, for tests).
 
 import { providerKindOf } from "./provider-error.ts";
-import { capRenderField, renderNum, renderOmitted, renderStr, RENDER_ITEMS_MAX } from "./truncate.ts";
+import { capRenderField, renderNum, renderOmitted, renderStr, safeEntries, safeGet, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
@@ -17,6 +17,9 @@ export const DEFAULT_COOLDOWN_MS = 15 * 60_000;
  *  unbounded; a fifo quota.json blocked quotaHealth forever
  *  (timeout 124 proven). Oversize/non-regular = corrupt path. */
 export const QUOTA_STORE_MAX_BYTES = 1024 * 1024;
+/** Store entries cap (PROVISIONAL): 1 MiB of tiny entries is ~10k
+ *  providers; real pools are dozens. Health/sort saturate here. */
+export const QUOTA_ENTRIES_MAX = 4096;
 
 const storePath = (): string => process.env.RA_QUOTA_PATH ?? join(homedir(), ".ra", "quota.json");
 
@@ -25,9 +28,16 @@ type Store = Record<string, { until: number; reason: string; hits: number }>;
 function load(): Store {
   try {
     const bounded = readJsonFileBounded(storePath(), QUOTA_STORE_MAX_BYTES);
-    if (bounded.ok && bounded.value && typeof bounded.value === "object" && !Array.isArray(bounded.value)) return bounded.value as Store;
+    if (bounded.ok && bounded.value && typeof bounded.value === "object" && !Array.isArray(bounded.value)) {
+      // Null-prototype copy (W1-m): a "__proto__" provider key was
+      // silently swallowed by prototype assignment on save, so that
+      // provider could never be marked exhausted. Entries capped.
+      const store: Store = Object.create(null);
+      for (const [k, v] of safeEntries(bounded.value).slice(0, QUOTA_ENTRIES_MAX)) store[k] = v as Store[string];
+      return store;
+    }
   } catch { /* corrupt — start fresh */ }
-  return {};
+  return Object.create(null);
 }
 
 function save(store: Store): void {
@@ -79,7 +89,7 @@ export function markExhausted(provider: string, reason: string, until = Date.now
   store[key] = {
     until: finiteOr(until, Date.now() + DEFAULT_COOLDOWN_MS),
     reason: renderStr(reason).slice(0, 160),
-    hits: renderNum(prev && typeof prev === "object" ? prev.hits : undefined) + 1,
+    hits: Math.min(renderNum(safeGet(prev, "hits")), 1_000_000) + 1,
   };
   save(store);
 }
@@ -88,14 +98,15 @@ export function markExhausted(provider: string, reason: string, until = Date.now
 export function exhaustedUntil(provider: string, now = Date.now()): number | null {
   const at = finiteOr(now, Date.now());
   const entry = load()[quotaKey(provider)];
-  if (!entry || typeof entry !== "object" || typeof entry.until !== "number" || !Number.isFinite(entry.until)) return null;
-  if (entry.until <= at) {
+  const until = safeGet(entry, "until");
+  if (typeof until !== "number" || !Number.isFinite(until)) return null;
+  if (until <= at) {
     const store = load();
     delete store[quotaKey(provider)];
     save(store);
     return null;
   }
-  return entry.until;
+  return until;
 }
 
 export function isExhausted(provider: string, now = Date.now()): boolean {
@@ -122,9 +133,10 @@ export function quotaHealth(now = Date.now()): QuotaHealth[] {
   const at = finiteOr(now, Date.now());
   const store = load();
   const out: QuotaHealth[] = [];
-  for (const [provider, entry] of Object.entries(store)) {
-    if (!entry || typeof entry !== "object" || typeof entry.until !== "number" || !Number.isFinite(entry.until) || entry.until <= at) continue;
-    out.push({ provider: provider.slice(0, QUOTA_KEY_MAX_CHARS), exhaustedUntil: entry.until, minutesLeft: Math.min(QUOTA_MINUTES_LEFT_MAX, Math.ceil((entry.until - at) / 60_000)), hits: renderNum(entry.hits), reason: renderStr(entry.reason).slice(0, 160) });
+  for (const [provider, entry] of safeEntries(store)) {
+    const until = safeGet(entry, "until");
+    if (typeof until !== "number" || !Number.isFinite(until) || until <= at) continue;
+    out.push({ provider: provider.slice(0, QUOTA_KEY_MAX_CHARS), exhaustedUntil: until, minutesLeft: Math.min(QUOTA_MINUTES_LEFT_MAX, Math.ceil((until - at) / 60_000)), hits: renderNum(safeGet(entry, "hits")), reason: renderStr(safeGet(entry, "reason")).slice(0, 160) });
   }
   return out.sort((a, b) => a.minutesLeft - b.minutesLeft);
 }

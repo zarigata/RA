@@ -1,0 +1,29 @@
+W1-m residual: ping/which/quota/profile delegate core null/hostile bounds
+Loop iteration 2026-12-23 0316Z, HEAD 8bd045f pre-fix. Measured probe
+(bun, hostile shapes) before/after:
+
+PRE-FIX (proven live):
+  profileNotableRegex(getter cfg/models/proxy keys) THROW getter boom
+  pingAll(getter env)                               THROW getter boom
+  formatPings(getter ok/notable)                    THROW getter boom
+  pingUrl(hostile notable.test)                     ok=false "regex boom"
+  rankForJob(getter model/local)                    THROW getter boom
+  MODEL_PROFILES.push(Infinity score)               scoreModel -> Infinity
+  markExhausted("__proto__")                        isExhausted -> false (swallowed)
+
+POST-FIX:
+  all getter shapes above                           degrade absent/default, no throw
+  pingUrl(hostile notable)                          ok=true, notable=[]
+  pingUrl(hostile throw toString)                   ok=false, error="unknown error"
+  MODEL_PROFILES/DEFAULT_PROFILE/JOBS               frozen (push throws)
+  markExhausted("__proto__")                        isExhausted -> true, health lists it
+  quota store 10k entries                           health saturates <=4096
+  profileFor(100k-char id + family)                 scan-capped, DEFAULT_PROFILE
+  normal ping/which/quota/profile renders           byte-identical (test-pinned)
+
+Fix (PROVISIONAL deny/default): safeKeys/safeErrText (truncate.ts);
+ping/which rebuild plain env/config via safeGet before delegates that
+read fields directly; formatPings normalizes rows once; quota store
+null-prototype + 4096-entry cap + hits saturate; profile table frozen,
+id scan cap 1024, finite-score guards. No visible surface changed,
+no screenshots.

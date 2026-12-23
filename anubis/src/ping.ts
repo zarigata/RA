@@ -3,7 +3,7 @@
 import { RA_USER_AGENT } from "./provider-error.ts";
 import { BRAND } from "../../ra/src/brand.ts";
 import { probeJson, redactProbeUrl, validModelNames, type ProbeFetch } from "./probe-fetch.ts";
-import { capRenderField, capRenderList, renderArr, renderNum, renderOmitted, renderStr, RENDER_ITEMS_MAX } from "./truncate.ts";
+import { capRenderField, capRenderList, renderArr, renderNum, renderOmitted, renderStr, safeErrText, safeGet, safeKeys, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface PingResult {
   name: string;
@@ -27,7 +27,8 @@ export const NOTABLE_TOKENS_MAX = 100;
 
 export function notableRegex(...configuredModels: Array<string | undefined>): RegExp {
   const tokens = new Set(["gemma"]);
-  for (const m of configuredModels) {
+  // Cap inspected ids too: 10M empty ids never fill the token cap.
+  for (const m of configuredModels.slice(0, 4096)) {
     if (typeof m !== "string" || !m) continue;
     if (tokens.size >= NOTABLE_TOKENS_MAX) break;
     const bare = m.includes("/") ? m.split("/").pop()! : m;
@@ -46,9 +47,12 @@ export function notableRegex(...configuredModels: Array<string | undefined>): Re
 export function profileNotableRegex(
   cfg?: { small_model?: string; model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
 ): RegExp {
-  const models = cfg?.provider?.["ollama-lan"]?.models;
-  const lanModels = models && typeof models === "object" && !Array.isArray(models) ? Object.keys(models) : [];
-  return notableRegex(cfg?.small_model, cfg?.model, ...lanModels);
+  // Throwing getters / hostile Proxy keys read as absent (W1-m).
+  const provider = safeGet(cfg, "provider");
+  const lan = safeGet(provider, "ollama-lan");
+  const lanModels = safeKeys(safeGet(lan, "models"));
+  return notableRegex(renderStr(safeGet(cfg, "small_model")) || undefined,
+    renderStr(safeGet(cfg, "model")) || undefined, ...lanModels);
 }
 
 export async function pingUrl(nameIn: string, url: string, timeoutMs = 3000, notable: RegExp = notableRegex(), fetchImpl?: ProbeFetch): Promise<PingResult> {
@@ -58,15 +62,18 @@ export async function pingUrl(nameIn: string, url: string, timeoutMs = 3000, not
   const t0 = Date.now();
   try {
     const data = await probeJson(`${base}/api/tags`, { timeoutMs, fetchImpl });
-    const models = (data as { models?: unknown } | null)?.models;
+    const models = safeGet(data, "models");
     if (!Array.isArray(models)) {
       return { name, url: shown, ok: false, ms: Date.now() - t0, error: "malformed response (no models list)" };
     }
-    const names = validModelNames(models, (m) =>
-      m && typeof m === "object" ? ((m as { name?: unknown }).name ?? (m as { model?: unknown }).model) : undefined);
-    return { name, url: shown, ok: true, ms: Date.now() - t0, models: names.length, notable: names.filter((n) => notable.test(n)).slice(0, 4) };
+    const names = validModelNames(models, (m) => safeGet(m, "name") ?? safeGet(m, "model"));
+    // A hostile/broken notable matcher must not fail a healthy ping.
+    const notableNames = names.filter((n) => {
+      try { return !!notable && typeof notable.test === "function" && notable.test(n); } catch { return false; }
+    }).slice(0, 4);
+    return { name, url: shown, ok: true, ms: Date.now() - t0, models: names.length, notable: notableNames };
   } catch (e) {
-    return { name, url: shown, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
+    return { name, url: shown, ok: false, ms: Date.now() - t0, error: safeErrText(e) };
   }
 }
 
@@ -80,21 +87,21 @@ export async function pingCloud(baseURL: string, apiKey: string, timeoutMs = 500
       fetchImpl,
       headers: { Authorization: `Bearer ${renderStr(apiKey)}`, "User-Agent": RA_USER_AGENT },
     });
-    const list = (data as { data?: unknown } | null)?.data;
+    const list = safeGet(data, "data");
     if (!Array.isArray(list)) {
       return { name: "cloud", url: shown, ok: false, ms: Date.now() - t0, error: "malformed response (no models list)" };
     }
     return { name: "cloud", url: shown, ok: true, ms: Date.now() - t0, models: list.length };
   } catch (e) {
-    return { name: "cloud", url: shown, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
+    return { name: "cloud", url: shown, ok: false, ms: Date.now() - t0, error: safeErrText(e) };
   }
 }
 
 export async function pingAll(envIn: Record<string, string | undefined>, configured?: { small_model?: string; model?: string; provider?: Record<string, { models?: Record<string, unknown> }> }): Promise<PingResult[]> {
-  const env = envIn && typeof envIn === "object" ? envIn : {};
   const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
-  const lan = str(env.OLLAMA_LAN_URL) ?? "http://localhost:11434";
-  const local = str(env.OLLAMA_LOCAL_URL) ?? "http://localhost:11434";
+  const envGet = (k: string) => str(safeGet(envIn, k));
+  const lan = envGet("OLLAMA_LAN_URL") ?? "http://localhost:11434";
+  const local = envGet("OLLAMA_LOCAL_URL") ?? "http://localhost:11434";
   const notable = profileNotableRegex(configured);
   const lanTag = lanTagOf(lan);
   const out: PingResult[] = [
@@ -103,11 +110,12 @@ export async function pingAll(envIn: Record<string, string | undefined>, configu
   if (local.replace(/\/$/, "") !== lan.replace(/\/$/, "")) {
     out.push(await pingUrl("local", local, 3000, notable));
   }
-  if (str(env.OLLAMA_API_KEY)) {
-    out.push(await pingCloud(str(env.OLLAMA_BASE_URL) ?? "https://ollama.com/v1", str(env.OLLAMA_API_KEY)!));
+  if (envGet("OLLAMA_API_KEY")) {
+    out.push(await pingCloud(envGet("OLLAMA_BASE_URL") ?? "https://ollama.com/v1", envGet("OLLAMA_API_KEY")!));
   }
-  if (str(env.ANTHROPIC_API_KEY)) {
-    out.push(await pingAnthropic(env, configured?.provider));
+  if (envGet("ANTHROPIC_API_KEY")) {
+    const providers = safeGet(configured, "provider");
+    out.push(await pingAnthropic(envIn, providers && typeof providers === "object" ? providers as never : undefined));
   }
   return out;
 }
@@ -118,16 +126,24 @@ export async function pingAnthropic(
   providers?: Record<string, { options?: { baseURL?: string; apiKey?: string } }>,
 ): Promise<PingResult> {
   const { AnthropicClient } = await import("./anthropic.ts");
-  const safeEnv = env && typeof env === "object" ? env : {};
-  const safeProviders = providers && typeof providers === "object" ? providers : undefined;
-  const client = AnthropicClient.fromEnv(safeEnv, safeProviders?.claude ?? safeProviders?.anthropic);
+  // Rebuild plain records via safeGet: fromEnv reads fields directly,
+  // so a throwing getter there would crash the ping raw (W1-m).
+  const plain = (o: unknown, keys: string[]) => Object.fromEntries(
+    keys.map((k) => [k, safeGet(o, k)]).filter(([, v]) => typeof v === "string"));
+  // All string env vars (capped): {env:VAR} placeholders resolve as before.
+  const safeEnv = plain(env, safeKeys(env)) as Record<string, string | undefined>;
+  const def = safeGet(providers, "claude") ?? safeGet(providers, "anthropic");
+  const opts = safeGet(def, "options");
+  const safeDef = def && typeof def === "object"
+    ? { options: plain(opts, ["baseURL", "apiKey"]) } : undefined;
+  const client = AnthropicClient.fromEnv(safeEnv, safeDef as never);
   if (!client) return { name: "claude", url: "api.anthropic.com", ok: false, ms: 0, error: "no usable key" };
   const t0 = Date.now();
   try {
     const models = await client.listModels(5000);
     return { name: "claude", url: client.baseURL, ok: true, ms: Date.now() - t0, models: models.length };
   } catch (e) {
-    return { name: "claude", url: client.baseURL, ok: false, ms: Date.now() - t0, error: String(e) };
+    return { name: "claude", url: client.baseURL, ok: false, ms: Date.now() - t0, error: safeErrText(e) };
   }
 }
 
@@ -140,7 +156,14 @@ function lanTagOf(url: string): string {
 }
 
 export function formatPings(pings: PingResult[], configuredSmall?: string): string {
-  const all = renderArr<PingResult>(pings);
+  // Normalize via safeGet once: throwing field getters read absent.
+  const all: PingResult[] = renderArr<PingResult>(pings).map((p) => ({
+    name: renderStr(safeGet(p, "name")), url: renderStr(safeGet(p, "url")),
+    ok: safeGet(p, "ok") === true, ms: renderNum(safeGet(p, "ms")),
+    models: renderNum(safeGet(p, "models")),
+    notable: Array.isArray(safeGet(p, "notable")) ? (safeGet(p, "notable") as unknown[]).filter((x): x is string => typeof x === "string") : undefined,
+    error: typeof safeGet(p, "error") === "string" ? safeGet(p, "error") as string : undefined,
+  }));
   const lines = [`${BRAND.proseName} ping`];
   for (const p of all.slice(0, RENDER_ITEMS_MAX)) {
     if (p.ok) {

@@ -7,7 +7,7 @@
 // scientific constants — they exist so the capability router can pick the
 // right specialist and so quota failover degrades gracefully.
 
-import { capRenderField, renderStr } from "./truncate.ts";
+import { capRenderField, renderNum, renderStr, safeGet } from "./truncate.ts";
 
 export type Job = "code" | "research" | "reasoning" | "review" | "chat" | "docs";
 
@@ -134,9 +134,24 @@ export const MODEL_PROFILES: ModelProfile[] = [
   },
 ];
 
+/* W1-m bounds (PROVISIONAL): the profile table was poisonable —
+ * a pushed Infinity-score profile made scoreModel return Infinity
+ * (proven live), a throwing match/scores getter would crash every
+ * route. Freeze table + entries + scores + match lists + JOBS;
+ * curated values are constants, normal routing byte-identical. */
+for (const p of MODEL_PROFILES) {
+  Object.freeze(p.match); Object.freeze(p.scores); Object.freeze(p);
+}
+Object.freeze(MODEL_PROFILES);
+Object.freeze(DEFAULT_PROFILE.match); Object.freeze(DEFAULT_PROFILE.scores);
+Object.freeze(DEFAULT_PROFILE); Object.freeze(JOBS);
+
+/** Model ids scan-capped for matching: real ids are <200 chars. */
+export const PROFILE_ID_SCAN_MAX_CHARS = 1024;
+
 /** Best-matching profile for a model id (provider-prefixed or bare). */
 export function profileFor(model: string): ModelProfile {
-  const id = renderStr(model).toLowerCase();
+  const id = renderStr(model).slice(0, PROFILE_ID_SCAN_MAX_CHARS).toLowerCase();
   for (const p of MODEL_PROFILES) {
     if (p.match.some((m) => id.includes(m))) return p;
   }
@@ -148,7 +163,7 @@ const safeJob = (job: Job): Job => (JOBS.includes(job) ? job : "chat");
 
 /** Capability score for one job. */
 export function scoreModel(model: string, job: Job): number {
-  return profileFor(model).scores[safeJob(job)];
+  return renderNum(safeGet(profileFor(model).scores, safeJob(job)));
 }
 
 export interface RankedModel {
@@ -180,11 +195,11 @@ export function rankForJob(
   const entries = (Array.isArray(models) ? models : []).slice(0, RANK_CANDIDATES_MAX);
   return entries
     .flatMap((entry) => {
-      const model = typeof entry === "string" ? entry : entry && typeof entry === "object" ? renderStr(entry.model) : "";
+      const model = typeof entry === "string" ? entry : renderStr(safeGet(entry, "model"));
       if (!model) return [];
-      const local = typeof entry === "string" ? !/^(ollama-cloud|cloud|claude|anthropic)\//i.test(model) : entry.local === true;
+      const local = typeof entry === "string" ? !/^(ollama-cloud|cloud|claude|anthropic)\//i.test(model) : safeGet(entry, "local") === true;
       const p = profileFor(model);
-      return [{ model, score: p.scores[safeJob(job)] + (local ? bonus : 0), note: p.note, local }];
+      return [{ model, score: renderNum(safeGet(p.scores, safeJob(job))) + (local ? bonus : 0), note: renderStr(safeGet(p, "note")), local }];
     })
     .sort((a, b) => b.score - a.score || (a.local === b.local ? a.model.localeCompare(b.model) : a.local ? -1 : 1));
 }
@@ -203,6 +218,7 @@ export function jobForRole(role: string, tier?: string): Job {
 export function formatProfile(model: string): string {
   const safe = renderStr(model);
   const p = profileFor(safe);
-  const top = JOBS.filter((j) => p.scores[j] >= Math.max(...JOBS.map((x) => p.scores[x])) - 0.5);
+  const scoreOf = (j: Job) => renderNum(safeGet(p.scores, j));
+  const top = JOBS.filter((j) => scoreOf(j) >= Math.max(...JOBS.map(scoreOf)) - 0.5);
   return `${capRenderField(safe)} — ${top.join("/")}: ${capRenderField(p.note)}`;
 }

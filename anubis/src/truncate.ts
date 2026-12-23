@@ -83,3 +83,27 @@ export function safeEntries(obj: unknown): Array<[string, unknown]> {
     return [];
   }
 }
+
+/** Keys without touching values (Object.entries fires value
+ *  getters); hostile Proxy ownKeys reads as no keys. Capped. */
+export function safeKeys(obj: unknown, max = 4096): string[] {
+  try {
+    return obj && typeof obj === "object" && !Array.isArray(obj)
+      ? Object.keys(obj as Record<string, unknown>).slice(0, max) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Error text that cannot throw: hostile message getters /
+ *  toString degrade to a named unknown, normal errors identical. */
+export function safeErrText(e: unknown): string {
+  const msg = safeGet(e, "message");
+  if (typeof msg === "string" && msg) return msg;
+  try {
+    const s = String(e);
+    return s && s !== "[object Object]" ? s : "unknown error";
+  } catch {
+    return "unknown error";
+  }
+}

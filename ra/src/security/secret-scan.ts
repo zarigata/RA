@@ -85,12 +85,40 @@ export interface ScanReport {
 export const DEFAULT_MAX_BLOB_BYTES = 2 * 1024 * 1024;
 const COMMIT_LIST_CAP = 10;
 
+/** PROVISIONAL entry bounds (W1-m, 2026-12-23): exported entries raw-
+ *  threw on null/junk (fingerprint/entropy/placeholderReason/scanText/
+ *  scanHistory opts+git runner/formatScanReport getters), allowlist
+ *  null/getter entries threw and its reason echoed unbounded (1M
+ *  chars), repeated-secret lines grew unbounded with O(n^2) dedupe
+ *  (~6.8s + 200k lines), placeholder/entropy analysed unbounded
+ *  values, NaN length bucketed "128+", junk maxBlobBytes (NaN/
+ *  Infinity) defeated the blob cap, a throwing/junk git runner raw-
+ *  threw instead of a named refusal. Deny-to-default / fail-safe
+ *  (junk value stays suspected, never placeholder) / caps mirroring
+ *  render caps; normal behaviour identical. */
+export const SCAN_ALLOWLIST_MAX = 1_000;
+export const SCAN_LINES_MAX = 1_000;
+export const SCAN_VALUE_ANALYSIS_MAX_CHARS = 8_192;
+export const SCAN_ENTROPY_MAX_CHARS = 65_536;
+export const SCAN_MAX_BLOB_BYTES_CAP = 64 * 1024 * 1024;
+export const SCAN_GIT_LINES_MAX = 2_000_000;
+const safeGet = (obj: unknown, key: string): unknown => {
+  try {
+    return obj !== null && (typeof obj === "object" || typeof obj === "function")
+      ? (obj as Record<string, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const safeStr = (v: unknown): string => (typeof v === "string" ? v : "");
+
 export function fingerprint(value: string): string {
-  return createHash("sha256").update("ra-secret-scan\0").update(value).digest("hex").slice(0, 12);
+  return createHash("sha256").update("ra-secret-scan\0").update(safeStr(value)).digest("hex").slice(0, 12);
 }
 
 export function lengthBucket(len: number): string {
-  if (len < 16) return "<16";
+  if (typeof len !== "number" || !Number.isFinite(len) || len < 16) return "<16";
   if (len < 32) return "16-31";
   if (len < 64) return "32-63";
   if (len < 128) return "64-127";
@@ -99,12 +127,14 @@ export function lengthBucket(len: number): string {
 
 /** Shannon entropy, bits per character. */
 export function entropy(value: string): number {
-  if (!value) return 0;
+  if (typeof value !== "string" || !value) return 0;
+  // Bounded sample: identical for values within the cap.
+  const sample = value.length > SCAN_ENTROPY_MAX_CHARS ? value.slice(0, SCAN_ENTROPY_MAX_CHARS) : value;
   const counts = new Map<string, number>();
-  for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  for (const ch of sample) counts.set(ch, (counts.get(ch) ?? 0) + 1);
   let h = 0;
   for (const n of counts.values()) {
-    const p = n / value.length;
+    const p = n / sample.length;
     h -= p * Math.log2(p);
   }
   return h;
@@ -130,6 +160,11 @@ const SUBSTRING_MARKERS = ["xxxxxxxx", "00000000", "1234567890", "abcdefghij", "
  * The value itself is never returned or logged.
  */
 export function placeholderReason(value: string, path: string, cls?: SecretClass): string | null {
+  // Junk value: fail-safe suspected (null), never placeholder.
+  if (typeof value !== "string" || !value) return null;
+  path = safeStr(path);
+  // Analyse a bounded prefix: a marker beyond it stays suspected.
+  if (value.length > SCAN_VALUE_ANALYSIS_MAX_CHARS) value = value.slice(0, SCAN_VALUE_ANALYSIS_MAX_CHARS);
   const lower = value.toLowerCase();
   if (value.includes("${") || value.includes("{{")) return "template reference, not a literal";
   if (/process\.env|os\.environ|getenv|env:/i.test(value)) return "environment reference, not a literal";
@@ -196,6 +231,24 @@ export type TextFinding = Omit<SecretFinding, "paths" | "commits" | "commitCount
  * report at any entropy, with placeholder classification sorting.
  */
 export function scanText(text: string, path: string, allowlist: AllowlistEntry[] = []): TextFinding[] {
+  if (typeof text !== "string" || !text) return [];
+  path = safeStr(path);
+  const allowedEntries: AllowlistEntry[] = [];
+  if (Array.isArray(allowlist)) {
+    for (const entry of allowlist.slice(0, SCAN_ALLOWLIST_MAX)) {
+      if (!entry || typeof entry !== "object") continue;
+      const fp = safeGet(entry, "fingerprint");
+      const pathIncludes = safeGet(entry, "pathIncludes");
+      const cls = safeGet(entry, "class");
+      const reason = safeGet(entry, "reason");
+      allowedEntries.push({
+        fingerprint: typeof fp === "string" && fp ? fp.slice(0, 512) : undefined,
+        pathIncludes: typeof pathIncludes === "string" && pathIncludes ? pathIncludes.slice(0, 2_048) : undefined,
+        class: typeof cls === "string" ? (cls as SecretClass) : undefined,
+        reason: safeStr(reason).slice(0, 2_048),
+      });
+    }
+  }
   const raw: RawMatch[] = [];
   const lineStarts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") lineStarts.push(i + 1);
@@ -248,19 +301,25 @@ export function scanText(text: string, path: string, allowlist: AllowlistEntry[]
   );
 
   const byKey = new Map<string, TextFinding>();
+  const lineSets = new Map<string, Set<number>>();
   for (const r of kept) {
     const fp = fingerprint(r.value);
     const key = `${r.class}:${fp}`;
     const existing = byKey.get(key);
     if (existing) {
-      if (!existing.lines.includes(r.line)) existing.lines.push(r.line);
+      const seen = lineSets.get(key)!;
+      if (seen.size < SCAN_LINES_MAX && !seen.has(r.line)) {
+        seen.add(r.line);
+        existing.lines.push(r.line);
+      }
       continue;
     }
+    lineSets.set(key, new Set([r.line]));
     let reason = r.headerOnly
       ? "private-key header only, no key body"
       : placeholderReason(r.value, path, r.class);
     if (!reason) {
-      const allowed = allowlist.find(
+      const allowed = allowedEntries.find(
         (a) =>
           (!a.fingerprint || a.fingerprint === fp) &&
           (!a.pathIncludes || path.includes(a.pathIncludes)) &&
@@ -302,8 +361,34 @@ export class SecretScanError extends Error {}
  * counted, never silently ignored.
  */
 export function scanHistory(cwd: string, opts: ScanOptions = {}): ScanReport {
-  const maxBlobBytes = opts.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
-  const git = opts.git ?? defaultGit(cwd);
+  if (typeof cwd !== "string" || !cwd.trim() || cwd.length > 4096) {
+    throw new SecretScanError("not a git repository: cwd must be a non-empty string path (Next: pass --cwd DIR pointing at a git checkout)");
+  }
+  const rawMax = safeGet(opts, "maxBlobBytes");
+  const maxBlobBytes =
+    typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax >= 0
+      ? Math.min(Math.floor(rawMax), SCAN_MAX_BLOB_BYTES_CAP)
+      : DEFAULT_MAX_BLOB_BYTES;
+  const rawAllowlist = safeGet(opts, "allowlist");
+  const allowlist = Array.isArray(rawAllowlist) ? (rawAllowlist as AllowlistEntry[]) : [];
+  const rawGit = safeGet(opts, "git");
+  const gitImpl = typeof rawGit === "function" ? (rawGit as ScanOptions["git"] & Function) : defaultGit(cwd);
+  // A throwing/junk git runner is a named refusal, never a fake-clean
+  // empty report.
+  const git = (args: string[], input?: string): { status: number; stdout: Buffer; stderr: string } => {
+    let r: unknown;
+    try {
+      r = gitImpl(args, input);
+    } catch {
+      throw new SecretScanError("secret scan: git runner failed (Next: check git is installed and the checkout is readable)");
+    }
+    const status = safeGet(r, "status");
+    const stdout = safeGet(r, "stdout");
+    if (typeof status !== "number" || !Number.isFinite(status) || !Buffer.isBuffer(stdout)) {
+      throw new SecretScanError("secret scan: git runner returned malformed output (Next: check git is installed and the checkout is readable)");
+    }
+    return { status, stdout, stderr: safeStr(safeGet(r, "stderr")) };
+  };
 
   const probe = git(["rev-parse", "--git-dir"]);
   if (probe.status !== 0) {
@@ -313,7 +398,11 @@ export function scanHistory(cwd: string, opts: ScanOptions = {}): ScanReport {
   const head = headRes.status === 0 ? headRes.stdout.toString("utf8").trim() || null : null;
 
   const revList = git(["rev-list", "--all"]);
-  const commits = revList.stdout.toString("utf8").split("\n").map((s) => s.trim()).filter(Boolean);
+  const commitLines = revList.stdout.toString("utf8").split("\n");
+  if (commitLines.length > SCAN_GIT_LINES_MAX) {
+    throw new SecretScanError("secret scan: git history exceeds the scan bound (Next: scan a smaller checkout or raise the bound deliberately)");
+  }
+  const commits = commitLines.map((s) => s.trim()).filter(Boolean);
   const report: ScanReport = {
     repo: cwd,
     head,
@@ -366,7 +455,11 @@ export function scanHistory(cwd: string, opts: ScanOptions = {}): ScanReport {
   // miss); batch-check below keeps only blobs and gives sizes, so
   // oversized blobs are never read into memory whole.
   const objects = git(["rev-list", "--objects", "--all"]);
-  for (const line of objects.stdout.toString("utf8").split("\n")) {
+  const objectLines = objects.stdout.toString("utf8").split("\n");
+  if (objectLines.length > SCAN_GIT_LINES_MAX) {
+    throw new SecretScanError("secret scan: git object list exceeds the scan bound (Next: scan a smaller checkout or raise the bound deliberately)");
+  }
+  for (const line of objectLines) {
     if (!line.trim()) continue;
     const m = line.match(/^([0-9a-f]{40,64})(?: ([\s\S]*))?$/);
     if (!m) {
@@ -436,7 +529,7 @@ export function scanHistory(cwd: string, opts: ScanOptions = {}): ScanReport {
         continue;
       }
       report.blobsScanned++;
-      for (const f of scanText(content.toString("utf8"), path, opts.allowlist ?? [])) {
+      for (const f of scanText(content.toString("utf8"), path, allowlist)) {
         const key = `${f.class}:${f.fingerprint}`;
         let agg = aggregated.get(key);
         if (!agg) {
@@ -460,7 +553,7 @@ export function scanHistory(cwd: string, opts: ScanOptions = {}): ScanReport {
         agg.blobCount++;
         for (const p of rec.paths) agg._paths.add(p);
         for (const c of rec.commits) agg._commits.add(c);
-        for (const l of f.lines) agg._lines.add(l);
+        for (const l of f.lines) if (agg._lines.size < SCAN_LINES_MAX) agg._lines.add(l);
       }
     }
     for (const oid of toRead) if (!seen.has(oid)) report.malformedLines++;
@@ -501,7 +594,11 @@ export const SCAN_RENDER_MAX_ROWS = 1_000;
 export const SCAN_RENDER_MAX_LIST = 100;
 const SCAN_TRUNC_RE = /… \[[^\]]*truncated[^\]]*\]$/;
 function boundScanText(text: unknown, cap: number, what: string): string {
-  const s = typeof text === "string" ? text : String(text ?? "");
+  let s: string;
+  if (typeof text === "string") s = text;
+  else {
+    try { s = String(text ?? ""); } catch { s = ""; }
+  }
   if (s.length <= cap) return s;
   if (s.length <= cap + 160 && SCAN_TRUNC_RE.test(s)) return s;
   return `${s.slice(0, cap)}… [${what} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
@@ -509,20 +606,30 @@ function boundScanText(text: unknown, cap: number, what: string): string {
 
 /** Human report. Redacted by construction: findings carry no values. */
 export function formatScanReport(report: ScanReport): string {
-  const findings = Array.isArray(report?.findings) ? report.findings : [];
-  const byClass = report?.byClass && typeof report.byClass === "object" ? Object.entries(report.byClass) : [];
+  const findingsRaw = safeGet(report, "findings");
+  const findings = Array.isArray(findingsRaw) ? findingsRaw : [];
+  const byClassRaw = safeGet(report, "byClass");
+  let byClass: [string, unknown][] = [];
+  let byClassTotal = 0;
+  if (byClassRaw && typeof byClassRaw === "object") {
+    try {
+      const keys = Object.keys(byClassRaw as object);
+      byClassTotal = keys.length;
+      byClass = keys.slice(0, SCAN_RENDER_MAX_LIST).map((k) => [k, safeGet(byClassRaw, k)] as [string, unknown]);
+    } catch { byClass = []; byClassTotal = 0; }
+  }
   const lines: string[] = [];
-  lines.push(`secret scan (full history, redacted): ${boundScanText(report?.repo, SCAN_RENDER_PROSE_MAX_CHARS, "repo")}`);
+  lines.push(`secret scan (full history, redacted): ${boundScanText(safeGet(report, "repo"), SCAN_RENDER_PROSE_MAX_CHARS, "repo")}`);
   lines.push(
-    `head ${report?.head == null ? "(none)" : boundScanText(report.head, SCAN_RENDER_ID_MAX_CHARS, "head")} · commits ${report?.commitsScanned} · blobs scanned ${report?.blobsScanned}` +
-      ` · skipped binary ${report?.blobsSkippedBinary} · skipped oversized ${report?.blobsSkippedOversized}` +
-      (report?.malformedLines ? ` · malformed git lines ${report.malformedLines}` : ""),
+    `head ${safeGet(report, "head") == null ? "(none)" : boundScanText(safeGet(report, "head"), SCAN_RENDER_ID_MAX_CHARS, "head")} · commits ${safeGet(report, "commitsScanned")} · blobs scanned ${safeGet(report, "blobsScanned")}` +
+      ` · skipped binary ${safeGet(report, "blobsSkippedBinary")} · skipped oversized ${safeGet(report, "blobsSkippedOversized")}` +
+      (safeGet(report, "malformedLines") ? ` · malformed git lines ${safeGet(report, "malformedLines")}` : ""),
   );
-  if (report?.emptyHistory) lines.push("empty history: no commits reachable, nothing to scan");
+  if (safeGet(report, "emptyHistory")) lines.push("empty history: no commits reachable, nothing to scan");
   lines.push(
-    `findings ${findings.length}: suspected-real ${report?.suspected} · fixture/placeholder ${report?.placeholders}` +
+    `findings ${findings.length}: suspected-real ${safeGet(report, "suspected")} · fixture/placeholder ${safeGet(report, "placeholders")}` +
       (byClass.length
-        ? ` · by class ${byClass.slice(0, SCAN_RENDER_MAX_LIST).map(([k, v]) => `${boundScanText(k, SCAN_RENDER_ID_MAX_CHARS, "class")}=${v}`).join(" ")}${byClass.length > SCAN_RENDER_MAX_LIST ? ` … ${byClass.length - SCAN_RENDER_MAX_LIST} more class(es) omitted in render (${SCAN_RENDER_MAX_LIST}-item cap)` : ""}`
+        ? ` · by class ${byClass.map(([k, v]) => `${boundScanText(k, SCAN_RENDER_ID_MAX_CHARS, "class")}=${boundScanText(v, SCAN_RENDER_ID_MAX_CHARS, "count")}`).join(" ")}${byClassTotal > SCAN_RENDER_MAX_LIST ? ` … ${byClassTotal - SCAN_RENDER_MAX_LIST} more class(es) omitted in render (${SCAN_RENDER_MAX_LIST}-item cap)` : ""}`
         : ""),
   );
   const list = (vals: unknown, cap: number, what: string) => {
@@ -531,18 +638,21 @@ export function formatScanReport(report: ScanReport): string {
     return arr.length > SCAN_RENDER_MAX_LIST ? `${shown},…${arr.length - SCAN_RENDER_MAX_LIST} more ${what}(s) omitted in render (${SCAN_RENDER_MAX_LIST}-item cap)` : shown;
   };
   for (const f of findings.slice(0, SCAN_RENDER_MAX_ROWS)) {
-    const commits = Array.isArray(f?.commits) ? f.commits : [];
+    const commitsRaw = safeGet(f, "commits");
+    const commits = Array.isArray(commitsRaw) ? commitsRaw : [];
+    const commitCount = safeGet(f, "commitCount");
+    const reason = safeGet(f, "reason");
     lines.push(
-      `  [${boundScanText(f?.classification, SCAN_RENDER_ID_MAX_CHARS, "classification")}] ${boundScanText(f?.class, SCAN_RENDER_ID_MAX_CHARS, "class")} fp=${boundScanText(f?.fingerprint, SCAN_RENDER_ID_MAX_CHARS, "fingerprint")} len=${boundScanText(f?.lengthBucket, SCAN_RENDER_ID_MAX_CHARS, "length bucket")}` +
-        ` ${list(f?.paths, SCAN_RENDER_PROSE_MAX_CHARS, "path")}:${list(f?.lines, SCAN_RENDER_ID_MAX_CHARS, "line")}` +
+      `  [${boundScanText(safeGet(f, "classification"), SCAN_RENDER_ID_MAX_CHARS, "classification")}] ${boundScanText(safeGet(f, "class"), SCAN_RENDER_ID_MAX_CHARS, "class")} fp=${boundScanText(safeGet(f, "fingerprint"), SCAN_RENDER_ID_MAX_CHARS, "fingerprint")} len=${boundScanText(safeGet(f, "lengthBucket"), SCAN_RENDER_ID_MAX_CHARS, "length bucket")}` +
+        ` ${list(safeGet(f, "paths"), SCAN_RENDER_PROSE_MAX_CHARS, "path")}:${list(safeGet(f, "lines"), SCAN_RENDER_ID_MAX_CHARS, "line")}` +
         ` commits=${commits.length ? list(commits, SCAN_RENDER_ID_MAX_CHARS, "commit") : "(unknown)"}` +
-        `${typeof f?.commitCount === "number" && f.commitCount > Math.min(commits.length, SCAN_RENDER_MAX_LIST) ? ` (+${f.commitCount - Math.min(commits.length, SCAN_RENDER_MAX_LIST)} more)` : ""}` +
-        ` blobs=${f?.blobCount}` +
-        (f?.reason ? ` — ${boundScanText(f.reason, SCAN_RENDER_PROSE_MAX_CHARS, "reason")}` : ""),
+        `${typeof commitCount === "number" && commitCount > Math.min(commits.length, SCAN_RENDER_MAX_LIST) ? ` (+${commitCount - Math.min(commits.length, SCAN_RENDER_MAX_LIST)} more)` : ""}` +
+        ` blobs=${boundScanText(safeGet(f, "blobCount"), SCAN_RENDER_ID_MAX_CHARS, "blob count")}` +
+        (reason ? ` — ${boundScanText(reason, SCAN_RENDER_PROSE_MAX_CHARS, "reason")}` : ""),
     );
   }
   if (findings.length > SCAN_RENDER_MAX_ROWS) lines.push(`  … ${findings.length - SCAN_RENDER_MAX_ROWS} more finding row(s) omitted in render (${SCAN_RENDER_MAX_ROWS}-row cap)`);
-  if ((report?.suspected ?? 0) > 0) {
+  if ((Number(safeGet(report, "suspected")) || 0) > 0) {
     lines.push(
       "suspected-real findings need director rotation via the provider dashboard; values are never printed and history is never rewritten by this tool.",
     );

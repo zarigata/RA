@@ -6045,6 +6045,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: security/secret-scan, teams/board
     entries; CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m security/secret-scan entry
+    null/hostile bounds (2026-12-23 loop
+    1646Z):** pre-fix proven live at 855365d:
+    fingerprint/entropy/placeholderReason/
+    scanText raw TypeError on null/junk,
+    allowlist null/getter entries threw, its
+    reason echoed unbounded (1M chars),
+    repeated-secret lines unbounded + O(n^2)
+    dedupe (~6.8s, 200k lines), placeholder/
+    entropy analysed unbounded values, NaN
+    length bucketed "128+", scanHistory junk
+    cwd/opts raw-threw, NaN/Infinity
+    maxBlobBytes defeated the blob cap,
+    throwing/junk git runner raw-threw,
+    formatScanReport getter-hostile threw.
+    Fix (PROVISIONAL deny-to-default /
+    fail-safe / caps mirroring render caps):
+    junk value stays suspected never
+    placeholder, value analysis prefix 8192
+    (late marker stays suspected), entropy
+    sample 65536, allowlist sanitised
+    (1000 entries, reason 2048), lines
+    Set-deduped capped 1000, junk cwd/git
+    runner named SecretScanError refusal
+    (never fake-clean), maxBlobBytes clamped
+    [0, 64MiB] else default, git commit/
+    object lines capped 2M by refusal,
+    render getter-safe. Proof: +6 tests
+    ra/tests/security-secret-scan-entry-
+    bounds.test.ts registered offline (539
+    files), negative control pre-fix 0/6;
+    scoped+neighbours+drift+brand 126/0
+    across 5 files (brand inventory
+    regenerated); measured proof
+    `docs/assets/w1m-secret-scan-entry-
+    bounds.txt`. Full offline list NOT run
+    (hard clock) — no full green claimed.
+    Logic-only, no UI change, no screenshots.
+    Residual: teams/board entries;
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

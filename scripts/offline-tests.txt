@@ -347,6 +347,7 @@ ra/tests/board-status-announcement.test.ts
 ra/tests/board-skill-run.test.ts
 ra/tests/harness-resolved-config.test.ts
 ra/tests/security-secret-scan.test.ts
+ra/tests/security-secret-scan-entry-bounds.test.ts
 ra/tests/sandbox-credential-denial.test.ts
 ra/tests/endpoint-errors.test.ts
 ra/tests/bench-manifest.test.ts

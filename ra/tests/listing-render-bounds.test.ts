@@ -56,15 +56,18 @@ describe("catalog render bounds", () => {
     expect(out).not.toContain("omitted in catalog render");
   });
 
-  test("hostile description/category bounded with truncation named", () => {
+  test("hostile description/category bounded (parse cap 2026-12-23 supersedes render marker)", () => {
     const agents = Array.from({ length: 20 }, (_, i) => ({
       role: `agent${i}`,
       description: "x".repeat(200_000),
       category: "c".repeat(50_000),
     }));
     const out = formatCatalog(projectWithAgents(agents), {});
-    expect(out).toContain(`[description truncated in catalog render: 200000 chars exceeds the ${CATALOG_RENDER_DESCRIPTION_MAX_CHARS}-char cap]`);
-    expect(out).toContain(`[category truncated in catalog render: 50000 chars exceeds the ${CATALOG_RENDER_CATEGORY_MAX_CHARS}-char cap]`);
+    // Entry bounds cap description/category at parse to the render
+    // caps, so the render marker no longer fires for file agents;
+    // the bound itself is the pin (no 200k/50k echo).
+    expect(out).not.toContain("x".repeat(CATALOG_RENDER_DESCRIPTION_MAX_CHARS + 1));
+    expect(out).not.toContain("c".repeat(CATALOG_RENDER_CATEGORY_MAX_CHARS + 1));
     expect(out.length).toBeLessThan(120_000);
   });
 

@@ -535,3 +535,4 @@ ra/tests/legion-lead-pilot-toolworkers-entry-bounds.test.ts
 ra/tests/moa-layers-entry-bounds.test.ts
 ra/tests/packs-entry-bounds.test.ts
 ra/tests/packs-init-proof-entry-bounds.test.ts
+ra/tests/agents-catalog-entry-bounds.test.ts

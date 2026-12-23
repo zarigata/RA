@@ -1,0 +1,38 @@
+W1-m agents/catalog.ts entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1616Z (logic-only, no UI change, no screenshots)
+No paid model runs; local tmp scaffolds only.
+
+Pre-fix probe (live, HEAD 21493b0):
+  agentScopeDirs/listCatalog/  raw TypeError from path.join
+    formatCatalog null cwd
+  parseAgentFrontmatter null   raw TypeError; 1M-char description
+                               returned whole
+  estTokens null               raw TypeError
+  scaffoldAgent(null)          created null.md (regex coerced)
+  scaffold description         "hi\nmode: hidden\ncategory: evil"
+                               injected frontmatter, hidden/evil won
+  searchAgentCatalog           ~10s at 20k entries x 100k-char
+                               descriptions (unbounded lowercasing)
+  catalog cache                grew per-cwd forever
+
+Fix (PROVISIONAL named refusal / deny-to-default / caps):
+  junk cwd named refusal, never cwd; junk role never coerces;
+  parse fields capped description 2048 / category 512 (render
+  caps), raw scanned to agent-file cap; scaffold opts/description
+  validated, description single-line capped (no injection);
+  supplied entries capped 8192, search fields capped 2048,
+  budget NaN/Infinity -> 1200, negative -> 0, cap 100k;
+  cache capped 64 cwds; hostile toString fields render safely.
+  Listing render pin updated: parse cap supersedes render marker.
+
+Proof:
+  new ra/tests/agents-catalog-entry-bounds.test.ts 6/0,
+  registered offline (538 files); negative control pre-fix
+  1 pass/5 fail -> restored 6/0.
+  neighbours+drift+brand 88/0 across 9 files (agents-catalog,
+  agent-catalog-economy, catalog-economy, agent-file-bounded,
+  crlf-frontmatter, listing-render-bounds, brand-inventory
+  regenerated, module-prose-feverbug, new file).
+  Full offline list NOT run (hard clock) — no full green claimed.
+Residual: security/secret-scan, teams/board entries;
+CONFIG_FILE_MAX_BYTES director-gated.

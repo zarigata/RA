@@ -6010,6 +6010,41 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (agents/catalog, security/secret-scan,
     teams/board entries); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m agents/catalog entry null/hostile
+    bounds (2026-12-23 loop 1616Z):** pre-fix
+    proven live at 21493b0: junk cwd raw
+    TypeError from path.join, parse/estTokens
+    raw TypeError on null, frontmatter
+    description/category returned unbounded
+    (1M chars), scaffoldAgent(null) created
+    null.md (regex coerced), newline in scaffold
+    description injected frontmatter (mode:
+    hidden/category: evil won), search
+    lowercased unbounded fields over unbounded
+    entries (~10s at 20k x 100k-char
+    descriptions), catalog cache grew per-cwd
+    forever. Fix (PROVISIONAL named refusal /
+    deny-to-default / caps mirroring render
+    caps): junk roots refuse by name never cwd,
+    junk role never coerces, parse caps
+    description 2048/category 512, scaffold
+    description single-line capped, supplied
+    entries 8192 / search fields 2048 / budget
+    resolved, cache 64 cwds; listing render pin
+    updated (parse cap supersedes marker).
+    Proof: +6 tests
+    ra/tests/agents-catalog-entry-bounds.test.ts
+    registered offline (538 files), negative
+    control pre-fix 1 pass/5 fail; neighbours
+    +drift+brand 88/0 across 9 files, brand
+    inventory regenerated; measured proof
+    `docs/assets/w1m-agents-catalog-entry-
+    bounds.txt`. Full offline list NOT run
+    (hard clock) — no full green claimed.
+    Logic-only, no UI change, no screenshots.
+    Residual: security/secret-scan, teams/board
+    entries; CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

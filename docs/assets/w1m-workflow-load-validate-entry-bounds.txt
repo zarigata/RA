@@ -1,0 +1,43 @@
+W1-m workflows/load.ts + validate.ts entry bounds — measured proof (2026-12-23 loop 1146Z)
+Junk workflow defs reach validation from user modules; only the
+top-level object check existed. Pre-fix live probe:
+- validateWorkflow THROW on array def, {} (def.steps iteration),
+  numeric description/prompt (.trim), string steps/parallel-steps
+  (.forEach), null step/child/forEach-step/gate-check, cyclic tool
+  args (RangeError), moa critics string (.every), opts null,
+  throwing getters; templateRefs/stepRefs/allStepIds/
+  dependencyGraph/ancestorsOf/buildPlan THROW on null/junk,
+  ancestorsOf RangeError on a 100k-deep chain
+- mis-validation: numeric name 123 and step id 123 coerced through
+  RegExp.test and passed, 100k-char slug name valid, moa models
+  string valid, 100k gate steps valid (roster 0), string
+  inputs/tools iterated per-character, gate file-contains numeric
+  pattern valid and invalid 100k pattern echoed whole (100,094
+  chars of errors), packInventory steps string valid
+- load: workflowDirs/loadWorkflows THROW raw path TypeError on
+  junk cwd, resolveInputs THROW on null def/raw and numeric
+  boolean value, unknown 100k input key echoed whole,
+  workflowTemplate interpolated an unvalidated name into
+  generated code ('x"; evil();//'), scaffoldWorkflow(null)
+  coerced to "null" and WROTE workflows/null.ts (probe artifact
+  removed), findWorkflow echoed 100k names whole
+Post-fix same probe: clean.
+- validate: plain-object guards everywhere, iterative ref/
+  ancestor/cycle walks (cyclic args scan once), caps steps/fields
+  1024 + identity/echo 512 PROVISIONAL, named errors for junk
+  inputs/tools/steps/children/forEach/gate-check kinds, getter
+  throw = one named refusal (thrown value never echoed); shipped
+  review-change gate files {ref} shape kept valid
+- load: bounded-slug check before template/scaffold/find (no code
+  interpolation, no null.ts), junk scaffold cwd refuses to write,
+  junk read cwd/opts default, resolveInputs named UsageErrors
+  with bounded echoes, import failure messages bounded
+- normal defs identical: shipped workflows load+validate clean,
+  plan/render pinned in tests
+Tests: +8 ra/tests/workflow-load-validate-entry-bounds.test.ts
+registered offline (528 files); neighbours workflows 19/0 solo
+(e2e 5s timeout flake under parallel load, green solo) + 73/0
+(6 files incl. new); brand-inventory regen 12/0; anubis 524
+pass/5 skip/0 (53 files). Full ra offline NOT run this iteration
+(630s last run vs hard return clock) — no full-list green
+claimed. No visible surface changed, no screenshots.

@@ -22,9 +22,30 @@ import { WorkflowConfigError, type WorkflowDef } from "./types.ts";
  * still find the shipped set; cli-smoke caught this), then
  * ~/.ra/workflows. RA_WORKFLOWS_DIR overrides all (tests/demos).
  */
+/** W1-m entry bounds (PROVISIONAL, 2026-12-23): junk cwd/name/def/
+ *  raw crashed load entry points (path TypeErrors, resolveInputs
+ *  null def/raw + numeric boolean value, scaffoldWorkflow(null)
+ *  coerced to "null" and WROTE workflows/null.ts, workflowTemplate
+ *  interpolated an unvalidated name into generated code, unknown-
+ *  input/findWorkflow echoed 100k-char names whole). Deny/default
+ *  below; normal inputs byte-identical. */
+const LOAD_ECHO_MAX = 512;
+const echoLoad = (v: unknown): string => {
+  const str = typeof v === "string" ? v : String(v);
+  return str.length <= LOAD_ECHO_MAX ? str
+    : `${str.slice(0, LOAD_ECHO_MAX)}… [truncated: ${str.length} chars exceeds the ${LOAD_ECHO_MAX}-char echo cap]`;
+};
+const isLoadObj = (v: unknown): v is Record<string, any> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const safeCwd = (cwd: unknown): string =>
+  typeof cwd === "string" && cwd.length > 0 ? cwd : process.cwd();
+const NAME_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+const isSlugName = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= LOAD_ECHO_MAX && NAME_SLUG_RE.test(v);
+
 export function workflowDirs(cwd = process.cwd()): string[] {
   if (process.env.RA_WORKFLOWS_DIR) return [process.env.RA_WORKFLOWS_DIR];
-  return [...new Set([join(cwd, "workflows"), join(RA_ROOT, "workflows"), join(homedir(), ".ra", "workflows")])];
+  return [...new Set([join(safeCwd(cwd), "workflows"), join(RA_ROOT, "workflows"), join(homedir(), ".ra", "workflows")])];
 }
 
 /** W1-m residual PROVISIONAL: streaming scan cap per workflow dir
@@ -46,7 +67,7 @@ async function importWorkflow(file: string): Promise<WorkflowDef> {
   const mtime = statSync(file).mtimeMs;
   const mod = (await import(`${file}?t=${mtime}`)) as Record<string, unknown>;
   const def = (mod.default ?? mod.workflow) as WorkflowDef | undefined;
-  if (!def || typeof def !== "object") {
+  if (!isLoadObj(def)) {
     throw new Error("module must export a workflow definition (export default defineWorkflow({ ... }))");
   }
   return def;
@@ -54,6 +75,7 @@ async function importWorkflow(file: string): Promise<WorkflowDef> {
 
 /** Load + validate every workflow module in the search dirs. */
 export async function loadWorkflows(cwd = process.cwd(), opts: ValidateOptions = {}): Promise<WorkflowLoadResult> {
+  const safeOpts = isLoadObj(opts) ? opts : {};
   const workflows: LoadedWorkflow[] = [];
   const failures: WorkflowLoadResult["failures"] = [];
   const seen = new Set<string>();
@@ -67,19 +89,19 @@ export async function loadWorkflows(cwd = process.cwd(), opts: ValidateOptions =
       const path = join(dir, file);
       try {
         const def = await importWorkflow(path);
-        const { errors } = validateWorkflow(def, opts);
+        const { errors } = validateWorkflow(def, safeOpts);
         if (errors.length) {
           failures.push({ file: path, errors });
           continue;
         }
         if (seen.has(def.name)) {
-          failures.push({ file: path, errors: [`workflow.name: duplicate workflow '${def.name}' (first definition wins)`] });
+          failures.push({ file: path, errors: [`workflow.name: duplicate workflow '${echoLoad(def.name)}' (first definition wins)`] });
           continue;
         }
         seen.add(def.name);
         workflows.push({ def, file: path });
       } catch (e) {
-        failures.push({ file: path, errors: [e instanceof Error ? e.message : String(e)] });
+        failures.push({ file: path, errors: [echoLoad(e instanceof Error ? e.message : String(e))] });
       }
     }
   }
@@ -88,11 +110,14 @@ export async function loadWorkflows(cwd = process.cwd(), opts: ValidateOptions =
 
 /** Find one workflow by name or throw a usage error naming the known set. */
 export async function findWorkflow(name: string, cwd = process.cwd(), opts: ValidateOptions = {}): Promise<LoadedWorkflow> {
+  if (!isSlugName(name)) {
+    throw new UsageError(`unknown workflow '${echoLoad(name)}' (workflow names are slugs: a-z, 0-9, -)`);
+  }
   const { workflows, failures } = await loadWorkflows(cwd, opts);
   const found = workflows.find((w) => w.def.name === name);
   if (found) return found;
   const invalid = failures.find((f) => f.file.endsWith(`/${name}.ts`));
-  if (invalid) throw new WorkflowConfigError(`workflow '${name}' is invalid: ${invalid.errors.join("; ")} (run \`ra workflow validate ${name}\`)`);
+  if (invalid) throw new WorkflowConfigError(`workflow '${name}' is invalid: ${invalid.errors.map(echoLoad).join("; ")} (run \`ra workflow validate ${name}\`)`);
   const known = workflows.map((w) => w.def.name).join(", ") || "none";
   throw new UsageError(`unknown workflow '${name}' (known: ${known}; scaffold one with \`ra workflow new ${name}\`)`);
 }
@@ -102,16 +127,33 @@ export async function findWorkflow(name: string, cwd = process.cwd(), opts: Vali
  * type, apply defaults, refuse unknown keys and missing requireds.
  */
 export function resolveInputs(def: WorkflowDef, raw: Record<string, string>): Record<string, unknown> {
-  const schema = def.inputs ?? {};
+  if (!isLoadObj(def)) throw new UsageError("workflow definition must be an object — cannot resolve inputs");
+  if (!isLoadObj(raw)) throw new UsageError(`workflow '${echoLoad(def.name)}': inputs must be key=value pairs`);
+  if (def.inputs != null && !isLoadObj(def.inputs)) {
+    throw new UsageError(`workflow '${echoLoad(def.name)}': inputs definition must be an object`);
+  }
+  const schema = isLoadObj(def.inputs) ? def.inputs : {};
+  const declared = Object.keys(schema);
   for (const key of Object.keys(raw)) {
-    if (!schema[key]) throw new UsageError(`workflow '${def.name}': unknown input '${key}' (declared: ${Object.keys(schema).join(", ") || "none"})`);
+    if (!Object.hasOwn(schema, key)) {
+      const shown = declared.slice(0, 32).join(", ") || "none";
+      const more = declared.length > 32 ? `, … (${declared.length - 32} more)` : "";
+      throw new UsageError(`workflow '${echoLoad(def.name)}': unknown input '${echoLoad(key)}' (declared: ${shown}${more})`);
+    }
   }
   const out: Record<string, unknown> = {};
   for (const [name, field] of Object.entries(schema)) {
+    if (!isLoadObj(field)) throw new UsageError(`workflow '${echoLoad(def.name)}': input '${echoLoad(name)}' has an invalid field definition`);
+    if (!["string", "number", "boolean", "json"].includes(field.type)) {
+      throw new UsageError(`workflow '${echoLoad(def.name)}': input '${echoLoad(name)}' has unknown type '${echoLoad(field.type)}' (string|number|boolean|json)`);
+    }
     const value = raw[name];
+    if (value !== undefined && typeof value !== "string") {
+      throw new UsageError(`workflow '${echoLoad(def.name)}': input '${echoLoad(name)}' must be a string value (got ${typeof value})`);
+    }
     if (value === undefined) {
       if (field.default !== undefined) out[name] = field.default;
-      else if (field.required) throw new UsageError(`workflow '${def.name}': missing required input '${name}' (--input ${name}=...)`);
+      else if (field.required) throw new UsageError(`workflow '${echoLoad(def.name)}': missing required input '${echoLoad(name)}' (--input ${echoLoad(name)}=...)`);
       continue;
     }
     switch (field.type) {
@@ -120,24 +162,26 @@ export function resolveInputs(def: WorkflowDef, raw: Record<string, string>): Re
         break;
       case "number": {
         const n = Number(value);
-        if (!Number.isFinite(n)) throw new UsageError(`workflow '${def.name}': input '${name}' needs a number (got '${value}')`);
+        if (!Number.isFinite(n)) throw new UsageError(`workflow '${echoLoad(def.name)}': input '${echoLoad(name)}' needs a number (got '${echoLoad(value)}')`);
         out[name] = n;
         break;
       }
       case "boolean": {
         if (["true", "1", "yes"].includes(value.toLowerCase())) out[name] = true;
         else if (["false", "0", "no"].includes(value.toLowerCase())) out[name] = false;
-        else throw new UsageError(`workflow '${def.name}': input '${name}' needs a boolean (got '${value}')`);
+        else throw new UsageError(`workflow '${echoLoad(def.name)}': input '${echoLoad(name)}' needs a boolean (got '${echoLoad(value)}')`);
         break;
       }
       case "json": {
         try {
           out[name] = JSON.parse(value);
         } catch {
-          throw new UsageError(`workflow '${def.name}': input '${name}' needs valid JSON (got '${value.slice(0, 60)}')`);
+          throw new UsageError(`workflow '${echoLoad(def.name)}': input '${echoLoad(name)}' needs valid JSON (got '${value.slice(0, 60)}')`);
         }
         break;
       }
+      default:
+        throw new UsageError(`workflow '${echoLoad(def.name)}': input '${echoLoad(name)}' has unknown type '${echoLoad(field.type)}' (string|number|boolean|json)`);
     }
   }
   return out;
@@ -145,6 +189,11 @@ export function resolveInputs(def: WorkflowDef, raw: Record<string, string>): Re
 
 /** The `ra workflow new` scaffold — passes validation as written. */
 export function workflowTemplate(name: string): string {
+  // The name is interpolated into generated code — slug only, never
+  // raw caller text.
+  if (!isSlugName(name)) {
+    throw new UsageError(`workflow name '${echoLoad(name)}' must be a slug (a-z, 0-9, -)`);
+  }
   // Absolute import so the scaffold loads from any workflows dir;
   // in the RA repo the relative "../ra/src/workflows/index.ts" also works.
   const indexPath = join(import.meta.dir, "index.ts");
@@ -198,7 +247,8 @@ export default defineWorkflow({
 
 /** Scaffold workflows/<name>.ts under cwd. Refuses to overwrite. */
 export function scaffoldWorkflow(name: string, cwd = process.cwd()): string {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new UsageError(`workflow name '${name}' must be a slug (a-z, 0-9, -)`);
+  if (!isSlugName(name)) throw new UsageError(`workflow name '${echoLoad(name)}' must be a slug (a-z, 0-9, -)`);
+  if (typeof cwd !== "string" || cwd.length === 0) throw new UsageError("workflow scaffold directory is missing — refusing to write");
   const dir = process.env.RA_WORKFLOWS_DIR ?? join(cwd, "workflows");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${name}.ts`);

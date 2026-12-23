@@ -5676,6 +5676,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (workflows/runner.ts entry on junk def/inputs);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: workflows/runner.ts entry
+    null/hostile bounds** (**DONE 2026-12-23 daily
+    evolution**): junk def/opts crashed raw (null
+    def.packInventory / opts.pack, junk hooks/pack/
+    onProgress TypeErrors, throwing def getter leaked
+    its value), silently ran (numeric cwd, string
+    inputs, junk mode = recorded, 5 MB input string =
+    5,000,142-char prompt), or crashed at checkpoint
+    save (cyclic/BigInt inputs); junk runLlm/recorded
+    handler raw errors in summaries (all proven live).
+    Fix (PROVISIONAL deny/default): named
+    WorkflowConfigError entry refusals, sanitized JSON
+    input copy (keys 1024, string 1 MiB, depth 32,
+    nodes 16384), bounded paths/mode/seams/handlers,
+    recorded-handler returns bounded strings; normal
+    defs/opts identical. Proof: +7 tests
+    ra/tests/workflow-runner-entry-bounds.test.ts
+    registered offline (529 files); entry-bounds trio
+    23/0, workflows neighbours 19/0 solo (e2e timeout
+    flake under parallel load, 30/1 combined);
+    anubis 524 pass/5 skip/0 (53 files); full ra
+    offline not run (return clock), no full-list
+    green claimed; measured proof `docs/assets/w1m-
+    workflow-runner-entry-bounds.txt`. Logic-only;
+    Board capture `docs/assets/ra-board-daily-
+    2026-12-23.png` (starter surface, no visible
+    change). Residual: next
+    W1-m audit surface; CONFIG_FILE_MAX_BYTES owner
+    call (director-gated).
+  - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
+    dated `gemini-helium` profile (public Dec 18,
+    $1.50/$7.50, 1M ctx [vendor via secondary]),
+    smoke-passed only, never tuned without live
+    cells (director budget). GPT-Ada invite-only —
+    no profile until public access/price. Watch:
+    5.6 benchmark rows, GPT-6.3 replication, Omega
+    harness-lift claim replication.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).
 - [ ] W5 V1.0 GATE (IN PROGRESS 2026-12-11: fresh-clone proof 1635/0, CHANGELOG.md written; NVIDIA wave complete 8/8 with 0/5 tuned earned — iteration-2 repairs landed 2026-12-11 (TOOL:/bold-verb dialects, completion-repair bound, kimi retry raise, minimax search-replace pacing, laguna token discipline, nemotron aggressive repair; ra 1653/0, anubis 394/5skip/0, smoke 5672/5672); remaining = captain re-gates per benchmarks/ITERATION2_FIRE_LIST.md (≥4 tuned families) + hybrid 900s, then version 1.0.0): release criteria — all suites green; audit blockers zero; live tuned cells for ≥4 families; hybrid 900s re-fire evidence; docs complete; install path clean (`ra` runs from fresh clone); CHANGELOG. Version 1.0.0 only when the gate passes. Repairs landed ≠ tuned earned.

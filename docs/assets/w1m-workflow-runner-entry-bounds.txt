@@ -1,0 +1,32 @@
+W1-m workflows/runner.ts entry bounds — measured proof (2026-12-23 daily evolution)
+Junk def/opts reach runWorkflow from user modules/Board/CLI seams;
+validation guarded the def shape but not the runner entry itself.
+Pre-fix live probe (valid 1-agent-step def, recorded lane):
+- runWorkflow(null, opts) THROW TypeError def.packInventory;
+  runWorkflow(def, null) THROW TypeError opts.pack
+- silently ran to completed: cwd=123, inputs="abc",
+  mode="banana" (treated as recorded), emitTree="x"
+- inputs {topic: 5,000,000-char string} completed with a
+  5,000,142-char prompt packet
+- cyclic / BigInt inputs THROW WorkflowRunsError at checkpoint
+  save (mid-run, after steps compiled)
+- junk onProgress/hooks/pack THROW raw TypeError; junk runLlm and
+  recordedHandlers {look:"x"} raw "is not a function" in step
+  summary; handler returning 123 raw trim TypeError
+- throwing def getter leaked its thrown value ("boom-secret")
+Post-fix same probe: clean.
+- named WorkflowConfigError refusals for junk def/opts/cwd/paths/
+  mode/hooks/pack/callbacks/handlers, thrown getter values never
+  echoed; sanitized JSON input copy (keys 1024, string 1 MiB,
+  depth 32, nodes 16384, cyclic/non-finite/non-JSON refused);
+  recorded-handler returns must be bounded strings
+- normal defs/opts identical: completed run, inputs copied with
+  undefined dropped, omitted inputs default {}
+Tests: +7 ra/tests/workflow-runner-entry-bounds.test.ts
+registered offline (529 files); entry-bounds trio 23/0;
+neighbours workflows 19/0 solo (e2e 5s timeout flake under
+parallel load, 30/1 combined); anubis 524 pass/5 skip/0
+(53 files). Full ra offline NOT run this iteration (return
+clock) — no full-list green claimed. No visible surface
+changed; Board capture docs/assets/ra-board-daily-2026-12-23.png
+(starter surface, crew eyeball provisional).

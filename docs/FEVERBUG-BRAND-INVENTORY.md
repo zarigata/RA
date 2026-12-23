@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4420 tracked text files (plus filename matches);
-53092 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4422 tracked text files (plus filename matches);
+53101 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,9 +19,9 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9358 |
-| internal-id | 7410 |
-| historical | 36288 |
+| brand-label | 9361 |
+| internal-id | 7412 |
+| historical | 36292 |
 | gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 845 | 717 | 524 | 10 | 2096 |
+| readme-docs-wiki | 845 | 717 | 528 | 10 | 2100 |
 | cli-help-version-startup | 768 | 421 | 0 | 4 | 1193 |
 | prompts-agents | 36 | 22 | 0 | 0 | 58 |
 | board-browser | 102 | 104 | 0 | 0 | 206 |
@@ -49,13 +49,13 @@ single count.
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2432 | 2576 | 377 | 0 | 5385 |
+| social-release-assets | 2434 | 2577 | 377 | 0 | 5388 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
-| tests | 3614 | 1697 | 0 | 11 | 5322 |
+| tests | 3615 | 1697 | 0 | 11 | 5323 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1178 | 1071 | 0 | 2 | 2251 |
-| other | 92 | 554 | 0 | 0 | 646 |
+| other | 92 | 555 | 0 | 0 | 647 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,8 +66,8 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34420 |
-| anubis | 4840 |
+| ra | 34428 |
+| anubis | 4841 |
 | legacyPath | 4460 |
 | raEnv | 4137 |
 | egyptian | 3113 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 478 |
+| `scripts/offline-tests.txt` | 479 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

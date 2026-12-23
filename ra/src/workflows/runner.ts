@@ -87,6 +87,142 @@ export interface WorkflowRunOptions {
 
 const SUMMARY_CAP = 4000;
 
+/** W1-m PROVISIONAL entry caps for runWorkflow junk def/inputs. */
+export const WORKFLOW_RUN_INPUT_KEYS_MAX = 1024;
+export const WORKFLOW_RUN_INPUT_STRING_MAX = 1024 * 1024;
+export const WORKFLOW_RUN_INPUT_DEPTH_MAX = 32;
+export const WORKFLOW_RUN_INPUT_NODES_MAX = 16384;
+const RUN_PATH_MAX = 4096;
+const RUN_IDENTITY_MAX = 512;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const runRefuse = (what: string): never => {
+  throw new WorkflowConfigError(`workflow run: ${what}`);
+};
+
+/** Deep-copy inputs, refusing non-JSON/hostile shapes by name. */
+function sanitizeRunInputs(raw: unknown): Record<string, unknown> {
+  if (raw === undefined) return {};
+  if (!isPlainObject(raw)) runRefuse("inputs must be an object of resolved input values");
+  let nodes = 0;
+  const copy = (v: unknown, depth: number, seen: Set<object>): unknown => {
+    if (++nodes > WORKFLOW_RUN_INPUT_NODES_MAX) runRefuse(`inputs exceed the ${WORKFLOW_RUN_INPUT_NODES_MAX}-node cap`);
+    if (depth > WORKFLOW_RUN_INPUT_DEPTH_MAX) runRefuse(`inputs exceed the ${WORKFLOW_RUN_INPUT_DEPTH_MAX}-level depth cap`);
+    if (typeof v === "string") {
+      if (v.length > WORKFLOW_RUN_INPUT_STRING_MAX) runRefuse(`an input string exceeds the ${WORKFLOW_RUN_INPUT_STRING_MAX}-char cap`);
+      return v;
+    }
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) runRefuse("inputs must be JSON values (non-finite number)");
+      return v;
+    }
+    if (v === null || typeof v === "boolean") return v;
+    if (Array.isArray(v)) {
+      if (seen.has(v)) runRefuse("inputs must be JSON values (cyclic value)");
+      seen.add(v);
+      const out = v.map((item) => copy(item, depth + 1, seen));
+      seen.delete(v);
+      return out;
+    }
+    if (isPlainObject(v)) {
+      if (seen.has(v)) runRefuse("inputs must be JSON values (cyclic value)");
+      seen.add(v);
+      const out: Record<string, unknown> = {};
+      for (const [k, item] of Object.entries(v)) {
+        if (k.length > RUN_IDENTITY_MAX) runRefuse(`an input key exceeds the ${RUN_IDENTITY_MAX}-char cap`);
+        if (item !== undefined) out[k] = copy(item, depth + 1, seen);
+      }
+      seen.delete(v);
+      return out;
+    }
+    return runRefuse("inputs must be JSON values (string/number/boolean/null/array/object)");
+  };
+  const keys = Object.keys(raw as Record<string, unknown>);
+  if (keys.length > WORKFLOW_RUN_INPUT_KEYS_MAX) runRefuse(`inputs exceed the ${WORKFLOW_RUN_INPUT_KEYS_MAX}-key cap`);
+  return copy(raw, 0, new Set()) as Record<string, unknown>;
+}
+
+function boundedRunPath(v: unknown, what: string, required: boolean): string | undefined {
+  if (v === undefined && !required) return undefined;
+  if (typeof v !== "string" || v.length === 0 || v.length > RUN_PATH_MAX) {
+    runRefuse(`${what} must be a non-empty string of at most ${RUN_PATH_MAX} chars`);
+  }
+  return v as string;
+}
+
+/**
+ * W1-m: entry null/hostile bounds. Junk def/opts used to crash raw
+ * (null.packInventory, hooks.hasHooks, pack.tools), silently run
+ * (numeric cwd, string inputs, junk mode = recorded, 5 MB input
+ * prompt), or crash at checkpoint save (cyclic/BigInt inputs).
+ * PROVISIONAL deny/default: named WorkflowConfigError refusals,
+ * sanitized input copy, normal defs/opts identical.
+ */
+function normalizeRunEntry(
+  defIn: WorkflowDef,
+  optsIn: WorkflowRunOptions,
+): { def: WorkflowDef; opts: WorkflowRunOptions } {
+  if (!isPlainObject(defIn)) runRefuse("definition must be an object (export default defineWorkflow({ ... }))");
+  if (!isPlainObject(optsIn)) runRefuse("options must be an object with cwd and inputs");
+  let def: WorkflowDef;
+  let opts: WorkflowRunOptions;
+  try {
+    // Spread once: a throwing getter refuses here by name instead of
+    // leaking its thrown value mid-run; later reads hit the copy.
+    def = { ...(defIn as Record<string, unknown>) } as WorkflowDef;
+    opts = { ...(optsIn as Record<string, unknown>) } as WorkflowRunOptions;
+    if (def.recordedHandlers !== undefined) {
+      if (!isPlainObject(def.recordedHandlers)) runRefuse("recordedHandlers must be an object of handler functions");
+      const handlers = { ...def.recordedHandlers };
+      for (const handler of Object.values(handlers)) {
+        if (typeof handler !== "function") runRefuse("recordedHandlers values must be functions");
+      }
+      def = { ...def, recordedHandlers: handlers };
+    }
+    opts = { ...opts, inputs: sanitizeRunInputs(opts.inputs) };
+  } catch (e) {
+    if (e instanceof WorkflowConfigError) throw e;
+    runRefuse("definition or options could not be read (a property access threw)");
+  }
+  boundedRunPath(opts!.cwd, "cwd", true);
+  boundedRunPath(opts!.runsDir, "runsDir", false);
+  boundedRunPath(opts!.boardRoot, "boardRoot", false);
+  boundedRunPath(opts!.packRootOverride, "packRootOverride", false);
+  if (opts!.mode !== undefined && opts!.mode !== "recorded" && opts!.mode !== "live") {
+    runRefuse('mode must be "recorded" or "live"');
+  }
+  for (const key of ["emitTree", "runLlm", "onProgress"] as const) {
+    if (opts![key] !== undefined && typeof opts![key] !== "function") runRefuse(`${key} must be a function`);
+  }
+  if (opts!.hooks !== undefined) {
+    const h = opts!.hooks as unknown as Record<string, unknown>;
+    if (!h || typeof h !== "object" || typeof h.hasHooks !== "function" || typeof h.fire !== "function" || typeof h.fireStop !== "function") {
+      runRefuse("hooks must be a HookRuntime");
+    }
+  }
+  if (opts!.approvals !== undefined && (!opts!.approvals || typeof opts!.approvals !== "object")) {
+    runRefuse("approvals must be an approval broker object");
+  }
+  if (opts!.pack !== undefined) {
+    const pack = opts!.pack as unknown as Record<string, unknown>;
+    try {
+      const suites = pack?.suites as Record<string, unknown> | undefined;
+      if (
+        !isPlainObject(pack) ||
+        typeof pack.name !== "string" || pack.name.length === 0 || pack.name.length > RUN_IDENTITY_MAX ||
+        typeof pack.root !== "string" || pack.root.length === 0 || pack.root.length > RUN_PATH_MAX ||
+        !Array.isArray(pack.tools) || pack.tools.length > WORKFLOW_RUN_INPUT_KEYS_MAX ||
+        !isPlainObject(suites) || !Array.isArray(suites.scoped) || !isPlainObject(suites.battery)
+      ) runRefuse("pack must be a loaded project pack (name/root/tools/suites)");
+    } catch (e) {
+      if (e instanceof WorkflowConfigError) throw e;
+      runRefuse("pack could not be read (a property access threw)");
+    }
+  }
+  return { def: def!, opts: opts! };
+}
+
 function renderTemplate(
   text: string,
   ctx: { inputs: Record<string, unknown>; outputs: Map<string, StepOutput>; cwd: string; item?: unknown; index?: number },
@@ -132,6 +268,12 @@ function renderValue(
   return value;
 }
 
+/** W1-m: recorded handler returns must be bounded strings. */
+function recordedText(v: unknown): string {
+  if (typeof v !== "string") throw new Error("workflow recorded handler must return a string");
+  return v.length > WORKFLOW_RUN_INPUT_STRING_MAX ? v.slice(0, WORKFLOW_RUN_INPUT_STRING_MAX) : v;
+}
+
 /** Recorded LLM lane for workflows: handlers keyed by step id, honest chars/4. */
 function recordedWorkflowLane(def: WorkflowDef, runId: string): LlmRunner {
   return async ({ task, model, prompt, cwd }) => {
@@ -139,7 +281,7 @@ function recordedWorkflowLane(def: WorkflowDef, runId: string): LlmRunner {
     const handlers = def.recordedHandlers ?? {};
     const handler = handlers[stepId] ?? Object.entries(handlers).find(([key]) => !key.startsWith("moa:") && stepId.startsWith(key))?.[1];
     const text = handler
-      ? await handler(prompt, cwd)
+      ? recordedText(await handler(prompt, cwd))
       : `Recorded lane completed "${task.title}" from a ${prompt.length}-char scoped packet.`;
     const tokensIn = Math.ceil(prompt.length / 4);
     const tokensOut = Math.ceil(text.length / 4);
@@ -206,6 +348,7 @@ interface CompiledWave {
 }
 
 export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): Promise<WorkflowRunRecord> {
+  ({ def, opts } = normalizeRunEntry(def, opts));
   // P5.4: packInventory workflows derive their steps from the bound
   // pack's inventory spec; expansion re-validates strictly below.
   if (def.packInventory) {
@@ -469,7 +612,7 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
               runAgent: async (role: string, task: string, cfg: RaConfig) => {
                 const model = cfg.agent?.[role]?.model ?? "recorded";
                 const output = handler
-                  ? await handler(task, opts.cwd)
+                  ? recordedText(await handler(task, opts.cwd))
                   : task.includes("Critique them")
                     ? `Recorded critique (${role} on ${model}): proposals agree on the files in scope; the strongest elements are the concrete file references; risks: unverified claims need the gate step.`
                     : `Recorded proposal (${role} on ${model}): reviewed the change in the prompt; key files: ${[...new Set(task.match(/(?:[\w.-]+\/)*[\w.-]+\.(?:ts|py|go|md|json)\b/g) ?? [])].slice(0, 6).join(", ") || "none named"}. Assessment: scoped, testable, no unrelated edits.`;
@@ -477,7 +620,7 @@ export async function runWorkflow(def: WorkflowDef, opts: WorkflowRunOptions): P
               },
               synthesize: async (task: string, results) =>
                 synthHandler
-                  ? synthHandler(task, opts.cwd)
+                  ? recordedText(await synthHandler(task, opts.cwd))
                   : `Synthesis (recorded): ${results.length} proposal(s) considered; consensus on the scoped change with gate verification. ${results[0]?.output.slice(0, 240) ?? ""}`,
             }
           : {}),

@@ -25,6 +25,24 @@ import { boundMoaProposals, boundMoaRenderId, boundMoaRenderLine, boundMoaRender
 /** Rough token estimate (~4 chars/token) — same heuristic as cost.ts. */
 const estTokens = (text: string): number => Math.ceil(text.length / 4);
 
+// W1-m entry bounds (PROVISIONAL): every exported entry denies junk to
+// defaults / clamps hostile numbers instead of raw TypeErrors or a
+// silently disabled guard (NaN budget used to switch the cost cap off,
+// NaN layers poisoned the plan). Named refusal stays where the path
+// already throws named (unknown preset, usage errors, empty task).
+const MOA_MODELS_MAX = 64;
+const MOA_CRITICS_MAX = 16;
+const MOA_BUDGET_USD_MAX = 1_000_000;
+const MOA_AGREEMENT_OUTPUTS_MAX = 64;
+const MOA_AGREEMENT_SCAN_CHARS_MAX = 65_536;
+const MOA_ARGV_MAX = 256;
+const MOA_TIMEOUT_SECONDS_MAX = 86_400;
+const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
+const strList = (v: unknown, max: number): string[] | undefined =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, max) : undefined;
+const finiteIn = (v: unknown, min: number, max: number): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= min ? Math.min(v, max) : undefined;
+
 export interface LayeredMoaOptions {
   layers?: number;
   /** Cross-model fan-out for layer 1 (overrides config/preset). */
@@ -98,9 +116,9 @@ export interface LayeredMoaResult {
 export class LayeredMoaError extends Error {
   readonly results: ProposalResult[];
   constructor(message: string, results: ProposalResult[]) {
-    super(message);
+    super(typeof message === "string" ? message : "Layered MoA failed");
     this.name = "LayeredMoaError";
-    this.results = results;
+    this.results = Array.isArray(results) ? results : [];
   }
 }
 
@@ -116,15 +134,25 @@ export interface LayerPlan {
 
 /** Resolve the effective layer plan: flags > preset > moa config > defaults. */
 export function resolveLayerPlan(config: RaConfig, options: LayeredMoaOptions = {}): LayerPlan {
-  const preset = options.team ? config.teams?.[options.team] : undefined;
-  if (options.team && !preset) throw new Error(`Unknown team preset: ${options.team} (configure it under teams: in ra.json)`);
-  const defaultModels = [...new Set([config.small_model ?? "ollama-lan/qwen3.8:latest", config.model].filter(Boolean))];
+  const cfg: Record<string, any> = isObj(config) ? config : {};
+  const opts: Record<string, any> = isObj(options) ? options : {};
+  const team = typeof opts.team === "string" && opts.team ? opts.team : undefined;
+  const presetRaw = team && isObj(cfg.teams) ? cfg.teams[team] : undefined;
+  if (team && !isObj(presetRaw)) throw new Error(`Unknown team preset: ${team} (configure it under teams: in ra.json)`);
+  const preset: Record<string, any> = isObj(presetRaw) ? presetRaw : {};
+  const moaCfg: Record<string, any> = isObj(cfg.moa) ? cfg.moa : {};
+  const defaultModels = [...new Set([cfg.small_model ?? "ollama-lan/qwen3.8:latest", cfg.model]
+    .filter((m): m is string => typeof m === "string" && m.length > 0))];
+  const layersRaw = [opts.layers, preset.layers, moaCfg.layers].find((v) => typeof v === "number" && Number.isFinite(v));
+  const budgetRaw = [opts.budgetUsd, preset.budget_usd, moaCfg.budget_usd]
+    .map((v) => finiteIn(v, 0, MOA_BUDGET_USD_MAX)).find((v) => v !== undefined);
+  const roleRaw = [opts.role, preset.role].find((v) => typeof v === "string" && v.length > 0);
   return {
-    models: options.models ?? preset?.models ?? config.moa?.models ?? defaultModels,
-    role: options.role ?? preset?.role ?? "general",
-    critics: options.critics ?? preset?.critics ?? ["maat", "sekhmet"],
-    layers: Math.max(1, Math.min(3, options.layers ?? preset?.layers ?? config.moa?.layers ?? 2)),
-    budgetUsd: options.budgetUsd ?? preset?.budget_usd ?? config.moa?.budget_usd,
+    models: strList(opts.models, MOA_MODELS_MAX) ?? strList(preset.models, MOA_MODELS_MAX) ?? strList(moaCfg.models, MOA_MODELS_MAX) ?? defaultModels,
+    role: (roleRaw ?? "general").slice(0, 128),
+    critics: strList(opts.critics, MOA_CRITICS_MAX) ?? strList(preset.critics, MOA_CRITICS_MAX) ?? ["maat", "sekhmet"],
+    layers: Math.max(1, Math.min(3, Math.floor(layersRaw ?? 2))),
+    budgetUsd: budgetRaw,
   };
 }
 
@@ -149,11 +177,15 @@ export interface AgreementReport {
  * re-run — this is what the balanced router consumes.
  */
 export function agreementMatrix(outputs: Array<{ source: string; output: string }>): AgreementReport {
-  const sources = outputs.map((o) => ({
-    source: o.source,
-    files: [...new Set((o.output.match(FILE_RE) ?? []).map((f) => f.replace(/^\.\//, "")))],
-    errored: /\b(error|failed|cannot|unable)\b/i.test(o.output),
-  }));
+  const entries = (Array.isArray(outputs) ? outputs : []).slice(0, MOA_AGREEMENT_OUTPUTS_MAX);
+  const sources = entries.map((o: any) => {
+    const text = typeof o?.output === "string" ? o.output.slice(0, MOA_AGREEMENT_SCAN_CHARS_MAX) : "";
+    return {
+      source: (typeof o?.source === "string" ? o.source : "").slice(0, 128),
+      files: [...new Set((text.match(FILE_RE) ?? []).map((f) => f.replace(/^\.\//, "")))],
+      errored: /\b(error|failed|cannot|unable)\b/i.test(text),
+    };
+  });
   const all = new Map<string, string[]>();
   for (const s of sources) for (const f of s.files) {
     if (!all.has(f)) all.set(f, []);
@@ -179,23 +211,27 @@ export function agreementMatrix(outputs: Array<{ source: string; output: string 
 /** Pure: pre-flight cost estimate for a layered run (USD). Subscription lanes
  *  (0/0 priced, like Ollama Cloud glm-5.2) legitimately estimate ~$0. */
 export function estimateMoaCost(plan: LayerPlan, task: string): number {
-  const taskTokens = estTokens(task);
+  const p: Record<string, any> = isObj(plan) ? plan : {};
+  const models = strList(p.models, MOA_MODELS_MAX) ?? [];
+  const critics = strList(p.critics, MOA_CRITICS_MAX) ?? [];
+  const taskTokens = estTokens(typeof task === "string" ? task : "");
   let total = 0;
-  for (const model of plan.models) {
+  for (const model of models) {
     total += estimateCost(model, taskTokens + 500, 1500);
   }
-  if (plan.layers >= 2) {
-    const layer1Out = 1500 * plan.models.length;
+  if (typeof p.layers === "number" && Number.isFinite(p.layers) && p.layers >= 2) {
+    const layer1Out = 1500 * models.length;
     // P4.4: critics run on the highest critic-fit model — price that model
     // (falls back to the priciest proposer only for an empty model list).
-    const criticModel = pickModelByRoleFit(plan.models, "critic") ?? "cloud";
-    for (const _critic of plan.critics) total += estimateCost(criticModel, taskTokens + layer1Out, 1000);
+    const criticModel = pickModelByRoleFit(models, "critic") ?? "cloud";
+    for (const _critic of critics) total += estimateCost(criticModel, taskTokens + layer1Out, 1000);
   }
-  return Number(total.toFixed(4));
+  return Number.isFinite(total) && total > 0 ? Number(total.toFixed(4)) : 0;
 }
 
 /** Pure: should the orchestrator offer a mixture for this task? */
 export function shouldSuggestMoa(task: string, config: RaConfig): { suggest: boolean; plan: LayerPlan; estCostUsd: number } | null {
+  if (typeof task !== "string") return null;
   const heavy = /\b(architect|redesign|migrate|refactor|overhaul|rewrite|security|audit|evaluat\w*|design)\b/i.test(task);
   if (!heavy) return null;
   const plan = resolveLayerPlan(config);
@@ -221,6 +257,9 @@ export interface MoaCliFlags {
  * or missing values — the same errors the CLI printed inline before.
  */
 export function parseMoaArgs(argv: string[]): MoaCliFlags {
+  if (!Array.isArray(argv) || argv.length > MOA_ARGV_MAX || argv.some((a) => typeof a !== "string")) {
+    throw new UsageError(`moa arguments must be at most ${MOA_ARGV_MAX} text flags (fix: ra moa "task" --layers 2)`);
+  }
   const flags: MoaCliFlags = {};
   for (let i = 0; i < argv.length; i++) {
     const m = argv[i].match(/^--(roles|concurrency|layers|models|budget|team|timeout)$/);
@@ -236,11 +275,11 @@ export function parseMoaArgs(argv: string[]): MoaCliFlags {
   // NaN that disables the cap or clamps the fan-out (W2 sweep).
   for (const flag of ["concurrency", "layers"] as const) {
     const v = flags[flag];
-    if (v !== undefined && (!/^\d+$/.test(v) || Number(v) < 1)) {
+    if (v !== undefined && (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 999)) {
       throw new UsageError(`--${flag} needs a positive integer (got "${v}"; fix: e.g. --${flag} 2)`);
     }
   }
-  if (flags.budget !== undefined && !/^\d+(\.\d+)?$/.test(flags.budget)) {
+  if (flags.budget !== undefined && (!/^\d+(\.\d+)?$/.test(flags.budget) || Number(flags.budget) > MOA_BUDGET_USD_MAX)) {
     throw new UsageError(`--budget needs a USD amount (got "${flags.budget}"; fix: e.g. --budget 0.50)`);
   }
   return flags;
@@ -254,14 +293,16 @@ export function parseMoaArgs(argv: string[]): MoaCliFlags {
  */
 export function withMoaTimeout<T extends { agent_limits?: { timeout_ms?: number } }>(config: T, timeoutSeconds: string | undefined): T {
   if (timeoutSeconds === undefined) return config;
+  if (!isObj(config)) throw new UsageError(`--timeout needs a loaded config (fix: run ra setup, then retry)`);
   const n = Number(timeoutSeconds);
-  if (!Number.isFinite(n) || n <= 0) throw new UsageError(`--timeout needs seconds > 0 (got "${timeoutSeconds}"; fix: e.g. --timeout 120)`);
-  return { ...config, agent_limits: { ...config.agent_limits, timeout_ms: Math.round(n * 1000) } };
+  if (!Number.isFinite(n) || n <= 0 || n > MOA_TIMEOUT_SECONDS_MAX) throw new UsageError(`--timeout needs seconds > 0 (got "${timeoutSeconds}"; fix: e.g. --timeout 120)`);
+  const limits = isObj((config as Record<string, any>).agent_limits) ? (config as Record<string, any>).agent_limits : {};
+  return { ...config, agent_limits: { ...limits, timeout_ms: Math.round(n * 1000) } };
 }
 
 /** Force a model for one agent run (mirrors the swarm override pattern). */
 function forceModel(config: RaConfig, role: string, model: string): RaConfig {
-  const cfg: RaConfig = { ...config, agent: { ...config.agent, [role]: { ...config.agent?.[role], model } } };
+  const base: Record<string, any> = isObj(config) ? config : {}; const agents: Record<string, any> = isObj(base.agent) ? base.agent : {}; const cfg: RaConfig = { ...base, agent: { ...agents, [role]: { ...(isObj(agents[role]) ? agents[role] : {}), model } } } as RaConfig;
   if ("tier_models" in cfg) Object.assign(cfg, { tier_models: undefined });
   return cfg;
 }
@@ -272,7 +313,9 @@ export async function runLayeredMoa(
   ctx: ToolContext,
   options: LayeredMoaOptions = {},
 ): Promise<LayeredMoaResult> {
-  if (!task.trim()) throw new Error("Layered MoA needs a task");
+  if (typeof task !== "string" || !task.trim()) throw new Error("Layered MoA needs a task");
+  if (!isObj(options)) options = {};
+  if (!isObj(ctx)) ctx = { cwd: process.cwd() } as ToolContext;
   const plan = resolveLayerPlan(config, options);
   if (!plan.models.length || plan.models.length > 8 || new Set(plan.models).size !== plan.models.length) {
     throw new Error("Layered MoA needs 1–8 unique models");
@@ -292,12 +335,14 @@ export async function runLayeredMoa(
   if (unknown.length) {
     throw new Error(`Unknown model(s) in --models: ${unknown.join(", ")}. Configured: ${[...known].join(", ")}`);
   }
-  const concurrency = options.concurrency ?? config.moa?.concurrency ?? 4;
+  const concurrencyRaw = [options.concurrency, isObj(config) && isObj((config as Record<string, any>).moa) ? (config as Record<string, any>).moa.concurrency : undefined]
+    .find((v) => typeof v === "number" && Number.isFinite(v));
+  const concurrency = Math.max(1, Math.min(16, Math.floor(concurrencyRaw ?? 4)));
   // P11.2 residual: the live runner collects each card's executed
   // tool calls via onEvent (salvaged onto the throw on failure).
   // An injected runAgent (recorded/test seam) may return toolCalls
   // on its TaskResult; recorded handlers return none — honest.
-  const run = options.runAgent ?? (async (role: string, task: string, cfg: RaConfig, ctx: ToolContext, env: Record<string, string>) => {
+  const run = (typeof options.runAgent === "function" ? options.runAgent : undefined) ?? (async (role: string, task: string, cfg: RaConfig, ctx: ToolContext, env: Record<string, string>) => {
     const calls: CollectedToolCall[] = [];
     try {
       const r = await runTaskAgent(role, task, cfg, ctx, env, { onEvent: (e) => collectToolCallEvent(calls, e) });
@@ -311,9 +356,9 @@ export async function runLayeredMoa(
   // that actually ran (ROADMAP 803) instead of losing them.
   const results: ProposalResult[] = [];
 
-  return withAgentRun({ label: "moa", task, limits: config.agent_limits, tree: getActiveSubagentTracker(), signal: ctx.signal, parallel: true }, async () => {
+  return withAgentRun({ label: "moa", task, limits: isObj(config) ? config.agent_limits : undefined, tree: getActiveSubagentTracker(), signal: ctx.signal, parallel: true }, async () => {
     const env = loadEnv(ANUBIS_HOME);
-    const board = options.boardName ? new TeamBoard(options.boardName, options.boardRoot) : null;
+    const board = typeof options.boardName === "string" && options.boardName ? new TeamBoard(options.boardName, typeof options.boardRoot === "string" ? options.boardRoot : undefined) : null;
     if (board) {
       board.begin(task, `layered mixture · ${plan.models.length} models × ${plan.layers} layers · est $${estCostUsd.toFixed(4)}`);
     }
@@ -338,7 +383,7 @@ export async function runLayeredMoa(
         if (start.blocked) {
           const err = `hook '${start.blockedBy}' blocked subagent start: ${start.reason ?? "denied"}`;
           board?.failCard(source, err);
-          options.onProgress?.(`${source}: blocked [${model}]`);
+          (typeof options.onProgress === "function" ? options.onProgress : undefined)?.(`${source}: blocked [${model}]`);
           return { layer, role: source, model, output: "", status: "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, lane: laneForModel(model), estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err };
         }
       }
@@ -367,12 +412,12 @@ export async function runLayeredMoa(
           ...(cardCalls.length ? { toolCalls: cardCalls } : {}),
         };
         board?.completeCard(source, { model, ms: card.ms, note: r.output.slice(0, 300), tokensIn, tokensOut, tokensEstimated: estimated, lane: card.lane });
-        options.onProgress?.(`${source}: completed [${model}] ${(card.ms / 1000).toFixed(1)}s`);
+        (typeof options.onProgress === "function" ? options.onProgress : undefined)?.(`${source}: completed [${model}] ${(card.ms / 1000).toFixed(1)}s`);
         return card;
       } catch (e) {
         const err = redact(String(e)).text;
         board?.failCard(source, err);
-        options.onProgress?.(`${source}: failed — ${err.slice(0, 120)}`);
+        (typeof options.onProgress === "function" ? options.onProgress : undefined)?.(`${source}: failed — ${err.slice(0, 120)}`);
         const salvaged = toolCallsFromError(e);
         return { layer, role: source, model, output: "", status: runSignal()?.aborted ? "cancelled" : "failed", ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, estimated: false, lane: laneForModel(model), estTokensIn: 0, estTokensOut: 0, estCostUsd: 0, error: err, ...(salvaged ? { toolCalls: salvaged } : {}) };
       }
@@ -382,7 +427,7 @@ export async function runLayeredMoa(
     // P4.4: proposers are ordered by builder role-fit (all models still run
     // — diversity is the point of the mixture; fit decides dispatch order).
     const proposerModels = orderModelsByRoleFit(plan.models, "builder");
-    options.onProgress?.(`MOA layer 1 · proposers on ${proposerModels.length} models (builder-fit order): ${proposerModels.join(", ")}`);
+    (typeof options.onProgress === "function" ? options.onProgress : undefined)?.(`MOA layer 1 · proposers on ${proposerModels.length} models (builder-fit order): ${proposerModels.join(", ")}`);
     board?.logMission(`layer 1 fan-out: ${proposerModels.join(", ")}`);
     const settled = await settledPool(proposerModels, concurrency, async model => {
       // Card agent id must match track()'s source id, or completeCard
@@ -404,7 +449,7 @@ export async function runLayeredMoa(
       // P4.4: critics run on the highest critic-fit model from the plan
       // (previously an unpinned tier default), forced per critic role.
       const criticModel = pickModelByRoleFit(plan.models, "critic") ?? plan.models[0]!;
-      options.onProgress?.(`MOA layer 2 · critics: ${plan.critics.join(", ")} on ${criticModel} (critic-fit)`);
+      (typeof options.onProgress === "function" ? options.onProgress : undefined)?.(`MOA layer 2 · critics: ${plan.critics.join(", ")} on ${criticModel} (critic-fit)`);
       board?.logMission(`layer 2 critics: ${plan.critics.join(", ")} on ${criticModel}`);
       const criticSettled = await settledPool(plan.critics, concurrency, async critic => {
         board?.addCard(`critic:${critic}`, `critique all layer-1 proposals`, criticModel, 2);
@@ -418,9 +463,9 @@ export async function runLayeredMoa(
     const successful = results.filter((r) => r.status === "completed");
     let synthesis = "", error: string | undefined;
     if (successful.length && !runSignal()?.aborted) {
-      options.onProgress?.("synthesis: started");
+      (typeof options.onProgress === "function" ? options.onProgress : undefined)?.("synthesis: started");
       board?.logMission("synthesis");
-      const synth = options.synthesize ?? ((t, rs, cfg) => aggregateMoa(t, rs.map((r) => ({ role: `${r.role} (layer ${r.layer})`, model: r.model, output: r.output })), cfg));
+      const synth = (typeof options.synthesize === "function" ? options.synthesize : undefined) ?? ((t, rs, cfg) => aggregateMoa(t, rs.map((r) => ({ role: `${r.role} (layer ${r.layer})`, model: r.model, output: r.output })), cfg));
       // P4.4: synthesis runs on the highest planner-fit model (aggregateMoa
       // resolves the assistant/general model — force it via agent.general).
       const synthModel = pickModelByRoleFit(plan.models, "planner");

@@ -5883,6 +5883,59 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     re-run of 3 timeout-class fails;
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: moa/layers.ts entry
+    null/hostile bounds** (**DONE 2026-12-23 loop
+    iteration 1446Z**, first surface beyond
+    legion/*; env/lanes/providers/models
+    delegates verified already bounded):
+    resolveLayerPlan raw TypeError on null
+    config/options, NaN layers poisoned plan,
+    fractional layers, junk models/critics/role
+    passed through, models as bare string;
+    budgetUsd NaN silently DISABLED the cost
+    cap in runLayeredMoa (run completed),
+    negative/1e15 budgets accepted;
+    agreementMatrix raw TypeError on junk +
+    unbounded outputs/scan; estimateMoaCost
+    raw TypeError + unbounded loops;
+    shouldSuggestMoa raw TypeError on null
+    config; parseMoaArgs raw TypeError on junk
+    argv, 1e21 layers/budget accepted;
+    withMoaTimeout raw TypeError, 1e12s ->
+    timeout_ms 1e15, junk agent_limits char-key
+    spread; runLayeredMoa raw TypeError on null
+    task/options, NaN concurrency reached
+    settledPool. Fix (PROVISIONAL
+    deny/default/clamp, named refusal where
+    path already throws named): models capped
+    64, critics 16, layers floored 1..3 junk
+    falls through chain, budget first finite
+    >=0 capped $1M (NaN explicit falls back to
+    config cap), agreement 64 outputs x 64k
+    scan, argv 256 text flags + numeric
+    ceilings, timeout capped 86,400s,
+    concurrency clamped 1..16. Proof: +16 tests
+    ra/tests/moa-layers-entry-bounds.test.ts
+    registered offline (535 files), negative
+    control pre-fix 1 pass/15 fail; neighbours
+    87/0 (moa-layers/args/usage/format-bounds/
+    slash-moa/board-moa-narrow); brand
+    inventory regenerated; measured proof
+    `docs/assets/w1m-moa-layers-entry-
+    bounds.txt`. Full offline list NOT run
+    (784s under load last run vs hard clock) —
+    no full green claimed. 1416 timeout-class
+    solo re-runs DONE: session 6/0,
+    sessions-v2 9/0, checkpoint 5/0 solo =
+    load flakes confirmed (combined
+    session+sessions-v2 one invocation 13/2 =
+    file-parallel contention). Logic-only, no
+    UI change, no screenshots. Residual: next
+    W1-m audit surface beyond moa/layers
+    (packs/*, agents/catalog, security/
+    secret-scan, teams/board entries);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

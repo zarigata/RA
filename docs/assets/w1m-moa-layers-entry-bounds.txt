@@ -1,0 +1,42 @@
+W1-m moa/layers.ts entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1446Z (logic-only, no UI change, no screenshots)
+Recorded fake runner only; no paid model runs.
+
+Pre-fix probe (live, HEAD 9a0b341):
+  plan null cfg/opts        raw TypeError
+  plan NaN layers           layers NaN (JSON null); 2.7 fractional kept
+  plan junk models          [null,42,""] passed through; "abc" string kept
+  plan budget NaN/-5/1e15   accepted verbatim
+  run budgetUsd NaN         COMPLETED — cost cap silently disabled
+  agree null/[null]/junk    raw TypeError; 5000x10k chars unbounded scan
+  cost null plan/task       raw TypeError; 100k model/critic loops
+  suggest null cfg (heavy)  raw TypeError
+  parse null/junk argv      raw TypeError; 1e21 layers/budget accepted
+  timeout null cfg          raw TypeError; 1e12s -> timeout_ms 1e15;
+                            junk agent_limits spread into char keys
+  run null task/options     raw TypeError; NaN concurrency -> settledPool
+
+Post-fix probe: all deny to defaults / clamp / named UsageError;
+NaN budget falls through to config cap (run refuses over-budget);
+concurrency clamped 1..16; layers floored 1..3; budget capped $1M;
+models capped 64, critics 16, agreement 64 outputs x 64k chars,
+argv 256 text flags, timeout capped 86,400s.
+
+Tests:
+  new ra/tests/moa-layers-entry-bounds.test.ts  16 pass / 0 fail
+  negative control (pre-fix src stashed)        1 pass / 15 fail
+  neighbours moa-layers 19/0, moa-args 29/0, moa-usage 5/0,
+    moa-format-bounds 8/0, slash-moa-tool-calls 10/0,
+    board-moa-narrow 16/0                       87 pass / 0 fail
+  registered in scripts/offline-tests.txt (535 files)
+  brand inventory regenerated (--write)
+  full offline list NOT run this iteration (784s under load last
+  run; hard return clock) — no full green claimed.
+
+1416 timeout-class solo re-runs (owed from prior slice):
+  session.test.ts        6 pass / 0 fail solo
+  sessions-v2.test.ts    9 pass / 0 fail solo
+  checkpoint.test.ts     5 pass / 0 fail solo
+  => load flakes confirmed. Note: session+sessions-v2 in ONE bun
+  invocation gave 13 pass / 2 fail (file-parallel contention);
+  solo per-file is the honest discriminator.

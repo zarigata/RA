@@ -6558,6 +6558,51 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (commands/* siblings beyond teams/
     plugins/sandbox); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m commands/index.ts
+    dispatchCommand entry null/hostile
+    bounds (2026-12-23 loop 2246Z):**
+    pre-fix proven live at d989e08:
+    null/number/object raw raw TypeError,
+    null context / junk plugins/session/
+    reply raw TypeError, hostile context
+    getter raw throw, 2M-char slash input
+    accepted whole (handed whole to
+    plugin emit), NUL echoed in Unknown
+    reply (huge unknown echo already
+    bounded 612). Fix mirroring commands/
+    teams+plugins+sandbox (last commands/*
+    sibling): raw text, slash cap 262,144
+    chars (COMMAND_RAW_MAX_CHARS, mirrors
+    CUSTOM_COMMAND_MAX_BYTES) refused
+    whole by name, at-cap parses, NUL
+    refuses, plain non-slash still false
+    without touching context, context
+    read once into shallow copy (session/
+    config shared, mutations persist),
+    junk config/session/plugins.emit/
+    ctx.cwd/reply refuse by name, normal
+    dispatch byte-identical. Proof: +6
+    tests ra/tests/commands-index-entry-
+    bounds.test.ts registered offline
+    (550 files), scoped+neighbours 49/0
+    across 7 files; measured proof
+    `docs/assets/w1m-commands-index-
+    entry-bounds.txt`; brand inventory
+    regenerated. Full ra offline temp-HOME
+    2 chunks: 6,103 pass / 3 fail (499
+    list files; 2 pack-inventory temp-
+    HOME env, scoped real-HOME 7/0; 1
+    stale brand inventory, regen scoped
+    12/0 — clean full-list green NOT
+    claimed); anubis list 515/2skip/0
+    across 51 files.
+    Logic-only, no UI change, no
+    screenshots. Residual: next W1-m
+    delegate entry-bounds audit surface
+    (commands/* siblings exhausted;
+    next family beyond commands/*);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

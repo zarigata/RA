@@ -22,6 +22,7 @@ import { readDirNamesBounded } from "../server/bounded-dir.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { readProcOutputCapped, resolveProcTimeoutMs } from "../proc-output.ts";
+import { UsageError } from "../exit-codes.ts";
 
 export interface CustomCommand {
   name: string;
@@ -359,15 +360,53 @@ async function runCollecting(
   }
 }
 
+/* W1-m entry bounds (PROVISIONAL, 2026-12-23): dispatch entry
+ * raw-threw TypeError on junk shapes (null/number/object raw,
+ * null context, junk plugins/session/reply) and a hostile context
+ * getter raw-threw; unbounded input (2M chars) was split, joined
+ * and handed whole to the plugin emit. Cap mirrors
+ * CUSTOM_COMMAND_MAX_BYTES (256K chars — a pasted task, never a
+ * whole repo); over-cap refuses whole by name, never truncates a
+ * task silently. Context fields are read once into a shallow copy
+ * (session/config objects shared, so mutations persist) and junk
+ * shapes refuse by name. Plain non-slash text still returns false
+ * without touching the context. */
+export const COMMAND_RAW_MAX_CHARS = 256 * 1024;
+
 export async function dispatchCommand(raw: string, c: CommandContext): Promise<boolean> {
+  if (typeof raw !== "string") throw new UsageError("slash command must be text (fix: pass the command as a string, e.g. \"/help\")");
   const trimmed = raw.trim();
   if (!trimmed.startsWith("/")) return false;
+  if (raw.length > COMMAND_RAW_MAX_CHARS) throw new UsageError(`slash command: ${raw.length} chars given, over the ${COMMAND_RAW_MAX_CHARS}-char cap; refused whole (fix: shorten the task or put it in a file and reference the file)`);
+  if (raw.includes("\x00")) throw new UsageError("slash command must not contain NUL bytes (fix: pass plain text, e.g. \"/help\")");
+  let ctxIn: CommandContext;
+  try {
+    if (c == null || typeof c !== "object" || Array.isArray(c)) throw new Error("junk context");
+    ctxIn = { ...c };
+  } catch {
+    throw new UsageError("slash command context could not be read (fix: pass a plain context with config, session, plugins, ctx and reply)");
+  }
+  c = ctxIn;
+  const isObj = (v: unknown): v is Record<string, unknown> => v != null && typeof v === "object" && !Array.isArray(v);
+  let pluginsEmit: unknown, sessionMessages: unknown, ctxCwd: unknown;
+  try {
+    pluginsEmit = isObj(c.plugins) ? c.plugins.emit : undefined;
+    sessionMessages = isObj(c.session) ? c.session.messages : undefined;
+    ctxCwd = isObj(c.ctx) ? c.ctx.cwd : undefined;
+  } catch {
+    throw new UsageError("slash command context could not be read (fix: pass a plain context with config, session, plugins, ctx and reply)");
+  }
+  if (!isObj(c.config)) throw new UsageError("slash command config must be an object (fix: pass the loaded ra.json config)");
+  if (!isObj(c.session) || (sessionMessages !== undefined && !Array.isArray(sessionMessages))) throw new UsageError("slash command session must be an object with a messages list (fix: pass the live session)");
+  if (!isObj(c.plugins) || typeof pluginsEmit !== "function") throw new UsageError("slash command plugins must provide emit() (fix: pass the plugin host)");
+  if (!isObj(c.ctx) || typeof ctxCwd !== "string" || !ctxCwd || ctxCwd.includes("\x00") || ctxCwd.includes("\n")) throw new UsageError("slash command workspace must be a directory path (fix: run from inside the workspace directory)");
+  if (typeof c.reply !== "function") throw new UsageError("slash command reply must be a function (fix: pass the reply callback)");
 
   const [cmd, ...rest] = trimmed.slice(1).split(/\s+/);
   const arg = rest.join(" ").trim();
   const slashCmd = cmd.toLowerCase();
 
-  await c.plugins.emit("tui.command.execute", { command: trimmed }, { handled: false });
+  await (pluginsEmit as PluginHost["emit"]).call(c.plugins, "tui.command.execute", { command: trimmed }, { handled: false });
 
   switch (slashCmd) {
     case "help":

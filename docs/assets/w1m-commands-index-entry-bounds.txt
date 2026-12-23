@@ -1,0 +1,43 @@
+W1-m commands/index.ts dispatchCommand entry null/hostile bounds
+2026-12-23 loop 2246Z, negative control at d989e08 (probe)
+
+Pre-fix proven live:
+- null/number/object raw: raw TypeError (raw.trim)
+- null context, junk plugins/session/reply: raw TypeError
+- hostile context getter: raw Error boom
+- 2M-char slash input accepted whole: split/joined and handed
+  whole to the plugin emit (emit command 2,000,001 chars);
+  200k-word input likewise (emit 400,008 chars)
+- NUL command echoed into the Unknown reply
+- huge unknown-command echo already bounded (612 chars, prior slice)
+- plain non-slash text returned false; /help reply 657 chars
+
+Fix (mirrors commands/teams+plugins+sandbox W1-m; last commands/*
+sibling):
+- raw must be text; slash input capped at 262,144 chars
+  (COMMAND_RAW_MAX_CHARS, mirrors CUSTOM_COMMAND_MAX_BYTES),
+  over-cap refuses whole by name, never truncates a task
+  silently; at-cap still parses; NUL refuses by name
+- plain non-slash text still returns false without touching the
+  context (byte-identical, incl. huge non-slash)
+- context read once into a shallow copy (session/config shared,
+  mutations persist); hostile getters refuse by name
+- junk config/session/plugins.emit/ctx.cwd/reply refuse by name
+  (UsageError with fix); emit called via the captured reference
+- normal dispatch byte-identical (/help, /, unknown, /simple,
+  /clear pinned); huge unknown echo stays bounded
+
+Tests: +6 ra/tests/commands-index-entry-bounds.test.ts,
+registered scripts/offline-tests.txt (550 files);
+scoped+neighbours 49/0 across 7 files.
+Brand inventory regenerated (--write).
+Full ra offline temp-HOME 2 chunks: 6,103 pass / 3 fail
+(499 list files; 2 pack-inventory temp-HOME env, scoped
+real-HOME re-run 7/0; 1 stale brand inventory, regen
+scoped 12/0 — clean full-list green NOT claimed);
+anubis list 515 pass / 2 skip / 0 fail across 51 files.
+Logic-only, no UI change, no screenshots.
+Residual: next W1-m delegate entry-bounds audit surface
+(commands/* siblings exhausted — index/teams/plugins/sandbox
+done; next family beyond commands/*);
+CONFIG_FILE_MAX_BYTES director-gated, untouched.

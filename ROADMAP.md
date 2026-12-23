@@ -6647,6 +6647,51 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate entry-bounds audit surface
     beyond selfheal.ts; CONFIG_FILE_MAX_
     BYTES owner call (director-gated).
+  - [x] **W1-m trust.ts workspace-trust entry
+    null/hostile bounds (2026-12-23 loop
+    2346Z):** delegate surface beyond
+    selfheal.ts; security gate, so junk
+    fails closed, never crashes. Pre-fix
+    proven live at 6864bb2: store JSON
+    `null` raw TypeError out of the gate;
+    junk cwd/env + hostile env getter raw
+    throws; hostile hooks getter raw throw
+    via spread; null override silently {},
+    array mangled {"0":"hooks"} stripped
+    []; trusting ""/"///" stored empty
+    entry; 100k cwd written whole
+    (100,031 B); 5,001st entry accepted.
+    Fix mirroring prior W1-m: corrupt
+    shape/junk entries read untrusted [];
+    entries capped 1,024 (TRUST_ENTRIES_
+    MAX PROVISIONAL), over-cap writes
+    refuse whole (no sliced write-back);
+    env opt-in read once, junk/hostile =
+    no opt-in, junk cwd = false; gate
+    strips hooks/mcp/plugin unread (hostile
+    getters cannot smuggle), junk override
+    UsageError by name, canonical stripped
+    order; trust/untrust paths <=4,096 no
+    NUL, empty-after-normalise refused
+    before any write; normal store JSON
+    byte-identical. Proof: +6 tests
+    ra/tests/trust-entry-bounds.test.ts
+    registered offline (552 files),
+    scoped+neighbours 28/0 across 4 files,
+    negative control pre-fix 0/1 error +
+    live probe; measured proof `docs/
+    assets/w1m-trust-entry-bounds.txt`;
+    brand inventory regenerated. Full
+    offline temp-HOME: ra chunks 6,115
+    pass / 3 fail (2 pack-inventory env +
+    1 timeout) + anubis list 515/2skip/0
+    = 6,630/2skip/3 (prior 6,624 + 6 new;
+    clean green NOT claimed). Logic-only,
+    no screenshots. Residual: anubis/src/
+    config.ts isTrustedWorkspace mirror
+    junk cwd/env raw-throw before its
+    fail-closed try; CONFIG_FILE_MAX_
+    BYTES owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

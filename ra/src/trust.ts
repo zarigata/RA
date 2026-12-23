@@ -9,11 +9,50 @@
 
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { readJsonFileBounded } from "./server/bounded-json.ts";
+import { UsageError } from "./exit-codes.ts";
 
 /** W1-m residual (2026-12-20), PROVISIONAL. Oversize/non-file trust
  * store reads as untrusted (fail closed) and trust/untrust refuse
  * by name rather than overwriting it as an empty list. */
 export const TRUST_STORE_MAX_BYTES = 1024 * 1024;
+
+/* W1-m entry bounds (PROVISIONAL, 2026-12-23): a trust store whose
+ * JSON was `null` raw-threw TypeError out of the security gate
+ * instead of failing closed; junk cwd/env and hostile getters
+ * raw-threw in isTrustedWorkspace/gateProjectOverride/trust/
+ * untrust; trusting "" or "///" stored an empty-string entry;
+ * a 100k-char cwd was written whole into the store; entries were
+ * unbounded (5,001 proven); gateProjectOverride silently mangled
+ * null/array overrides. This is a security gate, so reads fail
+ * CLOSED (junk cwd/env/store = untrusted, executable keys stripped
+ * unread even behind hostile getters) and writes refuse by name
+ * before touching disk. Caps mirror prior W1-m: paths 4,096,
+ * echoes 512; 1,024 entries is generous over real use (a handful
+ * of workspaces). Normal inputs byte-identical. */
+export const TRUST_ENTRIES_MAX = 1_024;
+const TRUST_PATH_MAX_CHARS = 4_096;
+const TRUST_ECHO_MAX = 512;
+
+const echoTrust = (v: string): string =>
+  v.length <= TRUST_ECHO_MAX ? v
+    : `${v.slice(0, TRUST_ECHO_MAX)}… [truncated: ${v.length} chars exceeds the ${TRUST_ECHO_MAX}-char echo cap]`;
+
+const normTrust = (v: string): string => v.replace(/\/+$/, "");
+
+/** A usable workspace/store path, or null. Empty-after-normalise
+ * ("", "///") is never a workspace. */
+function trustPathArg(v: unknown): string | null {
+  if (typeof v !== "string" || v.length === 0 || v.length > TRUST_PATH_MAX_CHARS || v.includes("\0")) return null;
+  return normTrust(v).length === 0 ? null : v;
+}
+
+function requireTrustPath(v: unknown, name: string): string {
+  const p = trustPathArg(v);
+  if (p === null) {
+    throw new UsageError(`trust ${name} must be a non-empty path string of at most ${TRUST_PATH_MAX_CHARS} chars without NUL (fix: pass a plain workspace directory path)`);
+  }
+  return p;
+}
 import { dirname, join } from "node:path";
 import { RA_GLOBAL, RA_HOME } from "../../anubis/src/config.ts";
 
@@ -21,33 +60,66 @@ function trustPath(): string {
   return join(RA_GLOBAL, "trust.json");
 }
 
-export function loadTrustedWorkspaces(path: string = trustPath()): string[] {
+function loadTrustedRaw(path: string): string[] {
+  if (trustPathArg(path) === null) return []; // junk store path: fail closed
   const bounded = readJsonFileBounded(path, TRUST_STORE_MAX_BYTES);
   if (!bounded.ok) return [];
-  const parsed = bounded.value as { trusted?: unknown };
-  return Array.isArray(parsed.trusted) ? parsed.trusted.filter((t): t is string => typeof t === "string") : [];
+  const parsed = bounded.value;
+  // Corrupt shape (null/array/number/string JSON): untrusted, never a crash.
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  const trusted = (parsed as { trusted?: unknown }).trusted;
+  if (!Array.isArray(trusted)) return [];
+  return trusted.filter((t): t is string => trustPathArg(t) !== null);
+}
+
+export function loadTrustedWorkspaces(path: string = trustPath()): string[] {
+  return loadTrustedRaw(path).slice(0, TRUST_ENTRIES_MAX);
+}
+
+/** Writes refuse whole on an over-cap store: writing back the
+ * capped read would silently drop entries past the cap. */
+function refuseOverCapTrustStore(path: string): string[] {
+  const raw = loadTrustedRaw(path);
+  if (raw.length > TRUST_ENTRIES_MAX) {
+    throw new UsageError(`trust store holds ${raw.length} workspaces, over the ${TRUST_ENTRIES_MAX}-entry cap; refusing to rewrite it and drop entries (fix: prune stale entries from the store file by hand)`);
+  }
+  return raw;
 }
 
 function refuseOversizeTrustStore(path: string): void {
   const bounded = readJsonFileBounded(path, TRUST_STORE_MAX_BYTES);
   if (!bounded.ok && (bounded.reason === "too_large" || bounded.reason === "unreadable")) {
-    throw new Error(`trust store ${path} is ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${TRUST_STORE_MAX_BYTES})` : "not a readable regular file"} — refusing to overwrite it; left untouched`);
+    throw new Error(`trust store ${echoTrust(path)} is ${bounded.reason === "too_large" ? `too large (${bounded.size} bytes, cap ${TRUST_STORE_MAX_BYTES})` : "not a readable regular file"} — refusing to overwrite it; left untouched`);
   }
 }
 
 export function isTrustedWorkspace(cwd: string, env: Record<string, string | undefined> = process.env): boolean {
-  if (env.RA_TRUST_WORKSPACE === "1") return true;
-  const norm = cwd.replace(/\/+$/, "");
-  if (norm === RA_HOME.replace(/\/+$/, "")) return true;
-  return loadTrustedWorkspaces().some((t) => t.replace(/\/+$/, "") === norm);
+  // Read the CI opt-in exactly once; junk/hostile env = no opt-in.
+  let optIn: unknown;
+  try {
+    optIn = env && typeof env === "object" ? env.RA_TRUST_WORKSPACE : undefined;
+  } catch {
+    optIn = undefined;
+  }
+  if (optIn === "1") return true;
+  if (trustPathArg(cwd) === null) return false; // junk cwd: fail closed
+  const norm = normTrust(cwd);
+  if (norm === normTrust(RA_HOME)) return true;
+  return loadTrustedWorkspaces().some((t) => normTrust(t) === norm);
 }
 
 export function trustWorkspace(cwd: string, path: string = trustPath()): void {
-  refuseOversizeTrustStore(path);
-  const list = loadTrustedWorkspaces(path);
-  const norm = cwd.replace(/\/+$/, "");
-  if (!list.includes(norm)) list.push(norm);
-  const p = path;
+  const dir = requireTrustPath(cwd, "workspace");
+  const p = requireTrustPath(path, "store path");
+  refuseOversizeTrustStore(p);
+  const list = refuseOverCapTrustStore(p);
+  const norm = normTrust(dir);
+  if (!list.some((t) => normTrust(t) === norm)) {
+    if (list.length >= TRUST_ENTRIES_MAX) {
+      throw new UsageError(`trust store already holds ${list.length} workspaces, at the ${TRUST_ENTRIES_MAX}-entry cap; refusing to add another (fix: remove stale entries with \`ra trust --remove\` in those workspaces)`);
+    }
+    list.push(norm);
+  }
   mkdirSync(dirname(p), { recursive: true });
   const tmp = `${p}.tmp.${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify({ trusted: list }, null, 2)}\n`, "utf-8");
@@ -55,10 +127,11 @@ export function trustWorkspace(cwd: string, path: string = trustPath()): void {
 }
 
 export function untrustWorkspace(cwd: string, path: string = trustPath()): boolean {
-  refuseOversizeTrustStore(path);
-  const norm = cwd.replace(/\/+$/, "");
-  const list = loadTrustedWorkspaces(path).filter((t) => t.replace(/\/+$/, "") !== norm);
-  const p = path;
+  const dir = requireTrustPath(cwd, "workspace");
+  const p = requireTrustPath(path, "store path");
+  refuseOversizeTrustStore(p);
+  const norm = normTrust(dir);
+  const list = refuseOverCapTrustStore(p).filter((t) => normTrust(t) !== norm);
   mkdirSync(dirname(p), { recursive: true });
   const tmp = `${p}.tmp.${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify({ trusted: list }, null, 2)}\n`, "utf-8");
@@ -71,14 +144,27 @@ export function untrustWorkspace(cwd: string, path: string = trustPath()): boole
  * Returns the stripped key names (empty when trusted/nothing to do).
  */
 export function gateProjectOverride<T extends Record<string, unknown>>(override: T, cwd: string, env?: Record<string, string | undefined>): { override: T; stripped: string[] } {
+  if (!override || typeof override !== "object" || Array.isArray(override)) {
+    throw new UsageError("trust gate override must be a plain object (fix: pass the parsed project config object)");
+  }
   if (isTrustedWorkspace(cwd, env)) return { override, stripped: [] };
   const stripped: string[] = [];
-  const out = { ...override };
-  for (const key of ["hooks", "mcp", "plugin"] as const) {
-    if (key in out) {
-      delete out[key];
+  const out: Record<string | symbol, unknown> = {};
+  for (const key of Reflect.ownKeys(override)) {
+    const desc = Object.getOwnPropertyDescriptor(override, key);
+    if (!desc || !desc.enumerable) continue;
+    // Executable keys are stripped by name WITHOUT reading the
+    // value — a hostile getter cannot crash or smuggle past the gate.
+    if (key === "hooks" || key === "mcp" || key === "plugin") {
       stripped.push(key);
+      continue;
+    }
+    try {
+      out[key] = (override as Record<string | symbol, unknown>)[key];
+    } catch {
+      throw new UsageError(`trust gate override key ${echoTrust(String(key))} could not be read (fix: pass a plain parsed config object)`);
     }
   }
-  return { override: out, stripped };
+  const ordered = (["hooks", "mcp", "plugin"] as const).filter((k) => stripped.includes(k));
+  return { override: out as T, stripped: ordered };
 }

@@ -1,0 +1,52 @@
+W1-m trust.ts workspace-trust entry null/hostile bounds
+2026-12-23 loop 2346Z, negative control at 6864bb2 (probe)
+
+Pre-fix proven live:
+- trust store JSON `null`: raw TypeError (parsed.trusted) out of
+  loadTrustedWorkspaces — corrupt store crashed the security
+  gate instead of failing closed
+- isTrustedWorkspace junk cwd (null/number): raw TypeError;
+  null env: raw TypeError; hostile env getter: raw throw
+- gateProjectOverride junk cwd: raw TypeError; hostile hooks
+  getter: raw throw (spread read the executable value)
+- gateProjectOverride null override silently {}; array override
+  mangled to {"0":"hooks"}, stripped []
+- trustWorkspace("", p) and ("///", p): stored empty-string
+  entry "" in the trust store
+- trustWorkspace 100k-char cwd: written whole (100,031-byte
+  store); junk cwd/path raw TypeError / unnamed refusal
+- entries unbounded: 5,000-entry store accepted a 5,001st
+
+Fix (mirrors prior W1-m; security gate, so reads fail CLOSED
+and writes refuse by name before touching disk):
+- loadTrustedWorkspaces: junk path / corrupt shape (null,
+  array, number, string JSON) / junk entries read as []
+  (untrusted); valid entries capped at 1,024
+  (TRUST_ENTRIES_MAX PROVISIONAL)
+- isTrustedWorkspace: env opt-in read exactly once, junk or
+  hostile env = no opt-in; junk/empty/all-slash cwd = false;
+  exact RA_TRUST_WORKSPACE=1 unchanged
+- gateProjectOverride: override must be a plain object
+  (UsageError by name); untrusted executable keys
+  (hooks/mcp/plugin) stripped by name WITHOUT reading values,
+  so hostile getters cannot crash or smuggle past the gate;
+  hostile non-executable getter refuses by name; stripped
+  order canonical hooks/mcp/plugin; junk cwd strips (closed)
+- trust/untrust: workspace + store path non-empty strings
+  <=4,096 chars, no NUL, empty-after-normalise refused
+  (UsageError, nothing written); over-cap store writes refuse
+  whole (no sliced write-back dropping entries); duplicate
+  trust adds no second entry; oversize-store refusal echo
+  capped at 512 chars
+- normal trust/untrust/list/gate behaviour byte-identical
+  (store JSON shape pinned by test)
+
+Residual: anubis/src/config.ts isTrustedWorkspace mirror still
+raw-throws on junk cwd/env before its fail-closed try block —
+next W1-m delegate surface candidate.
+
+Tests: +6 ra/tests/trust-entry-bounds.test.ts, registered
+offline (552 files); scoped trust+neighbours 28/0 across
+4 files; negative control pre-fix 0 pass / 1 error (exports
+absent) + live probe above. Full numbers in ROADMAP entry.
+Logic-only, no UI change, no screenshots.

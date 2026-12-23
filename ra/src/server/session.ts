@@ -141,6 +141,47 @@ export function snapshotSessionMessages(v: unknown, cap = SESSION_CORE_MESSAGES_
   return out;
 }
 
+/** Checkpoint-mark / redo-entry snapshots (W1-m residual,
+ *  2026-12-23): mark/rewind/redo read session.checkpoints,
+ *  redoStack and messages directly, so null sessions, throwing
+ *  getters and proxy stacks crashed raw and a NaN rewind target
+ *  named itself in the refusal (all proven live). Plain rebuilds
+ *  via safeGet, id/label capped, invalid entries dropped;
+ *  normal marks/entries are identical. */
+export const SESSION_MARK_ID_MAX_CHARS = 128;
+export const SESSION_MARK_LABEL_MAX_CHARS = 512;
+export function snapshotCheckpointMarks(v: unknown): SessionCheckpointMark[] {
+  const out: SessionCheckpointMark[] = [];
+  for (const c of coreArr(v)) {
+    if (!c || typeof c !== "object") continue;
+    const checkpointId = safeGet(c, "checkpointId");
+    const messageIndex = safeGet(c, "messageIndex");
+    if (typeof checkpointId !== "string" || checkpointId.length > SESSION_MARK_ID_MAX_CHARS
+      || typeof messageIndex !== "number" || !Number.isFinite(messageIndex)) continue;
+    const label = safeGet(c, "label");
+    out.push({
+      checkpointId, messageIndex, ts: saneEpochMs(safeGet(c, "ts")) ?? 0,
+      ...(typeof label === "string" && label ? { label: label.slice(0, SESSION_MARK_LABEL_MAX_CHARS) } : {}),
+    });
+  }
+  return out;
+}
+export function snapshotRedoStack(v: unknown): SessionRedoEntry[] {
+  const out: SessionRedoEntry[] = [];
+  for (const r of coreArr(v, 1024)) {
+    if (!r || typeof r !== "object") continue;
+    const checkpointId = safeGet(r, "checkpointId");
+    const rawMsgs = safeGet(r, "messages");
+    if (typeof checkpointId !== "string" || checkpointId.length > SESSION_MARK_ID_MAX_CHARS
+      || !Array.isArray(rawMsgs)) continue;
+    out.push({
+      messages: snapshotSessionMessages(rawMsgs, SESSION_CORE_SCAN_MAX),
+      checkpointId, ts: saneEpochMs(safeGet(r, "ts")) ?? 0,
+    });
+  }
+  return out;
+}
+
 /**
  * Normalize a parsed session file into a safe Session, or null when
  * the shape is unusable. A truncated/hand-mangled session file must
@@ -152,29 +193,8 @@ export function normalizeSession(raw: unknown, fallbackCwd: string): Session | n
   const cwd = typeof cwdRaw === "string" && cwdRaw ? cwdRaw : coreStr(fallbackCwd);
   const messages = snapshotSessionMessages(safeGet(raw, "messages"));
   const created = saneEpochMs(safeGet(raw, "created")) || Date.now();
-  const checkpoints: SessionCheckpointMark[] = [];
-  for (const c of coreArr(safeGet(raw, "checkpoints"))) {
-    if (!c || typeof c !== "object") continue;
-    const checkpointId = safeGet(c, "checkpointId");
-    const messageIndex = safeGet(c, "messageIndex");
-    if (typeof checkpointId !== "string" || typeof messageIndex !== "number" || !Number.isFinite(messageIndex)) continue;
-    const label = safeGet(c, "label");
-    checkpoints.push({
-      checkpointId, messageIndex, ts: saneEpochMs(safeGet(c, "ts")) ?? 0,
-      ...(typeof label === "string" ? { label } : {}),
-    });
-  }
-  const redoStack: SessionRedoEntry[] = [];
-  for (const r of coreArr(safeGet(raw, "redoStack"), 1024)) {
-    if (!r || typeof r !== "object") continue;
-    const checkpointId = safeGet(r, "checkpointId");
-    const rawMsgs = safeGet(r, "messages");
-    if (typeof checkpointId !== "string" || !Array.isArray(rawMsgs)) continue;
-    redoStack.push({
-      messages: snapshotSessionMessages(rawMsgs, SESSION_CORE_SCAN_MAX),
-      checkpointId, ts: saneEpochMs(safeGet(r, "ts")) ?? 0,
-    });
-  }
+  const checkpoints = snapshotCheckpointMarks(safeGet(raw, "checkpoints"));
+  const redoStack = snapshotRedoStack(safeGet(raw, "redoStack"));
   const ip = safeGet(raw, "inProgress");
   const ipTask = ip && typeof ip === "object" ? safeGet(ip, "task") : undefined;
   const inProgress = typeof ipTask === "string"
@@ -280,11 +300,20 @@ export function loadSession(cwd: string): Session {
 }
 
 export function saveSession(session: Session): void {
+  if (!session || typeof session !== "object") return;
   const p = sessionFileFor(session);
   mkdirSync(dirname(p), { recursive: true });
-  session.updated = Date.now();
+  const now = Date.now();
+  try { session.updated = now; } catch { /* hostile session object */ }
+  // Plain rebuild (W1-m residual, 2026-12-23): JSON.stringify(session)
+  // ran throwing getters raw and persisted unknown/hostile fields
+  // (incl. __proto__ shapes) verbatim; normalize is the same shape
+  // disk loads accept, so normal sessions persist identically.
+  const plain = normalizeSession(session, coreStr(safeGet(session, "cwd")))
+    ?? { id: coreStr(safeGet(session, "id")), cwd: coreStr(safeGet(session, "cwd")), messages: [], simpleMode: false, created: now };
+  plain.updated = now;
   const tmp = `${p}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(session, null, 2), "utf-8");
+  writeFileSync(tmp, JSON.stringify(plain, null, 2), "utf-8");
   // Atomic save + backup (W1-B2): the previous good file becomes
   // .bak before the rename, so a crash mid-save never bricks the
   // session — loadSession recovers from .bak.
@@ -761,15 +790,8 @@ export function forkSession(source: Session, atMessage?: number): Session {
   const effort = safeGet(source, "effort");
   const permissionMode = safeGet(source, "permissionMode");
   const editReview = safeGet(source, "editReview");
-  const checkpoints: SessionCheckpointMark[] = [];
-  for (const c of coreArr(safeGet(source, "checkpoints"))) {
-    if (!c || typeof c !== "object") continue;
-    const checkpointId = safeGet(c, "checkpointId");
-    const messageIndex = safeGet(c, "messageIndex");
-    if (typeof checkpointId !== "string" || typeof messageIndex !== "number" || !Number.isFinite(messageIndex) || messageIndex > cut) continue;
-    const label = safeGet(c, "label");
-    checkpoints.push({ checkpointId, messageIndex, ts: saneEpochMs(safeGet(c, "ts")) ?? 0, ...(typeof label === "string" ? { label } : {}) });
-  }
+  const checkpoints = snapshotCheckpointMarks(safeGet(source, "checkpoints"))
+    .filter((c) => c.messageIndex <= cut);
   const fork: Session = {
     id: newSessionId(),
     cwd: coreStr(safeGet(source, "cwd")),
@@ -794,15 +816,22 @@ export function forkSession(source: Session, atMessage?: number): Session {
  * checkpoint manifest's known files).
  */
 export async function markCheckpoint(session: Session, files: string[], label?: string): Promise<SessionCheckpointMark> {
+  if (!session || typeof session !== "object") {
+    throw new Error("mark checkpoint: no session to mark. Next: open or start a session first.");
+  }
   const { snapshotFiles } = await import("./checkpoint.ts");
-  const cp = snapshotFiles(session.cwd, files, label);
+  const safeLabel = typeof label === "string" && label
+    ? label.slice(0, SESSION_MARK_LABEL_MAX_CHARS) : undefined;
+  const cp = snapshotFiles(coreStr(safeGet(session, "cwd")), files, safeLabel);
   const mark: SessionCheckpointMark = {
     checkpointId: cp.id,
-    messageIndex: session.messages.length,
+    messageIndex: coreLen(safeGet(session, "messages")),
     ts: Date.now(),
-    ...(label ? { label } : {}),
+    ...(safeLabel ? { label: safeLabel } : {}),
   };
-  session.checkpoints = [...(session.checkpoints ?? []), mark];
+  try {
+    session.checkpoints = [...snapshotCheckpointMarks(safeGet(session, "checkpoints")), mark];
+  } catch { /* hostile session object: mark still returned, save below names it */ }
   saveSession(session);
   return mark;
 }
@@ -821,24 +850,32 @@ export interface RewindResult {
  * so redo can restore both. No mark → named refusal, nothing moves.
  */
 export async function rewindSession(session: Session, messageIndex: number): Promise<RewindResult> {
+  if (!session || typeof session !== "object" || typeof messageIndex !== "number" || Number.isNaN(messageIndex)) {
+    throw new Error("rewind: no session or no finite message index to rewind to. Next: pass a message number from ra sessions / replay.");
+  }
   const { snapshotFiles, restoreCheckpoint, listCheckpoints } = await import("./checkpoint.ts");
-  const target = Math.max(0, Math.min(messageIndex, session.messages.length));
-  const marks = (session.checkpoints ?? []).filter((c) => c.messageIndex <= target);
+  const cwd = coreStr(safeGet(session, "cwd"));
+  const messages = snapshotSessionMessages(safeGet(session, "messages"));
+  const target = Math.max(0, Math.min(messageIndex, messages.length));
+  const allMarks = snapshotCheckpointMarks(safeGet(session, "checkpoints"));
+  const marks = allMarks.filter((c) => c.messageIndex <= target);
   const mark = marks[marks.length - 1];
   if (!mark) {
-    throw new Error(`rewind: no checkpoint at or before message ${target} in session ${session.id} (marks: ${(session.checkpoints ?? []).map((c) => c.messageIndex).join(", ") || "none"}). Next: run a turn first — marks are taken before each turn.`);
+    throw new Error(`rewind: no checkpoint at or before message ${target} in session ${coreStr(safeGet(session, "id"))} (marks: ${allMarks.map((c) => c.messageIndex).join(", ") || "none"}). Next: run a turn first — marks are taken before each turn.`);
   }
   // Snapshot the pre-rewind state for redo: every file any mark knows.
   const knownFiles = new Set<string>();
-  for (const cp of listCheckpoints(session.cwd)) {
+  for (const cp of listCheckpoints(cwd)) {
     for (const f of cp.files) knownFiles.add(f);
     for (const f of (cp as { absent?: string[] }).absent ?? []) knownFiles.add(f);
   }
-  const redoCp = snapshotFiles(session.cwd, [...knownFiles], `pre-rewind ${new Date().toISOString()}`);
-  const removed = session.messages.slice(target);
-  session.redoStack = [...(session.redoStack ?? []), { messages: removed.map(copyMessage), checkpointId: redoCp.id, ts: Date.now() }];
-  session.messages = session.messages.slice(0, target);
-  const restored = restoreCheckpoint(session.cwd, mark.checkpointId);
+  const redoCp = snapshotFiles(cwd, [...knownFiles], `pre-rewind ${new Date().toISOString()}`);
+  const removed = messages.slice(target);
+  try {
+    session.redoStack = [...snapshotRedoStack(safeGet(session, "redoStack")), { messages: removed.map(copyMessage), checkpointId: redoCp.id, ts: Date.now() }];
+    session.messages = messages.slice(0, target);
+  } catch { /* hostile session object: restore below still runs */ }
+  const restored = restoreCheckpoint(cwd, mark.checkpointId);
   if (!restored) throw new Error(`rewind: checkpoint ${mark.checkpointId} is missing from the store — conversation truncated, files unchanged. Next: inspect with ra checkpoints.`);
   saveSession(session);
   return { restored: restored.restored, deleted: restored.deleted, messagesRemoved: removed.length, checkpointId: mark.checkpointId };
@@ -846,13 +883,21 @@ export async function rewindSession(session: Session, messageIndex: number): Pro
 
 /** Redo the last rewind: restore its messages + file state. */
 export async function redoSession(session: Session): Promise<{ restored: string[]; deleted: string[]; messagesRestored: number } | null> {
+  if (!session || typeof session !== "object") return null;
   const { restoreCheckpoint } = await import("./checkpoint.ts");
-  const stack = session.redoStack ?? [];
+  // Snapshot drops hostile/invalid entries, so a wedged entry can
+  // never block redo forever; the cleaned stack is written back.
+  const stack = snapshotRedoStack(safeGet(session, "redoStack"));
   const entry = stack[stack.length - 1];
-  if (!entry) return null;
-  session.redoStack = stack.slice(0, -1);
-  session.messages = [...session.messages, ...entry.messages.map(copyMessage)];
-  const restored = restoreCheckpoint(session.cwd, entry.checkpointId) ?? { restored: [], deleted: [] };
+  if (!entry) {
+    try { session.redoStack = stack; } catch { /* hostile session object */ }
+    return null;
+  }
+  try {
+    session.redoStack = stack.slice(0, -1);
+    session.messages = [...snapshotSessionMessages(safeGet(session, "messages")), ...entry.messages.map(copyMessage)];
+  } catch { /* hostile session object: restore below still runs */ }
+  const restored = restoreCheckpoint(coreStr(safeGet(session, "cwd")), entry.checkpointId) ?? { restored: [], deleted: [] };
   saveSession(session);
   return { restored: restored.restored, deleted: restored.deleted, messagesRestored: entry.messages.length };
 }
@@ -869,11 +914,25 @@ export async function redoSession(session: Session): Promise<{ restored: string[
  * (this path only ever sees text). `force` pins the foreign shape
  * (`ra session import --from claude-code|codex`).
  */
+/** Import text bound (W1-m residual, 2026-12-23): non-string text
+ *  crashed raw in replace/trim, and an unbounded import fed
+ *  JSON.parse + a parse-error message embedding the input. Cap
+ *  mirrors SESSION_FILE_MAX_BYTES; refusal is named. */
+export const SESSION_IMPORT_MAX_CHARS = 32 * 1024 * 1024;
+function importTextRefusal(jsonText: unknown): string | null {
+  if (typeof jsonText !== "string") return "session import: no import text. Next: import a file written by ra session export --json, or a Claude Code / Codex transcript.";
+  if (jsonText.length > SESSION_IMPORT_MAX_CHARS) return `session import: file too large (${jsonText.length} chars, cap ${SESSION_IMPORT_MAX_CHARS}). Next: import a session export under the cap.`;
+  return null;
+}
+
 export async function importSessionWithReport(
   jsonText: string,
   fallbackCwd: string,
   force?: "claude-code" | "codex",
 ): Promise<{ session: Session; foreign: import("./foreign-session.ts").ForeignImportReport | null }> {
+  const refusal = importTextRefusal(jsonText);
+  if (refusal) throw new Error(refusal);
+  fallbackCwd = coreStr(fallbackCwd);
   if (!force) {
     let parsed: unknown;
     let jsonOk = true;
@@ -913,11 +972,15 @@ function isObjWithMessages(v: unknown): boolean {
 }
 
 export function importSession(jsonText: string, fallbackCwd: string): Session {
+  const refusal = importTextRefusal(jsonText);
+  if (refusal) throw new Error(refusal);
+  fallbackCwd = coreStr(fallbackCwd);
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText.replace(/^﻿/, ""));
   } catch (e) {
-    throw new Error(`session import: invalid JSON (${e instanceof Error ? e.message : String(e)}). Next: import a session file written by ra session export --json, or use ra session import on a Claude Code / Codex transcript.`);
+    const why = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+    throw new Error(`session import: invalid JSON (${why}). Next: import a session file written by ra session export --json, or use ra session import on a Claude Code / Codex transcript.`);
   }
   const session = normalizeSession(parsed, fallbackCwd);
   if (!session || !isObjWithMessages(parsed)) throw new Error("session import: not a session object (expected id/cwd/messages). Next: import a session file written by ra session export --json, or use ra session import on a Claude Code / Codex transcript.");

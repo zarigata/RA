@@ -482,7 +482,11 @@ export function parseForeignSession(
   fallbackCwd: string,
   force?: ForeignSource,
 ): ForeignImport | null {
-  if (!text.trim()) return null;
+  // W1-m residual (2026-12-23): non-string text crashed raw on
+  // trim; unbounded text fed the line parser whole. Same cap as
+  // session import; refusal is the existing null (named upstream).
+  if (typeof text !== "string" || text.length > 32 * 1024 * 1024 || !text.trim()) return null;
+  fallbackCwd = typeof fallbackCwd === "string" ? fallbackCwd.slice(0, FOREIGN_MAX_CWD_CHARS) : "";
   const { rows, droppedLines } = parseLines(text);
   if (rows.length === 0) return null;
   const looksCodex = rows.some(

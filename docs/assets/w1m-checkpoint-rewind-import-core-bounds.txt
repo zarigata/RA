@@ -1,0 +1,51 @@
+W1-m checkpoint/rewind/redo/import delegate core bounds — 2026-12-23 loop 0516Z
+Offline/recorded only; no paid model runs. No visible surface, no screenshots.
+
+Proven live pre-fix (probe, temp HOME):
+- markCheckpoint/rewindSession/redoSession: null session, throwing
+  cwd/messages/checkpoints/redoStack getters, proxy stacks crashed raw.
+- rewindSession NaN target named itself in the refusal.
+- importSession/importSessionWithReport/parseForeignSession: null text
+  crashed raw (replace/trim); 50M-char import fed JSON.parse and the
+  parse-error message embedded the input unbounded.
+- checkpoint cores: null cwd/id crashed raw (slugify/regex+includes/
+  resolve); 100k-char cwd made a 100,036-char store path; 100k-char
+  label/id/rel persisted verbatim; proxy file list crashed snapshotFiles;
+  clearCheckpoints aimed rmSync at a derived store; saveSession
+  JSON.stringify ran throwing getters and persisted hostile fields.
+
+Fix (PROVISIONAL deny/default, normal behaviour identical):
+- checkpoint.ts: coreCwd (string, 1..4096, no NUL) gates every public
+  entry (invalid = refuse/no-op/empty, never rmSync); rel cap 4096,
+  id cap 128 + type check, label cap 512, files scan cap 10,000,
+  manifest entries cap 4,096 + per-entry id/cwd/files/absent/label
+  bounds, store slug hash-bounded past 240 chars, diff refusal on
+  non-text, content cap sanitized (NaN/negative/huge).
+- session.ts: snapshotCheckpointMarks/snapshotRedoStack plain rebuilds
+  (safeGet, id cap 128, label cap 512) shared by normalize/fork/mark/
+  rewind/redo; mark/rewind named refusals for null session / NaN index;
+  redo drops hostile entries instead of wedging; import text cap
+  32M chars (= SESSION_FILE_MAX_BYTES) named refusal, parse-error echo
+  capped 200 chars; saveSession plain-rebuilds via normalize (no
+  getter execution, no __proto__/unknown-field persistence).
+- foreign-session.ts: non-string/oversize text -> null, fallback cwd capped.
+- commands/index.ts: formatCheckpointFileList proxy-safe.
+
+Proof:
+- +8 tests ra/tests/checkpoint-rewind-import-core-bounds.test.ts,
+  registered in scripts/offline-tests.txt; 8/8 solo.
+- Neighbours 90/0 across 9 files (checkpoint, checkpoint-diff-bounds,
+  board-undo, foreign-session bounds+import, replay,
+  sessions-replay-core-bounds, commands-index-render-bounds,
+  command-truncation-honesty).
+- Full ra offline list (bun test summary count): 5,837 pass / 4 fail
+  across 467 files — 3 timeout-class under load (sessions-v2 fork,
+  cli-mcp bounds, new mark/rewind) + brand-inventory drift; all 4
+  solo green after brand regen -> effective 5,841/0. Counting-method
+  note: bun summary totals differ from prior per-line/full-discovery
+  counts — neither quoted as settled.
+- anubis offline list: 515 pass / 2 skip / 0 fail across 51 files.
+- Brand inventory regenerated (--write).
+
+Residual: next W1-m audit surface (board-undo/skill-import delegate
+cores); CONFIG_FILE_MAX_BYTES owner call (director-gated).

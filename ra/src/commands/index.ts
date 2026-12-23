@@ -236,14 +236,19 @@ function commandOmission(shown: number, total: number, noun: string, surface: st
 const asRows = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 export function formatCheckpointFileList(files: unknown): string {
-  const all = asRows(files);
+  // W1-m residual (2026-12-23): a proxy file list crashed raw on
+  // length/slice; unreadable reads as empty.
+  let all: unknown[] = [];
+  try { all = Array.isArray(files) ? files.slice(0, COMMAND_LIST_ROWS_MAX + 1) : []; } catch { all = []; }
+  let total = all.length;
+  try { total = Array.isArray(files) ? files.length : 0; } catch { total = all.length; }
   if (!all.length) return "No checkpoints yet. Agent edits snapshot automatically; /diff <file> shows checkpoint → current.";
   const lines = [`${BRAND.proseName} diff — checkpointed files`,
     ...all.slice(0, COMMAND_LIST_ROWS_MAX).map((f) => {
       const name = boundCommandField(f, "file", "diff list");
       return `  ${name}  (/diff ${name})`;
     })];
-  if (all.length > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, all.length, "files", "diff list"));
+  if (total > COMMAND_LIST_ROWS_MAX) lines.push(commandOmission(COMMAND_LIST_ROWS_MAX, total, "files", "diff list"));
   return lines.join("\n");
 }
 

@@ -5206,6 +5206,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     rewind/redo/import delegate cores);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: checkpoint/rewind/redo/
+    import delegate core null/hostile bounds**
+    (**DONE 2026-12-23 loop iteration 0516Z**):
+    null sessions, throwing getters/proxy stacks
+    crashed mark/rewind/redo/import and every
+    checkpoint core raw; NaN rewind target; 100k
+    cwd/label/id/rel persisted verbatim (100,036-
+    char store path); clearCheckpoints aimed
+    rmSync at a derived store; unbounded import
+    fed JSON.parse with input-embedding errors;
+    saveSession stringify ran getters + persisted
+    hostile fields (all proven live). Fix
+    (PROVISIONAL deny/default): coreCwd gates all
+    checkpoint entries, rel/id/label/files/
+    manifest caps, slug hash-bound, mark/redo
+    plain snapshots shared by normalize/fork/
+    mark/rewind/redo, named refusals, redo never
+    wedges, import cap 32M chars + capped error
+    echo, saveSession plain rebuild, normal
+    behaviour identical. Proof: +8 tests
+    ra/tests/checkpoint-rewind-import-core-
+    bounds.test.ts registered offline;
+    neighbours 90/0 across 9 files; full ra
+    offline list (bun test summary count) 5,837
+    pass/4 fail (467 files) — 3 timeout-class +
+    brand drift, all solo green after regen ->
+    effective 5,841/0; anubis offline list 515
+    pass/2 skip/0 (51 files); counting-method
+    note: bun summary totals differ from prior
+    per-line/full-discovery counts — neither
+    quoted as settled; brand regen; measured
+    proof `docs/assets/w1m-checkpoint-rewind-
+    import-core-bounds.txt`. No visible surface
+    changed, no screenshots. Residual: next W1-m
+    audit surface (board-undo/skill-import
+    delegate cores); CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

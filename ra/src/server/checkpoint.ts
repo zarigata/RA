@@ -35,9 +35,38 @@ export interface RestoreReport {
   remaining: number;
 }
 
+/** Core hostile-shape bounds (W1-m residual, 2026-12-23;
+ *  PROVISIONAL deny/default): checkpoint/rewind/redo/import delegate
+ *  cores read cwd/id/label/files directly, so null cwd/id, throwing
+ *  getters and proxy file lists crashed raw, a 100k-char cwd/label/id
+ *  was persisted verbatim into paths/manifests, and clearCheckpoints
+ *  on a hostile cwd could aim rmSync at a derived store (all proven
+ *  live). Invalid cwd/id/path refuses or no-ops by name, scans and
+ *  labels are capped; normal checkpoints are byte-identical. */
+export const CHECKPOINT_CWD_MAX_CHARS = 4096;
+export const CHECKPOINT_ID_MAX_CHARS = 128;
+export const CHECKPOINT_REL_MAX_CHARS = 4096;
+export const CHECKPOINT_LABEL_MAX_CHARS = 512;
+export const CHECKPOINT_FILES_SCAN_MAX = 10_000;
+export const CHECKPOINT_MANIFEST_ENTRIES_MAX = 4096;
+function coreCwd(cwd: unknown): string | null {
+  return typeof cwd === "string" && cwd.length > 0 && cwd.length <= CHECKPOINT_CWD_MAX_CHARS && !cwd.includes("\0")
+    ? cwd : null;
+}
+function coreLabel(label: unknown): string | undefined {
+  return typeof label === "string" && label ? label.slice(0, CHECKPOINT_LABEL_MAX_CHARS) : undefined;
+}
+function coreFiles(v: unknown): unknown[] {
+  try { return Array.isArray(v) ? v.slice(0, CHECKPOINT_FILES_SCAN_MAX) : []; } catch { return []; }
+}
+
 function checkpointDir(cwd: string): string {
-  const slug = slugifyCwd(cwd);
-  return join(RA_GLOBAL, "checkpoints", slug);
+  const slug = slugifyCwd(typeof cwd === "string" ? cwd.slice(0, CHECKPOINT_CWD_MAX_CHARS) : "");
+  // Bound the store dirname: a deep cwd slug past the filesystem
+  // component limit could never be created; hash-suffix instead.
+  const bounded = slug.length <= 240 ? slug
+    : `${slug.slice(0, 220)}-${Bun.hash(slug).toString(36)}`;
+  return join(RA_GLOBAL, "checkpoints", bounded);
 }
 
 /** Where a project's checkpoint manifest + snapshot store live. */
@@ -59,6 +88,7 @@ const CHECKPOINT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
  */
 export function safeCheckpointRel(rel: unknown): { ok: true; rel: string } | { ok: false; reason: string } {
   if (typeof rel !== "string" || !rel) return { ok: false, reason: "empty path in the saved list" };
+  if (rel.length > CHECKPOINT_REL_MAX_CHARS) return { ok: false, reason: "path is too long to restore safely" };
   if (rel.includes("\0")) return { ok: false, reason: "path contains a NUL byte" };
   if (rel.includes("\\")) return { ok: false, reason: "path uses backslash separators" };
   if (isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return { ok: false, reason: "absolute paths are never restored" };
@@ -99,7 +129,9 @@ export function checkpointTargetPath(
 ): { ok: true; path: string; rel: string } | { ok: false; reason: string } {
   const safe = safeCheckpointRel(rel);
   if (!safe.ok) return safe;
-  const root = resolve(cwd);
+  const rootCwd = coreCwd(cwd);
+  if (!rootCwd) return { ok: false, reason: "project folder is not a usable path" };
+  const root = resolve(rootCwd);
   const path = resolve(root, safe.rel);
   if (path !== root && !path.startsWith(root + sep)) {
     return { ok: false, reason: "path climbs out of the project" };
@@ -122,7 +154,7 @@ export function checkpointSnapshotPath(
   checkpointId: string,
   rel: string,
 ): { ok: true; path: string; rel: string } | { ok: false; reason: string } {
-  if (!CHECKPOINT_ID_RE.test(checkpointId) || checkpointId.includes("..")) {
+  if (typeof checkpointId !== "string" || checkpointId.length > CHECKPOINT_ID_MAX_CHARS || !CHECKPOINT_ID_RE.test(checkpointId) || checkpointId.includes("..")) {
     return { ok: false, reason: "the saved copy's id is not a plain name" };
   }
   const safe = safeCheckpointRel(rel);
@@ -157,6 +189,7 @@ export const CHECKPOINT_DIFF_MAX_LINE_PRODUCT = 4_000_000;
 
 /** Named refusal when a diff's line counts would blow up the LCS table. */
 export function checkpointDiffLineRefusal(before: string, after: string): string | null {
+  if (typeof before !== "string" || typeof after !== "string") return "diff input is not text";
   const a = before.split("\n").length;
   const b = after.split("\n").length;
   return a * b > CHECKPOINT_DIFF_MAX_LINE_PRODUCT
@@ -187,22 +220,24 @@ function loadManifest(cwd: string): NamedCheckpoint[] {
     // snapshot/restore paths that call cp.files.includes. `absent` /
     // `label` are kept only when well-typed.
     const out: NamedCheckpoint[] = [];
-    for (const c of parsed) {
+    for (const c of parsed.slice(0, CHECKPOINT_MANIFEST_ENTRIES_MAX)) {
       if (!c || typeof c !== "object") continue;
       const cp = c as NamedCheckpoint;
       if (
-        typeof cp.id !== "string" ||
-        typeof cp.cwd !== "string" ||
+        typeof cp.id !== "string" || cp.id.length > CHECKPOINT_ID_MAX_CHARS ||
+        typeof cp.cwd !== "string" || cp.cwd.length > CHECKPOINT_CWD_MAX_CHARS ||
         saneEpochMs(cp.ts) === undefined ||
-        !Array.isArray(cp.files) || !cp.files.every((f) => typeof f === "string")
+        !Array.isArray(cp.files)
       ) continue;
+      const files = cp.files.slice(0, CHECKPOINT_FILES_SCAN_MAX)
+        .filter((f): f is string => typeof f === "string" && f.length <= CHECKPOINT_REL_MAX_CHARS);
       out.push({
         id: cp.id,
         cwd: cp.cwd,
         ts: cp.ts,
-        files: cp.files,
-        ...(Array.isArray(cp.absent) ? { absent: cp.absent.filter((f) => typeof f === "string") } : {}),
-        ...(typeof cp.label === "string" ? { label: cp.label } : {}),
+        files,
+        ...(Array.isArray(cp.absent) ? { absent: cp.absent.slice(0, CHECKPOINT_FILES_SCAN_MAX).filter((f): f is string => typeof f === "string" && f.length <= CHECKPOINT_REL_MAX_CHARS) } : {}),
+        ...(coreLabel(cp.label) ? { label: coreLabel(cp.label) } : {}),
       });
     }
     return out;
@@ -227,6 +262,7 @@ function saveManifest(cwd: string, list: Checkpoint[]): void {
  * does not exist (nothing to snapshot) or its path is not a safe relative one.
  */
 export function snapshotFile(cwd: string, relPath: string): string | null {
+  if (!coreCwd(cwd)) return null;
   const target = checkpointTargetPath(cwd, relPath);
   if (!target.ok || !isPlainFile(target.path)) return null;
   const list = loadManifest(cwd);
@@ -299,6 +335,7 @@ function applyCheckpoint(cwd: string, cp: NamedCheckpoint): Omit<RestoreReport, 
  * by name and nothing outside the project is ever touched.
  */
 export function restoreLatestDetailed(cwd: string): RestoreReport {
+  if (!coreCwd(cwd)) return { checkpointId: null, restored: [], deleted: [], refused: [], remaining: 0 };
   const list = loadManifest(cwd);
   if (!list.length) return { checkpointId: null, restored: [], deleted: [], refused: [], remaining: 0 };
   const cp = list[0]!;
@@ -320,11 +357,12 @@ export function restoreLatest(cwd: string): string[] {
 
 /** List pending checkpoints (newest first). */
 export function listCheckpoints(cwd: string): NamedCheckpoint[] {
-  return loadManifest(cwd);
+  return coreCwd(cwd) ? loadManifest(cwd) : [];
 }
 
 /** Discard all checkpoints for a project. */
 export function clearCheckpoints(cwd: string): void {
+  if (!coreCwd(cwd)) return; // never aim rmSync at a derived store
   const dir = checkpointDir(cwd);
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 }
@@ -344,17 +382,19 @@ export interface NamedCheckpoint extends Checkpoint {
  * skipped, never recorded.
  */
 export function snapshotFiles(cwd: string, files: string[], label?: string): NamedCheckpoint {
-  const list = loadManifest(cwd);
+  const safeLabel = coreLabel(label);
   const cp: NamedCheckpoint = {
     id: `cp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    cwd,
+    cwd: coreCwd(cwd) ?? "",
     ts: Date.now(),
     files: [],
     absent: [],
-    ...(label ? { label } : {}),
+    ...(safeLabel ? { label: safeLabel } : {}),
   };
-  for (const rel of [...new Set(files)]) {
-    const target = checkpointTargetPath(cwd, rel);
+  if (!coreCwd(cwd)) return cp; // unsaved: no store aimed at a hostile cwd
+  const list = loadManifest(cwd);
+  for (const rel of [...new Set(coreFiles(files))]) {
+    const target = checkpointTargetPath(cwd, rel as string);
     if (!target.ok) continue;
     if (!existsSync(target.path)) {
       cp.absent!.push(target.rel);
@@ -382,6 +422,7 @@ export function restoreCheckpoint(
   cwd: string,
   id: string,
 ): { restored: string[]; deleted: string[]; refused: RefusedEntry[] } | null {
+  if (!coreCwd(cwd) || typeof id !== "string" || id.length > CHECKPOINT_ID_MAX_CHARS) return null;
   const list = loadManifest(cwd);
   const cp = list.find((c) => c.id === id);
   if (!cp) return null;
@@ -402,11 +443,14 @@ export function checkpointContentBounded(
   relPath: string,
   maxBytes: number = CHECKPOINT_DIFF_MAX_BYTES,
 ): CheckpointContentResult {
+  if (!coreCwd(cwd)) return { ok: false, reason: "no_checkpoint" };
+  const cap = typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes > 0
+    ? Math.min(Math.floor(maxBytes), 64 * 1024 * 1024) : CHECKPOINT_DIFF_MAX_BYTES;
   const list = loadManifest(cwd);
   if (!list.length) return { ok: false, reason: "no_checkpoint" };
   const store = checkpointSnapshotPath(cwd, list[0]!.id, relPath);
   if (!store.ok) return { ok: false, reason: "no_checkpoint" };
-  const r = readTextFileBounded(store.path, maxBytes);
+  const r = readTextFileBounded(store.path, cap);
   if (r.ok) return { ok: true, text: r.text };
   if (r.reason === "missing") return { ok: false, reason: "no_checkpoint" };
   return { ok: false, reason: r.reason, size: r.size };

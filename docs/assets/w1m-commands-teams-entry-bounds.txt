@@ -1,0 +1,41 @@
+W1-m commands/teams.ts dispatch entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 2016Z (logic-only, no UI change, no screenshots)
+No paid model runs; temp dirs only.
+
+Pre-fix probe (live, HEAD 2cc680a):
+  swarmCommand(null args)            raw TypeError args.length
+  swarmCommand("list")               iterated char-wise, weird
+                                     "unexpected argument 's'"
+  swarmCommand([null]) / ([42])      raw TypeError value.startsWith
+  swarmCommand(100k x "--json")      accepted, help returned
+  --concurrency 999999 / 9x400       accepted at dispatch (Infinity),
+                                     refused only inside startSwarm
+                                     after the tasks file was read
+  swarm run junk cwd / null config   reached resolve() /
+                                     config.agent_limits raw
+  commandWords(null / 42)            raw TypeError
+  commandWords("a " x 500k)          500,000 words returned
+  commandWords(1M-char word)         returned whole
+  formatSwarmList(hostile getter)    threw, whole list lost
+  agentCatalog(null config)          already degraded (pinned)
+  agentCatalog(junk cwd)             already named refusal (pinned)
+  steps: huge digits in agent file   maxSteps Infinity (JSON null)
+
+Fix (PROVISIONAL named refusal mirroring prior W1-m): args must be
+an array of <=64 strings (SWARM_ARGS_MAX; huge single args keep
+the bounded echo refusals); concurrency 1-16 refused at dispatch
+(startSwarm range) before the tasks file; cwd path-validated
+(<=4096, non-empty, no control chars) for real actions, help
+stays junk-tolerant; junk config refused by name on swarm run
+before reading the tasks file; commandWords requires a string
+<=65,536 chars (COMMAND_WORDS_MAX_CHARS), refused whole never
+truncated; formatSwarmList hostile row degrades in place;
+agentCatalog maxSteps finite-positive or 16.
+
+Proof: +6 tests ra/tests/commands-teams-entry-bounds.test.ts
+registered offline; scoped 6/0; neighbours (cli-swarm-sandbox-
+catalog render, cli-fuzz-w2, team-swarm-workflow read,
+commands-doctor-band-native render) 33/0 across 4 files.
+Full offline numbers in ROADMAP W1-m entry (2026-12-23 2016Z).
+Residual: hint/search category naming for parse-capped
+categories; CONFIG_FILE_MAX_BYTES owner call (director-gated).

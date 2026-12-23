@@ -6350,6 +6350,53 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     for parse-capped categories;
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m commands/teams.ts dispatch
+    entry null/hostile bounds (2026-12-23
+    loop 2016Z):** pre-fix proven live at
+    2cc680a: null args / non-string elements
+    raw TypeError, string args iterated
+    char-wise, 100k argv accepted,
+    concurrency 999999/Infinity accepted at
+    dispatch until startSwarm after the
+    tasks-file read, junk cwd/config reached
+    resolve()/config.agent_limits on run,
+    commandWords crashed on non-strings and
+    returned 500k words / 1M-char word,
+    formatSwarmList died on a hostile
+    getter, agent-file steps huge digits
+    emitted maxSteps Infinity. Fix
+    (PROVISIONAL named refusal mirroring
+    prior W1-m): args array of <=64 strings
+    (huge single args keep bounded echo
+    refusals), concurrency 1-16 at dispatch
+    before the tasks file, cwd path-checked
+    (<=4096, no control chars) for real
+    actions with help junk-tolerant, junk
+    config refused on run before file read,
+    commandWords string <=65,536 chars
+    refused whole, hostile list row degrades
+    in place, maxSteps finite-positive or
+    16; agentCatalog junk config/cwd
+    already degraded/refused, pinned.
+    Proof: +6 tests
+    ra/tests/commands-teams-entry-bounds.
+    test.ts registered offline (545 files),
+    scoped 6/0, neighbours 33/0 across 4
+    files; measured proof
+    `docs/assets/w1m-commands-teams-entry-
+    bounds.txt`; brand inventory
+    regenerated. Full offline: ra 6068
+    pass / 9 fail across 497 files — 8
+    contention timeouts (5.8-35s) + 1 stale
+    brand inventory; all 8 files re-run
+    scoped post-regen 64/0, so no defect
+    remains but a clean full-list green is
+    NOT claimed; anubis 515/2skip/0 across
+    51 files. Logic-only, no UI change, no
+    screenshots. Residual: hint/search
+    category naming for parse-capped
+    categories; CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

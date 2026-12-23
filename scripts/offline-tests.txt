@@ -540,3 +540,4 @@ ra/tests/agents-catalog-entry-bounds.test.ts
 ra/tests/teams-board-entry-bounds.test.ts
 ra/tests/team-run-entry-bounds.test.ts
 ra/tests/swarm-run-entry-bounds.test.ts
+ra/tests/swarm-apply-entry-bounds.test.ts

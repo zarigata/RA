@@ -1,0 +1,48 @@
+W1-m swarm.ts createWorktree/removeWorktree/applySwarm entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1846Z (logic-only, no UI change, no screenshots)
+No paid model runs; local stub agent in temp git repos.
+
+Pre-fix probe (live, HEAD 56751ef):
+  createWorktree null/junk repo/branch    raw TypeError
+  5M-char branch                          E2BIG spawn failure
+  dash/empty/space branch, dash base      raw git usage/ref errors,
+                                          AFTER mkdirSync(root) —
+                                          wt dirs created on failure
+  5M-char root                            ENAMETOOLONG raw fs error
+  removeWorktree null/junk                raw "Invalid command
+                                          arguments"; 5M path E2BIG
+  applySwarm null/junk cwd, numeric/null
+    id (validId coerced via RegExp.test)  raw TypeError
+  5M-char cwd                             ENAMETOOLONG
+  manifest results [null]                 raw TypeError r.status
+  manifest bad task commit                refused only AFTER
+                                          integration branch +
+                                          worktree created and
+                                          manifest saved
+  manifest integrationWorktree = user's
+    own checkout (+ junk sha)             accepted; merges would run
+                                          in the user's branch,
+                                          breaking apply atomicity
+  integrationWorktree 42 / 5M chars       raw TypeError /
+                                          ENAMETOOLONG
+
+Fix (PROVISIONAL named refusal mirroring prior W1-m): create/
+remove/apply arguments validated before any mkdir/git side
+effect — paths <=4096, branch <=512 git-ref shape (no leading
+dash/dot/slash, no .., //, @{, .lock, space/control), base
+<=512 no leading dash; validId type-checked (no coercion);
+apply validates the manifest whole before clean/merge — results
+1-16 records with bounded taskId, ready commits sha-shaped,
+base sha + bounded baseRef, integration worktree/branch must
+exactly match the swarm-store path or refuse by name (never
+merge anywhere else). Valid create/remove/apply + idempotent
+re-apply byte-identical (pinned).
+
+Proof: +6 tests ra/tests/swarm-apply-entry-bounds.test.ts
+registered offline (543 files); negative control pre-fix suite
+2 pass (valid paths) / 4 fail; scoped+swarm neighbours 22/0
+across 4 files, teams/team neighbours + drift/brand 59/0
+across 8 files, brand inventory regenerated. Full offline list
+NOT run (hard clock) — no full green claimed.
+Residual: loadSwarm/listSwarms entry audit;
+CONFIG_FILE_MAX_BYTES owner call (director-gated).

@@ -6214,6 +6214,52 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     + applySwarm entry audit;
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m swarm.ts createWorktree/
+    removeWorktree/applySwarm entry null/
+    hostile bounds (2026-12-23 loop 1846Z):**
+    pre-fix proven live at 56751ef: null/junk
+    repo/branch/cwd/id raw TypeError (validId
+    coerced numeric/null ids), 5M branch/path
+    E2BIG, 5M root/cwd ENAMETOOLONG, dash/
+    empty/space branch + dash base raw git
+    errors AFTER mkdirSync(root) side effect,
+    manifest results [null] raw TypeError,
+    bad task commit refused only after
+    integration branch+worktree created and
+    manifest saved, tampered
+    integrationWorktree pointing at the
+    user's own checkout accepted (merges
+    would run in the user's branch, breaking
+    apply atomicity), junk/huge
+    integrationWorktree raw TypeError/
+    ENAMETOOLONG. Fix (PROVISIONAL named
+    refusal mirroring prior W1-m): create/
+    remove/apply args validated before any
+    mkdir/git side effect — paths <=4096,
+    branch <=512 git-ref shape, base <=512
+    no leading dash, validId type-checked;
+    apply validates manifest whole before
+    clean/merge (results 1-16 bounded
+    taskId, ready commits sha-shaped, base
+    sha + bounded baseRef, integration
+    worktree/branch must exactly match the
+    swarm-store path or refuse by name).
+    Proof: +6 tests
+    ra/tests/swarm-apply-entry-bounds.test.ts
+    registered offline (543 files), negative
+    control pre-fix suite 2 pass (valid
+    paths) / 4 fail; scoped+swarm neighbours
+    22/0 across 4 files, teams/team
+    neighbours + drift/brand 59/0 across 8
+    files, brand inventory regenerated;
+    measured proof
+    `docs/assets/w1m-swarm-apply-entry-
+    bounds.txt`. Full offline list NOT run
+    (hard clock) — no full green claimed.
+    Logic-only, no UI change, no screenshots.
+    Residual: loadSwarm/listSwarms entry
+    audit; CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

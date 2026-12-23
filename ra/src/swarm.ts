@@ -165,7 +165,7 @@ function storeRoot(repo: string): string {
 function clean(repo: string): void {
   if (mustGit(["status", "--porcelain", "--untracked-files=all"], repo)) throw new Error(`Working tree is not clean. Commit or stash your changes before swarm work; ${BRAND.proseName} will not stash them for you.`);
 }
-function validId(id: string): boolean { return /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id); }
+function validId(id: unknown): boolean { return typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id); }
 function manifestPath(repo: string, id: string): string {
   if (!validId(id)) throw new Error("Invalid swarm ID");
   return join(storeRoot(repo), id, "manifest.json");
@@ -229,17 +229,53 @@ export function validateTasks(value: unknown): SwarmTask[] {
   }
   return tasks;
 }
+/** PROVISIONAL entry bounds (W1-m swarm apply, 2026-12-23):
+ *  create/remove/apply arguments are validated by name before any
+ *  mkdir/git side effect — junk previously raw-threw, E2BIG'd, or
+ *  created the root then failed; a tampered manifest could point
+ *  integration at the user's own checkout and merge there before
+ *  commit validation. Branch shape mirrors git check-ref-format
+ *  essentials; caps mirror the swarm-run slice (path 4096/branch
+ *  512). Valid inputs behave byte-identically. */
+function swarmPathArg(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.trim() || value.length > SWARM_PATH_MAX_CHARS || /[\x00-\x1f\x7f]/.test(value)) {
+    throw new UsageError(`${label} must be a path of at most ${SWARM_PATH_MAX_CHARS} characters; refused before any git work (fix: pass a plain directory path)`);
+  }
+  return value;
+}
+function swarmBranchArg(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value || value.length > SWARM_BRANCH_MAX_CHARS
+    || value.startsWith("-") || value.startsWith("/") || value.startsWith(".")
+    || value.endsWith("/") || value.endsWith(".") || value.endsWith(".lock")
+    || value.includes("..") || value.includes("//") || value.includes("@{")
+    || /[\s\x00-\x1f\x7f~^:?*[\\]/.test(value)
+    || value === "@" || value.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"))) {
+    throw new UsageError(`${label} must be a valid branch name of at most ${SWARM_BRANCH_MAX_CHARS} characters; refused before any git work (fix: pass a plain branch name)`);
+  }
+  return value;
+}
 export function createWorktree(repo: string, branch: string, root: string, base = "HEAD"): string {
-  const path = resolve(root, branch);
-  if (relative(resolve(root), path).startsWith("..")) throw new Error("Worktree path escapes root");
-  mkdirSync(root, { recursive: true });
-  mustGit(["worktree", "add", "-b", branch, path, base], repo);
+  const repoArg = swarmPathArg(repo, "createWorktree repo");
+  const branchArg = swarmBranchArg(branch, "createWorktree branch");
+  const rootArg = swarmPathArg(root, "createWorktree root");
+  if (typeof base !== "string" || !base.trim() || base.length > SWARM_BRANCH_MAX_CHARS || base.startsWith("-") || /[\s\x00-\x1f\x7f]/.test(base)) {
+    throw new UsageError(`createWorktree base must be a commit-ish of at most ${SWARM_BRANCH_MAX_CHARS} characters; refused before any git work (fix: pass a plain ref or sha, or omit it)`);
+  }
+  const path = resolve(rootArg, branchArg);
+  const rel = relative(resolve(rootArg), path);
+  if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw new UsageError("Worktree path escapes root; refused before any git work");
+  mkdirSync(rootArg, { recursive: true });
+  mustGit(["worktree", "add", "-b", branchArg, path, base], repoArg);
   return path;
 }
 /** Explicit cleanup only; never called automatically on failed or conflicted work. */
 export function removeWorktree(repo: string, branch: string, path: string): void {
-  mustGit(["worktree", "remove", path], repo);
-  mustGit(["branch", "-d", branch], repo);
+  const repoArg = swarmPathArg(repo, "removeWorktree repo");
+  const branchArg = swarmBranchArg(branch, "removeWorktree branch");
+  const pathArg = swarmPathArg(path, "removeWorktree path");
+  if (pathArg.startsWith("-")) throw new UsageError("removeWorktree path must be a directory path; refused before any git work");
+  mustGit(["worktree", "remove", pathArg], repoArg);
+  mustGit(["branch", "-d", branchArg], repoArg);
 }
 
 export async function startSwarm(options: SwarmOptions, input: unknown): Promise<SwarmManifest> {
@@ -341,8 +377,34 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
 
 /** All merges occur in a retained integration worktree. The user's branch changes only on success. */
 export function applySwarm(cwd: string, id: string): SwarmManifest {
+  swarmPathArg(cwd, "applySwarm cwd");
+  if (!validId(id)) throw new Error("Invalid swarm ID");
   const manifest = loadSwarm(cwd, id), repo = manifest.repo;
   if (manifest.status === "applied") return manifest;
+  // Manifest shape is validated whole before any clean/merge/
+  // worktree side effect: a tampered manifest previously created
+  // the integration branch+worktree before commit validation, or
+  // pointed integration at the user's checkout and merged there.
+  if (!Array.isArray(manifest.results) || !manifest.results.length || manifest.results.length > 16
+    || typeof manifest.base !== "string" || !/^[0-9a-f]{40,64}$/.test(manifest.base)
+    || typeof manifest.baseRef !== "string" || !manifest.baseRef || manifest.baseRef.length > SWARM_BRANCH_MAX_CHARS
+    || /[\s\x00-\x1f\x7f]/.test(manifest.baseRef)) {
+    throw new Error("Invalid swarm manifest");
+  }
+  for (const r of manifest.results) {
+    if (!swarmRec(r) || typeof r.taskId !== "string" || !r.taskId || r.taskId.length > SWARM_BRANCH_MAX_CHARS) {
+      throw new Error("Invalid swarm manifest");
+    }
+    if (r.status === "ready" && (typeof r.commit !== "string" || !/^[0-9a-f]{40,64}$/.test(r.commit))) {
+      throw new Error("Invalid task commit");
+    }
+  }
+  const expectedBranch = `codex/ra-${id}/integration`;
+  const expectedWorktree = join(storeRoot(repo), id, "integration", expectedBranch);
+  if ((manifest.integrationWorktree !== undefined && manifest.integrationWorktree !== expectedWorktree)
+    || (manifest.integrationBranch !== undefined && manifest.integrationBranch !== expectedBranch)) {
+    throw new Error(`Invalid swarm manifest: integration worktree/branch does not match the swarm store (${expectedWorktree}); refusing to merge anywhere else`);
+  }
   if (!manifest.results.every(r => r.status === "ready" && r.commit)) throw new Error("All swarm tasks must be ready before apply. Failed worktrees are preserved for inspection.");
   clean(repo);
   if (mustGit(["rev-parse", "HEAD"], repo) !== manifest.base || mustGit(["symbolic-ref", "HEAD"], repo) !== manifest.baseRef) throw new Error("The target branch moved since this swarm started. Nothing was applied.");

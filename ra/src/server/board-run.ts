@@ -44,6 +44,38 @@ export interface PendingApproval {
   plainBashPrefix?: string;
 }
 
+// W1-m (2026-12-23): delegate core read opts/input/executor shapes
+// directly — null opts, throwing getters, non-function/throwing
+// busyElsewhere/cancel, hostile executor results/stamps and string
+// failures crashed raw or stuck the run (proven live); Infinity
+// approval timeout would deny instantly. PROVISIONAL deny/default:
+// snapshot opts once, unusable executor/cancel/record delegates
+// fail closed (never the real pipeline/cancel/session store),
+// throwing busy fails closed, timeout defaults + 1h cap, executor
+// outcome sanitized. Normal behaviour identical.
+const UNREADABLE = Symbol("unreadable");
+const snapField = (o: unknown, k: string): unknown => {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return UNREADABLE; }
+};
+const validDir = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : undefined;
+const strOf = (v: unknown, cap: number): string =>
+  typeof v === "string" ? v.slice(0, cap) : "";
+const strListOf = (v: unknown, maxItems: number, cap: number): string[] => {
+  try {
+    if (!Array.isArray(v)) return [];
+    const out: string[] = [];
+    for (const item of v.slice(0, maxItems)) if (typeof item === "string") out.push(item.slice(0, cap));
+    return out;
+  } catch { return []; }
+};
+const busyFnOf = (v: unknown): (() => boolean) =>
+  v === UNREADABLE ? () => true
+  : typeof v === "function"
+    ? () => { try { return Boolean((v as () => unknown)()); } catch { return true; } }
+    : () => false;
+
 /**
  * Build the pending-approval snapshot entry shared by the composer
  * run and the workflow launcher: raw fields redacted+capped for
@@ -51,26 +83,35 @@ export interface PendingApproval {
  * never reads the raw ones, test-pinned).
  */
 export function makePendingApproval(id: string, req: ApprovalRequest): PendingApproval {
-  const summary = clean(req.summary, 500);
-  const detail = req.detail ? clean(req.detail, DETAIL_MAX) : undefined;
-  const diffPreview = req.diffPreview ? clean(req.diffPreview, DIFF_MAX) : undefined;
+  const safeId = strOf(id, 128) || "ap-unknown";
+  const tool = strOf(snapField(req, "tool"), 128) || "?";
+  const reasonRaw = snapField(req, "reason");
+  const reason: ApprovalRequest["reason"] =
+    reasonRaw === "edit-review" || reasonRaw === "check-ask" || reasonRaw === "host-approval"
+      ? reasonRaw : "permission-ask";
+  const summary = clean(strOf(snapField(req, "summary"), 4000) || "unreadable approval request", 500);
+  const detailRaw = strOf(snapField(req, "detail"), DETAIL_MAX * 2);
+  const diffRaw = strOf(snapField(req, "diffPreview"), DIFF_MAX * 2);
+  const bashPrefixRaw = strOf(snapField(req, "bashPrefix"), 500);
+  const detail = detailRaw ? clean(detailRaw, DETAIL_MAX) : undefined;
+  const diffPreview = diffRaw ? clean(diffRaw, DIFF_MAX) : undefined;
   const plainSummary = plainApprovalText(summary);
   const plainDetail = detail ? plainApprovalText(detail) : undefined;
   const plainDiff = diffPreview ? plainApprovalText(diffPreview) : undefined;
   return {
-    id,
-    tool: req.tool,
+    id: safeId,
+    tool,
     summary,
     ...(detail ? { detail } : {}),
     ...(diffPreview ? { diffPreview } : {}),
-    ...(req.bashPrefix ? { bashPrefix: req.bashPrefix } : {}),
-    reason: req.reason,
+    ...(bashPrefixRaw ? { bashPrefix: bashPrefixRaw } : {}),
+    reason,
     requestedAt: Date.now(),
     plainSummary: plainSummary.text,
     ...(plainDetail ? { plainDetail: plainDetail.text } : {}),
     ...(plainDiff ? { plainDiffPreview: plainDiff.text } : {}),
     privateFile: plainSummary.privateFile || !!plainDetail?.privateFile || !!plainDiff?.privateFile,
-    ...(req.bashPrefix ? { plainBashPrefix: plainApprovalText(req.bashPrefix).text } : {}),
+    ...(bashPrefixRaw ? { plainBashPrefix: plainApprovalText(bashPrefixRaw).text } : {}),
   };
 }
 
@@ -172,6 +213,7 @@ const DIFF_MAX = 8_000;
 const TITLE_MAX = 200;
 
 function clean(text: string, max: number): string {
+  if (typeof text !== "string") text = "";
   const safe = redact(text).text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
   return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
 }
@@ -199,6 +241,41 @@ interface ParkedApproval {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** Executor outcome is a delegate return: sanitize every field. */
+function sanitizeRunResult(raw: unknown): BoardRunResult {
+  const summary = strOf(snapField(raw, "summary"), SUMMARY_MAX * 2);
+  const model = strOf(snapField(raw, "model"), 500);
+  const toolCallsRaw = snapField(raw, "toolCalls");
+  const stampRaw = snapField(raw, "sharedSurface");
+  let sharedSurface: SharedRunStamp | undefined;
+  if (stampRaw && typeof stampRaw === "object") {
+    const steeringRaw = snapField(stampRaw, "steering");
+    const steering: Array<{ steerer: string; ts: number }> = [];
+    try {
+      if (Array.isArray(steeringRaw)) {
+        for (const entry of steeringRaw.slice(0, 256)) {
+          const steerer = strOf(snapField(entry, "steerer"), 200);
+          const ts = snapField(entry, "ts");
+          if (steerer && typeof ts === "number" && Number.isFinite(ts)) steering.push({ steerer, ts });
+        }
+      }
+    } catch { /* sanitized empty below */ }
+    sharedSurface = {
+      identity: snapField(stampRaw, "identity") as SharedRunStamp["identity"],
+      personalSecretEnvRemoved: strListOf(snapField(stampRaw, "personalSecretEnvRemoved"), 256, 128),
+      steering,
+      steeringOverflow: (() => { const n = snapField(stampRaw, "steeringOverflow"); return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0; })(),
+    };
+  }
+  return {
+    summary,
+    filesWritten: strListOf(snapField(raw, "filesWritten"), 512, 1000),
+    ...(model ? { model } : {}),
+    ...(sharedSurface ? { sharedSurface } : {}),
+    ...(Array.isArray(toolCallsRaw) && toolCallsRaw.length ? { toolCalls: toolCallsRaw.slice(0, 256) as SessionToolCall[] } : {}),
+  };
+}
+
 export class BoardRunManager {
   private status: BoardRunStatus = "idle";
   private runId: string | null = null;
@@ -219,7 +296,33 @@ export class BoardRunManager {
   private stopRequested = false;
   private approvalSeq = 0;
 
-  constructor(private opts: BoardRunManagerOptions) {}
+  private readonly cwd: string;
+  private readonly executor: BoardRunExecutor | null;
+  private readonly cancelActive: () => boolean;
+  private readonly recordDelegate: BoardRunManagerOptions["recordSession"] | null;
+  private readonly approvalTimeoutMs: number;
+  private readonly busyElsewhere: () => boolean;
+  private readonly sharedSurface: boolean;
+  private readonly serviceEnvNames: string[];
+
+  constructor(opts: BoardRunManagerOptions) {
+    this.cwd = validDir(snapField(opts, "cwd")) ?? "";
+    const executor = snapField(opts, "executor");
+    this.executor = executor === undefined ? defaultExecutor
+      : typeof executor === "function" ? (executor as BoardRunExecutor) : null;
+    const cancel = snapField(opts, "cancelActive");
+    this.cancelActive = cancel === undefined ? cancelRuns
+      : typeof cancel === "function" ? (cancel as () => boolean) : () => false;
+    const record = snapField(opts, "recordSession");
+    this.recordDelegate = record === undefined ? undefined
+      : typeof record === "function" ? (record as BoardRunManagerOptions["recordSession"]) : null;
+    const timeout = snapField(opts, "approvalTimeoutMs");
+    this.approvalTimeoutMs = typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0
+      ? Math.min(Math.floor(timeout), 60 * 60_000) : DEFAULT_APPROVAL_TIMEOUT_MS;
+    this.busyElsewhere = busyFnOf(snapField(opts, "busyElsewhere"));
+    this.sharedSurface = snapField(opts, "sharedSurface") === true;
+    this.serviceEnvNames = strListOf(snapField(opts, "serviceEnvNames"), 64, 128);
+  }
 
   get busy(): boolean {
     return this.status === "running" || this.status === "waiting-approval";
@@ -248,7 +351,7 @@ export class BoardRunManager {
       plainError: plainError?.text ?? null,
       privateFile: !!plainSummary?.privateFile || !!plainError?.privateFile,
       skill: this.skill ? { ...this.skill } : null,
-      serviceIdentity: this.opts.sharedSurface ? serviceIdentityFor("board-remote").id : null,
+      serviceIdentity: this.sharedSurface ? serviceIdentityFor("board-remote").id : null,
       launchedBy: this.launchedBy,
       personalSecretEnvRemoved: this.sharedStamp ? [...this.sharedStamp.personalSecretEnvRemoved] : [],
       steeringAttribution: this.sharedStamp ? this.sharedStamp.steering.map((a) => ({ ...a })) : [],
@@ -260,7 +363,7 @@ export class BoardRunManager {
   private surface: ApprovalSurface = (req) =>
     new Promise<ApprovalDecision>((resolve) => {
       const id = `ap-${++this.approvalSeq}`;
-      const timeoutMs = this.opts.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+      const timeoutMs = this.approvalTimeoutMs;
       const timer = setTimeout(() => {
         if (this.parked.delete(id)) {
           this.approvalsDecided++;
@@ -295,8 +398,9 @@ export class BoardRunManager {
 
   private record(role: "user" | "assistant", content: string, model?: string, toolCalls?: SessionToolCall[]): void {
     try {
-      if (this.opts.recordSession) return this.opts.recordSession(role, content, model, toolCalls);
-      const session = loadSession(this.opts.cwd);
+      if (this.recordDelegate === null) return; // unusable delegate: never the real store
+      if (this.recordDelegate) return this.recordDelegate(role, content, model, toolCalls);
+      const session = loadSession(this.cwd);
       appendMessage(session, role, content.slice(0, 4000), role === "assistant" && (model || toolCalls?.length) ? { ...(model ? { model } : {}), ...(toolCalls?.length ? { toolCalls } : {}) } : undefined);
       if (role === "user") {
         session.inProgress = { task: content.slice(0, 500), ts: Date.now() };
@@ -332,14 +436,30 @@ export class BoardRunManager {
       refusedMentions?: string[];
     } = {},
   ): BoardRunSnapshot | null {
-    if (this.busy || this.opts.busyElsewhere?.()) return null;
+    if (typeof prompt !== "string") return null;
+    const startOpts = {
+      title: strOf(snapField(opts, "title"), 4000) || undefined,
+      skill: (() => {
+        const sk = snapField(opts, "skill");
+        if (!sk || typeof sk !== "object") return undefined;
+        const name = strOf(snapField(sk, "name"), 128);
+        return name ? { name, source: strOf(snapField(sk, "source"), 64), plainName: strOf(snapField(sk, "plainName"), 200) } : undefined;
+      })(),
+      recordPrompt: typeof snapField(opts, "recordPrompt") === "string" ? strOf(snapField(opts, "recordPrompt"), 100_000) : undefined,
+      launchedBy: typeof snapField(opts, "launchedBy") === "string" ? strOf(snapField(opts, "launchedBy"), 200) : undefined,
+      images: (() => { const v = snapField(opts, "images"); return Array.isArray(v) ? v.slice(0, 16) : undefined; })(),
+      attachedImages: strListOf(snapField(opts, "attachedImages"), 32, 500),
+      refusedMentions: strListOf(snapField(opts, "refusedMentions"), 32, 500),
+    };
+    opts = startOpts as typeof opts;
+    if (this.busy || this.busyElsewhere()) return null;
     this.runId = `board-${Date.now().toString(36)}-${++runSeq}`;
     this.title = clean((opts.title ?? prompt).trim().replace(/\s+/g, " "), TITLE_MAX);
     this.skill = opts.skill ? { ...opts.skill } : null;
     // Shared-surface attribution names the human; a reserved/empty
     // name is refused by name before anything runs. Local runs keep
     // no launcher record (unchanged).
-    this.launchedBy = this.opts.sharedSurface && opts.launchedBy !== undefined
+    this.launchedBy = this.sharedSurface && opts.launchedBy !== undefined
       ? normalizeSteerer(opts.launchedBy, { requireHuman: true })
       : null;
     this.sharedStamp = null;
@@ -359,20 +479,22 @@ export class BoardRunManager {
     this.message = `${BRAND.proseName} is working on it. This page updates itself — you can stop it any time.${this.mentionNote}`;
     this.record("user", opts.recordPrompt ?? prompt);
 
-    const executor = this.opts.executor ?? defaultExecutor;
+    const executor = this.executor;
     void (async () => {
       try {
-        const result = await executor({
+        if (!executor) throw new Error("the run executor is unavailable — nothing was run");
+        const rawResult: unknown = await executor({
           prompt,
-          cwd: this.opts.cwd,
+          cwd: this.cwd,
           approvals: this.broker(),
           ...(opts.images?.length ? { images: opts.images } : {}),
-          ...(this.opts.sharedSurface
-            ? { sharedSurface: { surface: "board-remote" as const, ...(this.launchedBy ? { launchedBy: this.launchedBy } : {}), ...(this.opts.serviceEnvNames ? { serviceEnvNames: this.opts.serviceEnvNames } : {}) } }
+          ...(this.sharedSurface
+            ? { sharedSurface: { surface: "board-remote" as const, ...(this.launchedBy ? { launchedBy: this.launchedBy } : {}), ...(this.serviceEnvNames.length ? { serviceEnvNames: this.serviceEnvNames } : {}) } }
             : {}),
         });
+        const result = sanitizeRunResult(rawResult);
         if (result.sharedSurface) this.sharedStamp = result.sharedSurface;
-        this.filesWritten = (result.filesWritten ?? []).map((f) => clean(String(f), 500));
+        this.filesWritten = result.filesWritten.map((f) => clean(f, 500));
         this.summary = result.summary ? clean(result.summary, SUMMARY_MAX) : null;
         if (this.stopRequested) {
           this.status = "stopped";
@@ -389,7 +511,10 @@ export class BoardRunManager {
         }
         if (this.summary) this.record("assistant", this.summary, result.model, result.toolCalls);
       } catch (e) {
-        const text = clean(e instanceof Error ? e.message : String(e), 1000);
+        let rawText = "";
+        try { rawText = e instanceof Error ? String(e.message ?? "") : typeof e === "string" ? e : "the run failed"; }
+        catch { rawText = "the run failed"; }
+        const text = clean(rawText, 1000) || "the run failed";
         if (this.stopRequested) {
           this.status = "stopped";
           this.message = `Stopped. Anything ${BRAND.proseName} already changed stays changed — Undo above can put files back.${this.mentionNote}`;
@@ -413,6 +538,8 @@ export class BoardRunManager {
 
   /** Decide one pending approval. False when the id is unknown/stale. */
   decide(id: string, decision: ApprovalDecision): boolean {
+    if (typeof id !== "string" || !id || id.length > 128) return false;
+    if (!APPROVAL_DECISIONS.includes(decision)) return false;
     const parked = this.parked.get(id);
     if (!parked) return false;
     this.parked.delete(id);
@@ -433,7 +560,7 @@ export class BoardRunManager {
       parked.resolve("deny");
       this.parked.delete(id);
     }
-    (this.opts.cancelActive ?? cancelRuns)();
+    try { this.cancelActive(); } catch { /* stop still denies + reports */ }
     this.message = `Stopping… ${BRAND.proseName} will wind down and report what it had already changed.`;
     return true;
   }

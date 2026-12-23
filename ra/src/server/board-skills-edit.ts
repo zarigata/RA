@@ -65,7 +65,50 @@ export const SKILL_EDIT_LINE_CAP = 240;
 export const SKILL_EDIT_INSTRUCTIONS_CAP = 8_000;
 /** Fields a client may never use to name a filesystem location. */
 const PATH_FIELDS = ["path", "targetDir", "dir", "directory", "cwd", "home", "destination", "folder", "target", "file"];
+
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+// W1-m (2026-12-23): delegate core read opts/input directly — null
+// opts, throwing getters and non-function/throwing busy crashed raw
+// (proven live). PROVISIONAL deny/default: snapshot once, unusable
+// dirs drop, throwing busy fails closed, unusable clock -> wall
+// time, unreadable input refuses by name. Normal behaviour identical.
+const UNREADABLE = Symbol("unreadable");
+const snapField = (o: unknown, k: string): unknown => {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return UNREADABLE; }
+};
+const validDir = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : undefined;
+const busyFnOf = (v: unknown): (() => boolean) =>
+  v === UNREADABLE ? () => true
+  : typeof v === "function"
+    ? () => { try { return Boolean((v as () => unknown)()); } catch { return true; } }
+    : () => false;
+const nowFnOf = (v: unknown): (() => number) => () => {
+  if (typeof v === "function") {
+    try {
+      const n = (v as () => unknown)();
+      if (typeof n === "number" && Number.isFinite(n) && n > 0) return n;
+    } catch { /* wall time below */ }
+  }
+  return Date.now();
+};
+interface NormalizedEditOptions {
+  cwd?: string; home?: string; bundledDir?: string;
+  busy: () => boolean; now: () => number; editedBy: string;
+}
+const normalizeEditOptions = (opts: unknown): NormalizedEditOptions => {
+  const editedBy = snapField(opts, "editedBy");
+  return {
+    cwd: validDir(snapField(opts, "cwd")),
+    home: validDir(snapField(opts, "home")),
+    bundledDir: validDir(snapField(opts, "bundledDir")),
+    busy: busyFnOf(snapField(opts, "busy")),
+    now: nowFnOf(snapField(opts, "now")),
+    editedBy: typeof editedBy === "string" && editedBy.trim()
+      ? editedBy.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64) : "board",
+  };
+};
 
 export type SkillEditMode = "starter" | "advanced";
 
@@ -148,6 +191,7 @@ const SECRET_VALUE_RES: RegExp[] = [
 ];
 
 export function secretFingerprints(text: string): string[] {
+  if (typeof text !== "string" || !text) return [];
   const out: string[] = [];
   for (const re of SECRET_VALUE_RES) {
     re.lastIndex = 0;
@@ -157,6 +201,7 @@ export function secretFingerprints(text: string): string[] {
 }
 
 export function looksSecretBearing(text: string): boolean {
+  if (typeof text !== "string" || !text) return false;
   return stripSecrets(text).redactions > 0 || secretFingerprints(text).length > 0;
 }
 
@@ -217,14 +262,22 @@ function checkInput(input: unknown, verb: string): NameCheck {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { ok: false, outcome: fail(400, "skill_edit_invalid", `skill edit ${verb} needs a JSON object {name, …}`, `${BRAND.proseName} could not tell which skill to edit. ${pick}`) };
   }
-  const body = input as Record<string, unknown>;
-  for (const field of PATH_FIELDS) {
-    if (field in body) {
-      return { ok: false, outcome: fail(400, "skill_edit_path_refused", `skill edit takes a skill name only — '${field}' is never accepted`, `${BRAND.proseName} edits skills by name only, never by file location. ${pick}`) };
+  let body: Record<string, unknown>;
+  try {
+    for (const field of PATH_FIELDS) {
+      if (field in (input as object)) {
+        return { ok: false, outcome: fail(400, "skill_edit_path_refused", `skill edit takes a skill name only — '${field}' is never accepted`, `${BRAND.proseName} edits skills by name only, never by file location. ${pick}`) };
+      }
     }
-  }
-  if ("newName" in body || "rename" in body) {
-    return { ok: false, outcome: fail(400, "skill_edit_name_immutable", "a skill's name cannot be changed by editing — remove it and make a new one under the new name", "A skill keeps its name when you edit it. To rename one, remove it and make a new skill with the new name. Nothing was changed.") };
+    if ("newName" in (input as object) || "rename" in (input as object)) {
+      return { ok: false, outcome: fail(400, "skill_edit_name_immutable", "a skill's name cannot be changed by editing — remove it and make a new one under the new name", "A skill keeps its name when you edit it. To rename one, remove it and make a new skill with the new name. Nothing was changed.") };
+    }
+    body = {};
+    for (const field of ["name", "mode", "description", "whenToUse", "instructions", "baseSha256"]) {
+      body[field] = (input as Record<string, unknown>)[field];
+    }
+  } catch {
+    return { ok: false, outcome: fail(400, "skill_edit_input_unreadable", `skill edit ${verb} input was not readable`, `${BRAND.proseName} could not read that edit request. ${pick}`) };
   }
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name) {
@@ -240,7 +293,7 @@ function checkInput(input: unknown, verb: string): NameCheck {
   return { ok: true, name, mode, body };
 }
 
-function resolveWinning(name: string, opts: BoardSkillEditOptions): Resolved | null {
+function resolveWinning(name: string, opts: NormalizedEditOptions): Resolved | null {
   const copies = enumerateSkillCopies(name, opts.cwd ?? process.cwd(), {
     ...(opts.home ? { home: opts.home } : {}),
     ...(opts.bundledDir ? { bundledDir: opts.bundledDir } : {}),
@@ -319,10 +372,11 @@ export function loadBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   const check = checkInput(input, "load");
   if (!check.ok) return check.outcome;
   const { name, mode } = check;
-  const home = opts.home ?? homedir();
+  const norm = normalizeEditOptions(opts);
+  const home = norm.home ?? homedir();
   let r;
   try {
-    r = resolveWinning(name, opts);
+    r = resolveWinning(name, norm);
   } catch (e) {
     if (e instanceof SkillRemoveError) return fail(422, "skill_edit_too_large", e.message, "That skills folder has too many entries for the editor to check completely, so nothing was opened or changed. Trim that folder, then try again.");
     throw e;
@@ -396,6 +450,11 @@ export function loadBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
  * verbatim. Name/description/when blocks are replaced wholesale.
  */
 export function rebuildSkillMarkdown(raw: string, name: string, description: string, whenToUse: string, body: string): string {
+  if (typeof raw !== "string") raw = "";
+  if (typeof name !== "string") name = "";
+  if (typeof description !== "string") description = "";
+  if (typeof whenToUse !== "string") whenToUse = "";
+  if (typeof body !== "string") body = "";
   const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   const lines = fm ? fm[1]!.split(/\r?\n/) : [];
   const preserved: string[] = [];
@@ -442,7 +501,8 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   if (!check.ok) return check.outcome;
   const { name, mode, body } = check;
   const plainName = plainDisplayName(name, "A saved skill");
-  if (opts.busy?.()) {
+  const norm = normalizeEditOptions(opts);
+  if (norm.busy()) {
     return fail(409, "skill_edit_busy", `a Board run/workflow is active — skill edits refuse while ${BRAND.proseName} is working; stop it or let it finish, then save again`, `${BRAND.proseName} is working on something you started here right now. Let it finish, or press Stop first, then save the skill. Nothing was changed.`);
   }
   const description = typeof body.description === "string" ? oneLine(body.description) : "";
@@ -469,7 +529,7 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   }
   let r;
   try {
-    r = resolveWinning(name, opts);
+    r = resolveWinning(name, norm);
   } catch (e) {
     if (e instanceof SkillRemoveError) return fail(422, "skill_edit_too_large", e.message, "That skills folder has too many entries for the editor to check completely, so nothing was opened or changed. Trim that folder, then try again.");
     throw e;
@@ -509,11 +569,11 @@ export function saveBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
   const manifest = readImportManifest(skillDir);
   if (manifest) {
     try {
-      const now = new Date(opts.now?.() ?? Date.now()).toISOString();
+      const now = new Date(norm.now()).toISOString();
       atomicWrite(join(skillDir, IMPORT_MANIFEST), `${JSON.stringify({
         ...manifest,
         editedAt: now,
-        editedBy: opts.editedBy ?? "board",
+        editedBy: norm.editedBy,
         editCount: (manifest.editCount ?? 0) + 1,
       }, null, 2)}\n`);
       importedEdited = true;

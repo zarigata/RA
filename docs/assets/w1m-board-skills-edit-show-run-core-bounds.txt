@@ -1,0 +1,55 @@
+W1-m board-skills-edit/show + board-run delegate core bounds — 2026-12-23 loop 0646Z
+Offline/recorded only; no paid model runs. No visible surface, no screenshots.
+
+Proven live pre-fix (probe, scripted executor only):
+- board-skills-edit: null opts, throwing input/opts getters,
+  non-function/throwing busy crashed raw; secretFingerprints(null),
+  looksSecretBearing(null), rebuildSkillMarkdown(nulls) crashed raw.
+- board-skills-show: null opts, throwing input/opts getters crashed
+  raw; hostile usage records (throwing total/bySurface getters)
+  crashed shapeSkillShowUsage raw.
+- board-run: null/throwing-getter opts crashed snapshot;
+  makePendingApproval(null/evil req, non-string fields) crashed raw;
+  throwing/non-function busyElsewhere crashed start; non-function
+  executor error leaked raw; null/hostile executor results and
+  hostile sharedSurface stamps crashed snapshot/status; throwing
+  cancelActive crashed stop; null prompt / throwing start-opts
+  getters crashed start; Infinity approvalTimeoutMs would deny
+  instantly (setTimeout clamp).
+
+Fix (PROVISIONAL deny/default, normal behaviour identical):
+- board-skills-edit.ts: opts snapshot (dirs 1..4096 no-NUL else
+  dropped, throwing/unreadable busy fails closed 409, unusable
+  clock -> wall time, editedBy cleaned/capped); input snapshot,
+  unreadable refuses skill_edit_input_unreadable; secret helpers +
+  rebuildSkillMarkdown type-guarded.
+- board-skills-show.ts: opts/input snapshot, unreadable refuses
+  skill_show_input_unreadable; unusable/unreadable usage delegate
+  reads unavailable (never real store, never faked never-used);
+  usage shaping snapshots hostile records; unusable clock -> wall.
+- board-run.ts: opts snapshot once in constructor; unusable
+  executor fails closed by name (never real pipeline), unusable
+  cancel/record delegates never fall through to real
+  cancel/session store; throwing busyElsewhere fails closed;
+  approval timeout defaults + 1h ceiling; makePendingApproval
+  sanitizes id/tool/reason/fields; start snapshots prompt/opts;
+  executor outcome + shared stamp sanitized; string/evil failures
+  bounded; decide validates id + decision; throwing cancel caught.
+
+Proof: ra/tests/board-skills-edit-show-run-core-bounds.test.ts 5/0
+registered in scripts/offline-tests.txt; neighbours 104/0 across
+6 files (new + board-skills-edit/show + board-run + board-workflow
++ board-skills-workflow-core-bounds); anubis offline list 515 pass/
+2 skip/0 (51 files); brand inventory regenerated, 12/0.
+Full ra offline list: see ROADMAP entry for exact count/method.
+Residual: next W1-m audit surface (board-ui-settings delegate
+core); CONFIG_FILE_MAX_BYTES owner call (director-gated).
+Full ra offline list (467 files, bun test summary count, 4 parallel
+shards under fleet contention): shards 02+03 complete 1,945 pass/
+3 fail (206 files); shards 00+01 hit the 270 s shard cap partial
+(2,245 pass lines / 5 fail lines) — full list NOT completed inside
+the return clock, no green claimed for it. All 8 unique fails are
+5 s timeout-class (session/sessions-v2/hybrid-live-lane/checkpoint/
+cli-render); solo rerun session+board-p55+observability cleared
+all but session listSessions (still 9.9 s timeout solo). None on
+the edit/show/run path; neighbours 104/0.

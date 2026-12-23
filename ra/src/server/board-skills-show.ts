@@ -48,6 +48,28 @@ export const SKILL_SHOW_NAME_CAP = 64;
 /** Fields a client may never use to name a filesystem location. */
 const PATH_FIELDS = ["path", "targetDir", "dir", "directory", "cwd", "home", "destination", "folder", "target", "file"];
 const NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+// W1-m (2026-12-23): delegate core read opts/input/usage shapes
+// directly — null opts, throwing getters and hostile usage records
+// crashed raw (proven live). PROVISIONAL deny/default: snapshot
+// once, unusable dirs drop, unreadable input refuses by name,
+// unusable usage delegate reads unavailable (never the real store,
+// never faked as never-used). Normal behaviour identical.
+const UNREADABLE = Symbol("unreadable");
+const snapField = (o: unknown, k: string): unknown => {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined; }
+  catch { return UNREADABLE; }
+};
+const validDir = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && v.length <= 4096 && !v.includes("\0") ? v : undefined;
+const nowOf = (v: unknown): number => {
+  if (typeof v === "function") {
+    try {
+      const n = (v as () => unknown)();
+      if (typeof n === "number" && Number.isFinite(n) && n > 0) return n;
+    } catch { /* wall time below */ }
+  }
+  return Date.now();
+};
 
 export interface SkillShowDetail {
   name: string;
@@ -120,23 +142,25 @@ export function shapeSkillShowUsage(
     };
   }
   const rec = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
-  const total = rec?.total;
+  const total = rec ? snapField(rec, "total") : undefined;
+  const lastAtRaw = rec ? snapField(rec, "lastAt") : undefined;
   if (!rec || typeof total !== "number" || !Number.isSafeInteger(total) || total <= 0) {
     return { usage: null, usageAvailable: false, usagePlain: "Usage counts are unavailable right now." };
   }
-  const stamp = typeof rec.lastAt === "string" && rec.lastAt.length <= 40 && USAGE_STAMP_RE.test(rec.lastAt)
-    && Number.isFinite(Date.parse(rec.lastAt))
-    ? rec.lastAt
+  const stamp = typeof lastAtRaw === "string" && lastAtRaw.length <= 40 && USAGE_STAMP_RE.test(lastAtRaw)
+    && Number.isFinite(Date.parse(lastAtRaw))
+    ? lastAtRaw
     : "";
   const bySurface: SkillUsageCount["bySurface"] = {};
-  const rawSurfaces = rec.bySurface && typeof rec.bySurface === "object" && !Array.isArray(rec.bySurface)
-    ? (rec.bySurface as Record<string, unknown>)
+  const bySurfaceRaw = snapField(rec, "bySurface");
+  const rawSurfaces = bySurfaceRaw && typeof bySurfaceRaw === "object" && !Array.isArray(bySurfaceRaw)
+    ? (bySurfaceRaw as Record<string, unknown>)
     : {};
   for (const surface of USAGE_SURFACES) {
-    const n = rawSurfaces[surface];
+    const n = snapField(rawSurfaces, surface);
     if (typeof n === "number" && Number.isSafeInteger(n) && n > 0) bySurface[surface] = n;
   }
-  const when = stamp ? plainWhen(Date.parse(stamp), now) : "no date saved";
+  const when = stamp ? plainWhen(Date.parse(stamp), typeof now === "number" && Number.isFinite(now) && now > 0 ? now : Date.now()) : "no date saved";
   return {
     usage: { total, lastAt: stamp, bySurface },
     usageAvailable: true,
@@ -167,11 +191,16 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return fail(400, "skill_show_invalid", "skill show needs a JSON object {name}", `${BRAND.proseName} could not tell which skill to open. Pick Read this skill on a card and try again.`);
   }
-  const body = input as Record<string, unknown>;
-  for (const field of PATH_FIELDS) {
-    if (field in body) {
-      return fail(400, "skill_show_path_refused", `skill show takes a skill name only — '${field}' is never accepted`, `${BRAND.proseName} opens skills by name only, never by file location. Pick Read this skill on a card.`);
+  let body: Record<string, unknown>;
+  try {
+    for (const field of PATH_FIELDS) {
+      if (field in (input as object)) {
+        return fail(400, "skill_show_path_refused", `skill show takes a skill name only — '${field}' is never accepted`, `${BRAND.proseName} opens skills by name only, never by file location. Pick Read this skill on a card.`);
+      }
     }
+    body = { name: (input as Record<string, unknown>).name };
+  } catch {
+    return fail(400, "skill_show_input_unreadable", "skill show input was not readable", `${BRAND.proseName} could not read that request. Pick Read this skill on a card and try again.`);
   }
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name) {
@@ -180,10 +209,13 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
   if (name.length > SKILL_SHOW_NAME_CAP || !NAME_RE.test(name)) {
     return fail(400, "skill_show_name_invalid", `'${name.slice(0, 80)}' is not a skill name ${BRAND.proseName} can open`, `That is not a skill name ${BRAND.proseName} can open. Pick Read this skill on a card.`);
   }
-  const home = opts.home ?? homedir();
-  const skill = getSkill(name, opts.cwd ?? process.cwd(), {
-    ...(opts.home ? { home: opts.home } : {}),
-    ...(opts.bundledDir ? { bundledDir: opts.bundledDir } : {}),
+  const optHome = validDir(snapField(opts, "home"));
+  const optCwd = validDir(snapField(opts, "cwd"));
+  const optBundled = validDir(snapField(opts, "bundledDir"));
+  const home = optHome ?? homedir();
+  const skill = getSkill(name, optCwd ?? process.cwd(), {
+    ...(optHome ? { home: optHome } : {}),
+    ...(optBundled ? { bundledDir: optBundled } : {}),
   });
   if (!skill) {
     return fail(404, "skill_show_unknown", `no skill named '${name}' (bundled, user, or project) — it may have been removed`, `${BRAND.proseName} could not find that skill — it may have been removed. Reload the page to see the current list.`);
@@ -213,14 +245,17 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
     : undefined;
   let usageRaw: unknown;
   try {
-    const counts = opts.usageCounts
-      ? opts.usageCounts()
-      : skillUsageCounts(opts.home ? { home: opts.home } : {}).counts;
-    usageRaw = counts === null ? undefined : (counts.get(skill.name) ?? null);
+    const usageDelegate = snapField(opts, "usageCounts");
+    const counts = usageDelegate !== undefined
+      ? (typeof usageDelegate === "function" ? (usageDelegate as () => unknown)() : null) // unreadable/non-function: unavailable, never real store
+      : skillUsageCounts(optHome ? { home: optHome } : {}).counts;
+    usageRaw = counts === null || !counts || typeof (counts as Map<string, unknown>).get !== "function"
+      ? undefined
+      : ((counts as Map<string, unknown>).get(skill.name) ?? null);
   } catch {
     usageRaw = undefined; // unavailable, never faked as never-used
   }
-  const usageShape = shapeSkillShowUsage(usageRaw, opts.now?.() ?? Date.now());
+  const usageShape = shapeSkillShowUsage(usageRaw, nowOf(snapField(opts, "now")));
   const words = countWords(rawBody);
   const plainName = plainDisplayName(skill.name, "A saved skill");
   const sourcePlain = plainSkillSource(skill.source);

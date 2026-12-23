@@ -16,8 +16,8 @@
 // cache/packet/compress behaviour identical (pinned below +
 // legion.test.ts, legion-cache-bounds.test.ts).
 
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolCache } from "../src/legion/cache.ts";
@@ -26,6 +26,7 @@ import { buildContextPacket, compressReturn } from "../src/legion/context.ts";
 const dir = mkdtempSync(join(tmpdir(), "ra-ctx-"));
 writeFileSync(join(dir, "a.txt"), "hello packet");
 writeFileSync(join(dir, "big.txt"), "y".repeat(100_000));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("cache set entry bounds", () => {
   test("throwing getters are a plain no-store, never propagate", () => {

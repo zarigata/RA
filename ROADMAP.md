@@ -5833,6 +5833,56 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m audit surface (remaining
     legion/*: lead/pilot/tool-workers);
     CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: legion/lead.ts +
+    legion/pilot.ts + legion/tool-workers.ts entry
+    null/hostile bounds** (**DONE 2026-12-23 loop
+    iteration 1416Z**, last legion/* residual):
+    substituteTemplate raw TypeError on null
+    command/values/non-string part; walkToolFiles
+    NaN cap unbound the walk; validateLegionConfig
+    accepted array raw, llmConcurrency 1e9,
+    projectBudgetTokens 1e15, NaN timeoutMs,
+    negative outputCapLines; runToolWorker raw
+    TypeError on null args/config, read maxLines
+    -1 dumped whole head (8,747 lines); pilot
+    render/apply raw TypeError on junk,
+    updateCountPins wrote literal toBe(NaN) pins;
+    LegionLead raw TypeError on null opts/junk
+    project, run(null)/run([null]) raw TypeError.
+    Fix (PROVISIONAL deny/default/clamp, named
+    refusal where path already throws named):
+    templates capped 256/8,192/256, tools capped
+    256, concurrency capped 128, budget capped
+    100M, junk timeout/outputCap dropped, walk
+    junk cap = 0, worker junk args/config deny to
+    defaults, argv string-filtered capped 256,
+    maxLines clamped [0,10k], glob pattern capped
+    4,096, codegen junk refused by name,
+    candidates capped 256, pin total positive
+    integer only, lead opts/tasks validated by
+    name. Also fixed tmp-leak offender from 1346
+    slice (legion-cache-context test mkdtemp
+    without cleanup — one of that run's 6 fails).
+    Proof: +9 tests ra/tests/legion-lead-pilot-
+    toolworkers-entry-bounds.test.ts registered
+    offline (534 files); scoped neighbours 91
+    (90/1 walk-scan-cap pin preserved, re-run
+    green); full offline list 6,489 pass/5 fail/
+    2 skip (537 files, 784 s under load): 3
+    timeout-class (session 9.0 s, sessions-v2
+    10.9 s, checkpoint-rewind 11.6 s — solo
+    re-run owed, no full green claimed), tmp-leak
+    + brand-inventory caused by this/prior slice,
+    both fixed and solo-confirmed 36/0 with the
+    two legion bounds files; brand inventory
+    regenerated (--write); measured proof
+    `docs/assets/w1m-legion-lead-pilot-
+    toolworkers-entry-bounds.txt`. Logic-only, no
+    UI change, no screenshots. Residual: next
+    W1-m audit surface beyond legion/*; solo
+    re-run of 3 timeout-class fails;
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

@@ -77,13 +77,46 @@ const TEMPLATE_PLACEHOLDER_RE = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g;
  * undeclared placeholders, missing values, undeclared caller args,
  * and pattern failures all throw before anything spawns.
  */
+/** PROVISIONAL entry caps (W1-m 2026-12-23): junk shapes refuse by
+ *  name (this path already throws named errors), never raw TypeError
+ *  and never an unbounded argv/config/walk. Legit templates are a
+ *  handful of parts/args; legit concurrency <= 128 (roster cap). */
+export const TEMPLATE_MAX_PARTS = 256;
+export const TEMPLATE_MAX_PART_CHARS = 8_192;
+export const TEMPLATE_MAX_VALUES = 256;
+export const LEGION_MAX_TOOLS = 256;
+export const LEGION_MAX_CONCURRENCY = 128;
+export const LEGION_MAX_PROJECT_BUDGET_TOKENS = 100_000_000;
+export const TOOL_ARGV_MAX = 256;
+export const READ_WORKER_MAX_LINES = 10_000;
+export const GLOB_WORKER_PATTERN_MAX_CHARS = 4_096;
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function saneInt(value: unknown, fallback: number, cap: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(cap, Math.max(0, Math.floor(value)));
+}
+function stringArgv(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((a): a is string => typeof a === "string").slice(0, TOOL_ARGV_MAX);
+}
+
 export function substituteTemplate(
   command: string[],
   specs: Record<string, LocalToolArgSpec> | undefined,
   values: Record<string, string>,
   label: string,
 ): string[] {
-  const declared = specs ?? {};
+  if (!Array.isArray(command) || !command.length || command.length > TEMPLATE_MAX_PARTS
+    || !command.every((c) => typeof c === "string" && c.length <= TEMPLATE_MAX_PART_CHARS)) {
+    throw new Error(`${label}: command template must be a non-empty string array (max ${TEMPLATE_MAX_PARTS} parts, ${TEMPLATE_MAX_PART_CHARS} chars each)`);
+  }
+  if (!isPlainRecord(values) || Object.keys(values).length > TEMPLATE_MAX_VALUES) {
+    throw new Error(`${label}: arg values must be an object (max ${TEMPLATE_MAX_VALUES} entries)`);
+  }
+  const declared = isPlainRecord(specs) ? specs : {};
   for (const key of Object.keys(values)) {
     if (!declared[key]) throw new Error(`${label}: arg '${key}' is not declared`);
   }
@@ -93,6 +126,9 @@ export function substituteTemplate(
       const value = values[argName];
       if (!spec) throw new Error(`${label}: placeholder {${argName}} is not declared`);
       if (value == null) throw new Error(`${label}: missing arg '${argName}'`);
+      if (typeof value !== "string" || typeof spec.pattern !== "string") {
+        throw new Error(`${label}: arg '${argName}' value and pattern must be strings`);
+      }
       if (!new RegExp(`^(?:${spec.pattern})$`).test(value)) {
         throw new Error(`${label}: arg '${argName}' value '${value}' rejected by pattern ${spec.pattern}`);
       }
@@ -125,14 +161,16 @@ export function validateLegionConfig(raw: unknown): { config: LegionConfig; erro
   const errors: string[] = [];
   const config: LegionConfig = { ...DEFAULT_LEGION_CONFIG, tools: {} };
   if (raw == null) return { config, errors };
-  if (typeof raw !== "object") return { config, errors: ["legion config must be an object"] };
+  if (!isPlainRecord(raw)) return { config, errors: ["legion config must be an object"] };
   const r = raw as Record<string, unknown>;
   if (r.tools != null) {
-    if (typeof r.tools !== "object") errors.push("legion.tools must be an object");
+    if (!isPlainRecord(r.tools)) errors.push("legion.tools must be an object");
     else {
-      for (const [name, def] of Object.entries(r.tools as Record<string, unknown>)) {
+      const toolEntries = Object.entries(r.tools as Record<string, unknown>);
+      if (toolEntries.length > LEGION_MAX_TOOLS) errors.push(`legion.tools is capped at ${LEGION_MAX_TOOLS} entries (got ${toolEntries.length}); extras ignored`);
+      for (const [name, def] of toolEntries.slice(0, LEGION_MAX_TOOLS)) {
         const d = def as Record<string, unknown>;
-        if (!Array.isArray(d?.command) || !d.command.length || !d.command.every((c) => typeof c === "string")) {
+        if (!Array.isArray(d?.command) || !d.command.length || d.command.length > TEMPLATE_MAX_PARTS || !d.command.every((c) => typeof c === "string" && c.length <= TEMPLATE_MAX_PART_CHARS)) {
           errors.push(`legion.tools.${name}.command must be a non-empty string array`);
           continue;
         }
@@ -161,8 +199,8 @@ export function validateLegionConfig(raw: unknown): { config: LegionConfig; erro
         config.tools[name] = {
           command: d.command as string[],
           description: typeof d.description === "string" ? d.description : undefined,
-          timeoutMs: typeof d.timeoutMs === "number" ? d.timeoutMs : undefined,
-          outputCapLines: typeof d.outputCapLines === "number" ? d.outputCapLines : undefined,
+          timeoutMs: typeof d.timeoutMs === "number" && Number.isFinite(d.timeoutMs) && d.timeoutMs > 0 ? Math.floor(d.timeoutMs) : undefined,
+          outputCapLines: typeof d.outputCapLines === "number" && Number.isFinite(d.outputCapLines) && d.outputCapLines > 0 ? Math.min(10_000, Math.floor(d.outputCapLines)) : undefined,
           cwd: typeof d.cwd === "string" ? d.cwd : undefined,
           args: Object.keys(toolArgs).length ? toolArgs : undefined,
           allowArgv: typeof d.allowArgv === "boolean" ? d.allowArgv : undefined,
@@ -171,9 +209,12 @@ export function validateLegionConfig(raw: unknown): { config: LegionConfig; erro
     }
   }
   if (r.shellAllowlist != null) {
-    if (!Array.isArray(r.shellAllowlist) || !r.shellAllowlist.every((c) => typeof c === "string")) {
+    if (!Array.isArray(r.shellAllowlist) || !r.shellAllowlist.every((c) => typeof c === "string" && c.length <= 256)) {
       errors.push("legion.shellAllowlist must be a string array");
-    } else config.shellAllowlist = r.shellAllowlist as string[];
+    } else {
+      if (r.shellAllowlist.length > LEGION_MAX_TOOLS) errors.push(`legion.shellAllowlist is capped at ${LEGION_MAX_TOOLS} entries; extras ignored`);
+      config.shellAllowlist = (r.shellAllowlist as string[]).slice(0, LEGION_MAX_TOOLS);
+    }
   }
   for (const key of ["maxSubagents", "llmConcurrency", "toolConcurrency", "projectBudgetTokens"] as const) {
     const v = r[key];
@@ -184,6 +225,16 @@ export function validateLegionConfig(raw: unknown): { config: LegionConfig; erro
   if (config.maxSubagents > 128) {
     errors.push("legion.maxSubagents is hard-capped at 128");
     config.maxSubagents = 128;
+  }
+  for (const key of ["llmConcurrency", "toolConcurrency"] as const) {
+    if (config[key] > LEGION_MAX_CONCURRENCY) {
+      errors.push(`legion.${key} is capped at ${LEGION_MAX_CONCURRENCY}`);
+      config[key] = LEGION_MAX_CONCURRENCY;
+    }
+  }
+  if (config.projectBudgetTokens > LEGION_MAX_PROJECT_BUDGET_TOKENS) {
+    errors.push(`legion.projectBudgetTokens is capped at ${LEGION_MAX_PROJECT_BUDGET_TOKENS}`);
+    config.projectBudgetTokens = LEGION_MAX_PROJECT_BUDGET_TOKENS;
   }
   return { config, errors };
 }
@@ -199,13 +250,18 @@ export function walkToolFiles(
 ): { files: string[]; truncated: boolean } {
   const files: string[] = [];
   let truncated = false;
+  // Junk cap used to unbound the walk (files.length >= NaN is false).
+  const fileCap = saneInt(cap, 0, 1_000_000);
+  const scanMax = saneInt(dirScanMax, 0, 65_536); // junk scan cap truncates honestly (pinned)
+  if (typeof cwd !== "string" || typeof dir !== "string") return { files, truncated: true };
+  cap = fileCap;
   const depthCap = Number.isFinite(maxDepth) ? Math.max(0, Math.floor(maxDepth)) : 0;
   const walk = (d: string, depth: number): void => {
     if (files.length >= cap) return;
     if (depth > depthCap) { truncated = true; return; }
     let result;
     try {
-      result = scanDirBounded(join(cwd, d), dirScanMax, (e) => {
+      result = scanDirBounded(join(cwd, d), scanMax, (e) => {
         // File cap reached with entries still unvisited: the subset
         // is partial and must say so (was silent when cap < dir size
         // but dir itself fit the per-dir scan cap).
@@ -266,7 +322,11 @@ export async function runToolWorker(
   config: LegionConfig,
   opts?: { grepBudgetMs?: number },
 ): Promise<ToolOutcome> {
-  const local = config.tools[name];
+  if (!isPlainRecord(args)) args = {};
+  if (!isPlainRecord(config) || !isPlainRecord(config.tools) || !Array.isArray(config.shellAllowlist)) {
+    config = validateLegionConfig(null).config;
+  }
+  const local = typeof name === "string" ? config.tools[name] : undefined;
   if (local) {
     // Pack-bridged tools (allowArgv:false) accept ONLY declared template
     // args — raw argv appending would bypass their allowlists.
@@ -279,7 +339,7 @@ export async function runToolWorker(
       values[k] = String(v);
     }
     const argv = substituteTemplate(local.command, local.args, values, `tool '${name}'`);
-    const extra = local.allowArgv === false ? [] : Array.isArray(args.argv) ? (args.argv as string[]) : [];
+    const extra = local.allowArgv === false ? [] : stringArgv(args.argv);
     let toolCwd = cwd;
     if (local.cwd && local.cwd !== ".") {
       const resolved = join(cwd, local.cwd);
@@ -344,6 +404,9 @@ export async function runToolWorker(
     }
     case "glob": {
       const pattern = String(args.pattern ?? "**/*");
+      if (pattern.length > GLOB_WORKER_PATTERN_MAX_CHARS) {
+        throw new Error(`glob worker: pattern exceeds ${GLOB_WORKER_PATTERN_MAX_CHARS} chars (got ${pattern.length})`);
+      }
       const { files, truncated } = walkToolFiles(cwd, "", 8000);
       const glob = new Bun.Glob(pattern);
       const allMatched = files.filter((f) => glob.match(f));
@@ -359,7 +422,8 @@ export async function runToolWorker(
       const file = String(args.file ?? "");
       if (!file || file.includes("..")) throw new Error("read worker needs a safe args.file");
       const full = join(cwd, file);
-      const maxLines = typeof args.maxLines === "number" ? args.maxLines : 200;
+      // Negative/NaN maxLines used to slice the whole head back out.
+      const maxLines = saneInt(args.maxLines, 200, READ_WORKER_MAX_LINES);
       // W1-m residual: head-read cap (PROVISIONAL); fifo/dir named
       // unreadable instead of blocking or throwing out of the worker.
       const head = readTextFileHead(full, READ_WORKER_HEAD_MAX_BYTES);
@@ -372,12 +436,12 @@ export async function runToolWorker(
       if (!["status", "diff", "log", "rev-parse"].includes(sub)) {
         throw new Error(`git worker: subcommand '${sub}' not allowed (status|diff|log|rev-parse)`);
       }
-      const extra = Array.isArray(args.argv) ? (args.argv as string[]) : [];
+      const extra = stringArgv(args.argv);
       const { out } = await runArgv(["git", sub, ...extra], cwd, 30_000);
       return { summary: tail(out, 40) || "(clean)", artifacts: [] };
     }
     case "test": {
-      const files = Array.isArray(args.files) ? (args.files as string[]) : [];
+      const files = stringArgv(args.files);
       const argv = files.length ? ["bun", "test", ...files] : ["bun", "test"];
       const { out, code } = await runArgv(argv, cwd, 300_000);
       const counts = out.match(/(\d+) pass[\s\S]*?(\d+) fail/);
@@ -388,7 +452,7 @@ export async function runToolWorker(
       };
     }
     case "shell": {
-      const argv = Array.isArray(args.argv) ? (args.argv as string[]) : [];
+      const argv = stringArgv(args.argv);
       if (!argv.length) throw new Error("shell worker needs args.argv");
       if (!config.shellAllowlist.includes(argv[0]!)) {
         throw new Error(`shell worker: '${argv[0]}' is not in legion.shellAllowlist`);
@@ -402,5 +466,6 @@ export async function runToolWorker(
 }
 
 export function relFrom(cwd: string, p: string): string {
+  if (typeof cwd !== "string" || typeof p !== "string") return "";
   return relative(cwd, p).replace(/\\/g, "/");
 }

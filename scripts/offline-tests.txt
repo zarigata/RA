@@ -531,3 +531,4 @@ ra/tests/pack-inventory-entry-bounds.test.ts
 ra/tests/legion-claims-budgets-entry-bounds.test.ts
 ra/tests/legion-scheduler-usage-entry-bounds.test.ts
 ra/tests/legion-cache-context-entry-bounds.test.ts
+ra/tests/legion-lead-pilot-toolworkers-entry-bounds.test.ts

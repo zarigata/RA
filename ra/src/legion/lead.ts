@@ -44,7 +44,9 @@ import { summarize, summarizeToolArgs, type HookRuntime } from "../hooks/index.t
  * (harness/wiring.ts) so Legion, MoA, and the runner score identically.
  */
 export function pickModelForRole(role: SubagentRole, profiles: HarnessProfile[] = listHarnessProfiles()): HarnessProfile {
-  return pickProfileForRole(role, profiles);
+  // Junk/empty profile list denies to the real matrix, never a raw throw.
+  const list = Array.isArray(profiles) && profiles.length ? profiles : listHarnessProfiles();
+  return pickProfileForRole(role, list);
 }
 
 export interface LegionLeadOptions {
@@ -107,6 +109,12 @@ export class LegionLead {
   private seenUsageReportIds = new Set<string>();
 
   constructor(private opts: LegionLeadOptions) {
+    // PROVISIONAL entry bounds (W1-m 2026-12-23): junk options refuse
+    // by name here instead of raw TypeErrors deep in a run.
+    if (!opts || typeof opts !== "object" || Array.isArray(opts)) throw new Error("legion lead: options must be an object");
+    if (typeof opts.project !== "string" || !opts.project) throw new Error("legion lead: project must be a non-empty string");
+    if (typeof opts.cwd !== "string" || !opts.cwd) throw new Error("legion lead: cwd must be a non-empty string");
+    if (typeof opts.runLlm !== "function") throw new Error("legion lead: runLlm must be a function");
     const { config, errors } = validateLegionConfig(opts.config ?? {});
     if (errors.length) throw new Error(`legion config invalid: ${errors.join("; ")}`);
     this.config = config;
@@ -170,6 +178,13 @@ export class LegionLead {
   }
 
   async run(tasks: LegionTask[]): Promise<LegionRunReport> {
+    if (!Array.isArray(tasks)) throw new Error("legion lead: tasks must be an array");
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i] as LegionTask | null;
+      if (!t || typeof t !== "object" || typeof t.id !== "string" || !t.id) {
+        throw new Error(`legion lead: task at index ${i} must be an object with a non-empty string id`);
+      }
+    }
     if (tasks.length > this.config.maxSubagents) {
       throw new Error(`legion roster ${tasks.length} exceeds cap ${this.config.maxSubagents} (hard cap 128)`);
     }
@@ -644,6 +659,7 @@ export class LegionLead {
 }
 
 export function legionHandoffDirExists(dir: string): boolean {
+  if (typeof dir !== "string" || !dir) return false;
   return existsSync(dir);
 }
 

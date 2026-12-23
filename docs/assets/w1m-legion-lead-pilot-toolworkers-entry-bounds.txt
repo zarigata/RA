@@ -1,0 +1,29 @@
+W1-m legion/lead.ts + legion/pilot.ts + legion/tool-workers.ts entry bounds — measured 2026-12-23 (logic-only, no UI change)
+Pre-fix live probe:
+  substituteTemplate(null / null values / [42]) -> raw TypeError
+  walkToolFiles cap NaN -> cap ignored, whole tree walked (unbound)
+  validateLegionConfig([]) -> accepted as object config
+  validateLegionConfig llmConcurrency 1e9 / projectBudgetTokens 1e15 -> accepted verbatim
+  validateLegionConfig timeoutMs NaN / outputCapLines -5 -> stored verbatim
+  runToolWorker grep args null / config null -> raw TypeError
+  runToolWorker read maxLines -1 -> 8,747 lines out (whole head, cap bypassed)
+  relFrom(null, p) -> raw TypeError
+  renderProfileEntry(null / aliases string) -> raw TypeError
+  applyCandidatesToMatrix(null source / null candidates) -> raw TypeError
+  updateCountPins(src, NaN) -> wrote literal toBe(NaN) pin into suite source
+  pilotPaths(null) / pilotDraftsExist(null) -> raw join() TypeError
+  new LegionLead(null / project 42) -> raw TypeError
+  lead.run(null) / lead.run([null]) -> raw TypeError
+Post-fix (PROVISIONAL deny/default/clamp, named refusal where the
+path already throws named errors): templates capped 256 parts /
+8,192 chars / 256 values; config array raw refused, tools capped
+256, concurrency capped 128, project budget capped 100M, junk
+timeout/outputCap dropped; walk junk cap = 0 files, junk cwd/dir
+truncated-honest, junk scan cap still truncates (pinned); worker
+junk args/config deny to defaults, argv string-filtered capped
+256, read maxLines clamped [0, 10,000], glob pattern capped 4,096;
+pilot codegen junk refused by name, candidates capped 256, patch
+literal depth/entries capped + non-finite refused, count-pin total
+must be positive integer; lead opts/tasks validated by name, junk
+profile list denies to matrix. Normal template/config/walk/read/
+render/pins/lead behaviour unchanged (existing suites green).

@@ -32,8 +32,36 @@ MCP), Codex (config.toml MCP, skills, legacy prompts). Claude Code settings.json
 (permissions → namespaced permission entries, env recorded not applied) and the
 Roo/Cline memory-bank/ dir (→ .ra/rules/memory-bank) import too.`;
 
+/* W1-m entry bounds (PROVISIONAL, 2026-12-23): dispatch entry
+ * raw-threw TypeError on junk shapes (null args crashed on
+ * destructure, string args iterated char-wise, non-string name
+ * crashed on startsWith, null/hostile opts crashed on read, junk
+ * home type crashed in path join), accepted unbounded argv counts,
+ * and echoed huge action/name whole (100k chars) in refusals.
+ * Caps mirror prior W1-m: argv 64 (real plugins argv is
+ * action+name+flags), home path 4,096, echoes 512
+ * (PLUGINS_RENDER_ID_MAX_CHARS). Huge single args keep bounded-echo
+ * refusals; junk home refuses by name, never silently falls back
+ * to the real HOME. */
+export const PLUGINS_ARGS_MAX = 64;
+const PLUGINS_HOME_MAX_CHARS = 4_096;
+
 export function pluginsCommand(args: string[], opts: { json?: boolean; home?: string } = {}): { code: number; data: unknown; text: string } {
-  const home = opts.home ?? (process.env.HOME ?? "");
+  if (!Array.isArray(args)) throw new UsageError("plugins arguments must be a list of strings (fix: pass the action and name as separate arguments, e.g. ra plugins import <name>)");
+  if (args.length > PLUGINS_ARGS_MAX) throw new UsageError(`plugins arguments: ${args.length} given, over the ${PLUGINS_ARGS_MAX}-argument cap; refused whole (fix: pass only the action, name and flags, e.g. ra plugins import <name> --with-hooks)`);
+  for (const arg of args) {
+    if (typeof arg !== "string") throw new UsageError("every plugins argument must be a string (fix: pass the action and name as plain text arguments)");
+  }
+  let homeOpt: unknown;
+  try {
+    homeOpt = opts == null ? undefined : opts.home;
+  } catch {
+    throw new UsageError("plugins options could not be read (fix: pass plain options, e.g. { home: \"~\" })");
+  }
+  if (homeOpt !== undefined && (typeof homeOpt !== "string" || homeOpt.length > PLUGINS_HOME_MAX_CHARS || homeOpt.includes("\x00") || homeOpt.includes("\n"))) {
+    throw new UsageError(`plugins home must be a path of at most ${PLUGINS_HOME_MAX_CHARS} chars (fix: pass the home directory path as a plain string)`);
+  }
+  const home = (homeOpt as string | undefined) ?? (process.env.HOME ?? "");
   const [action, name] = args;
   if (!action || action === "help") return { code: 0, data: { help: PLUGINS_HELP }, text: PLUGINS_HELP };
 
@@ -47,7 +75,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
 
   if (action === "verify") {
     const results = verifyImported(home, name && !name.startsWith("--") ? name : undefined);
-    if (name && !results.length) return { code: 1, data: { ok: false, error: `not imported: ${name}` }, text: `Not imported: ${name}. Try: ra plugins list-imported` };
+    if (name && !results.length) return { code: 1, data: { ok: false, error: `not imported: ${boundPluginsRender(name, "name")}` }, text: `Not imported: ${boundPluginsRender(name, "name")}. Try: ra plugins list-imported` };
     const bad = results.filter((r) => r.state === "mismatch" || r.state === "missing");
     const text = results.length
       ? [`${BRAND.proseName} plugins verify — ${results.length} import(s), ${bad.length} refused`, ...results.map((r) => `  ${r.state === "ok" ? "✓" : r.state === "mismatch" || r.state === "missing" ? "✗" : "○"} ${r.id} [${r.state}] ${r.detail}`)]
@@ -60,12 +88,12 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     if (!name || name.startsWith("--")) throw new UsageError(`Usage: ra plugins ${action} <name> (fix: name the entry to ${action}; list entries with: ra plugins)`);
     if (action === "remove") {
       const ok = removeImported(name, home);
-      return { code: ok ? 0 : 1, data: { removed: ok }, text: ok ? `Removed ${name}` : `Not imported: ${name}` };
+      return { code: ok ? 0 : 1, data: { removed: ok }, text: ok ? `Removed ${boundPluginsRender(name, "name")}` : `Not imported: ${boundPluginsRender(name, "name")}` };
     }
     const withHooks = args.includes("--with-hooks");
     const applyMcp = args.includes("--apply-mcp");
     const matches = entries.filter((e) => e.name === name || e.name === `${name}.md`);
-    if (!matches.length) return { code: 1, data: { ok: false, error: `no detected entry named '${name}'` }, text: `No detected entry named '${name}'. Try: ra plugins` };
+    if (!matches.length) return { code: 1, data: { ok: false, error: `no detected entry named '${boundPluginsRender(name, "name")}'` }, text: `No detected entry named '${boundPluginsRender(name, "name")}'. Try: ra plugins` };
     const results = matches.map((e) => importEntry(e, home, { withHooks }));
     const text = results.map((r) => [`${BRAND.proseName} plugins import ${r.record.name} [${r.status}]`, ...r.report].join("\n")).join("\n\n");
     let mcpText = "";
@@ -80,7 +108,7 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     return { code: refused ? 1 : 0, data: results.map((r) => ({ ...r.record, status: r.status, snippet: r.snippet })), text: text + mcpText };
   }
 
-  throw new UsageError(`unknown plugins action '${action}' (fix: use import, list-imported, verify or remove)\n${PLUGINS_HELP}`);
+  throw new UsageError(`unknown plugins action '${boundPluginsRender(action, "action")}' (fix: use import, list-imported, verify or remove)\n${PLUGINS_HELP}`);
 }
 
 /* W1-m render bounds (PROVISIONAL): hostile store entries rendered

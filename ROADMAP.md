@@ -6435,6 +6435,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate entry-bounds audit surface;
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m commands/plugins.ts dispatch
+    entry null/hostile bounds (2026-12-23
+    loop 2116Z):** pre-fix proven live at
+    41a5326: null args raw TypeError,
+    string args iterated char-wise,
+    non-string name crashed on startsWith,
+    null/hostile opts crashed on read, junk
+    home type crashed in path join, 100k
+    argv accepted, huge action/name echoed
+    whole (102,105 / 100,014 chars). Fix
+    mirroring commands/teams.ts: args array
+    of <=64 strings (PLUGINS_ARGS_MAX),
+    opts read once (hostile getter refuses
+    by name, null = omitted), junk home
+    (>4,096/NUL/newline/non-string) refuses
+    by name never silently falling back to
+    real HOME, action/name echoes bounded
+    512 with truncation named, exactly-cap
+    and normal dispatch byte-identical.
+    Proof: +6 tests
+    ra/tests/commands-plugins-entry-
+    bounds.test.ts registered offline (547
+    files), scoped+neighbours 40/0 across
+    4 files; measured proof
+    `docs/assets/w1m-commands-plugins-
+    entry-bounds.txt`; brand inventory
+    regenerated. Full offline: ra 6083
+    pass / 6 fail across 499 files — 5
+    contention 5s timeouts (MMORPG battery
+    concurrent) + 1 stale brand inventory;
+    failing files re-run scoped post-regen
+    43/0, so no defect remains but a clean
+    full-list green is NOT claimed; anubis
+    515/2skip/0 across 51 files. Logic-
+    only, no UI change, no screenshots.
+    Residual: next W1-m delegate entry-
+    bounds audit surface (commands/
+    sandbox.ts sibling; list-imported/
+    verify manifest-row renders unbounded);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

@@ -1,0 +1,32 @@
+W1-m commands/plugins.ts dispatch entry null/hostile bounds
+2026-12-23 loop 2116Z, negative control at 41a5326 (probe, tmp home)
+
+Pre-fix proven live:
+- null args: raw TypeError (destructure crash)
+- string args "verify": iterated char-wise, unknown action 'v'
+- non-string name (verify/import): raw TypeError startsWith
+- null opts: raw TypeError; hostile home getter: raw Error boom
+- junk home type 123: raw TypeError from path join
+- huge action 100k: echoed whole in UsageError (102,105 chars)
+- huge name 100k remove: echoed whole in text (100,014 chars)
+- 100k argv: accepted into dispatch, unbounded
+
+Fix (mirrors commands/teams.ts W1-m):
+- args must be array of <=64 strings (PLUGINS_ARGS_MAX), else
+  UsageError naming the fix; at-cap argv still parses
+- opts read once; hostile getter -> UsageError; null opts =
+  omitted opts (documented default)
+- home: non-string / >4,096 chars / NUL / newline refuses by
+  name, never silently falls back to real HOME
+- action/name echoes bounded at 512 (PLUGINS_RENDER_ID_MAX_CHARS),
+  truncation named with original length; exactly-cap and normal
+  dispatch byte-identical
+
+Tests: +6 ra/tests/commands-plugins-entry-bounds.test.ts,
+registered scripts/offline-tests.txt (547 files);
+scoped+neighbours 40/0 across 4 files.
+Logic-only, no UI change, no screenshots.
+Residual: next W1-m delegate entry-bounds audit surface
+(commands/sandbox.ts dispatch entry is the sibling candidate;
+list-imported/verify manifest-row renders unbounded);
+CONFIG_FILE_MAX_BYTES director-gated, untouched.

@@ -530,3 +530,4 @@ ra/tests/workflow-runner-entry-bounds.test.ts
 ra/tests/pack-inventory-entry-bounds.test.ts
 ra/tests/legion-claims-budgets-entry-bounds.test.ts
 ra/tests/legion-scheduler-usage-entry-bounds.test.ts
+ra/tests/legion-cache-context-entry-bounds.test.ts

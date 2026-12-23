@@ -5801,6 +5801,38 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m audit surface (remaining
     legion/*: cache/context/lead/pilot/tool-workers);
     CONFIG_FILE_MAX_BYTES owner call (director-gated).
+  - [x] **W1-m residual: legion/cache.ts set() +
+    legion/context.ts entry null/hostile bounds**
+    (**DONE 2026-12-23 loop iteration 1346Z**):
+    throwing summary/artifacts getters propagated
+    raw out of ToolCache.set() (message could carry
+    secrets), junk testStatus stored + handed back
+    verbatim; buildContextPacket crashed on null
+    files/junk entries/null cwd, NaN/Infinity
+    maxChars unbound the packet, 200k-entry file
+    list processed unbounded; compressReturn
+    crashed on null raw, NaN/negative cap bypassed
+    the cap (5,026/4,957 chars out), tiny caps
+    claimed more compressed than input held. Fix
+    (PROVISIONAL deny/default/clamp): set() never
+    throws, fields read once, testStatus whitelist;
+    packet junk deny-to-empty, list capped 1,024,
+    path 8,192, cap junk/non-finite = default
+    clamped [0,1Mi]; compress junk raw = "", junk
+    cap = default, sub-80 hard-slice. Proof: +10
+    tests ra/tests/legion-cache-context-entry-
+    bounds.test.ts registered offline (533 files);
+    scoped neighbours 47/0; full ra offline list
+    5,964 pass/6 fail (485 files, 763 s under load,
+    timeout-class, solo re-run not banked — no
+    full-list green claimed); anubis canonical
+    515 pass/2 skip/0 (51 files); brand inventory
+    regenerated; measured proof `docs/assets/w1m-
+    legion-cache-context-entry-bounds.txt`.
+    Logic-only, no UI change, no screenshots.
+    Residual: next W1-m audit surface (remaining
+    legion/*: lead/pilot/tool-workers);
+    CONFIG_FILE_MAX_BYTES owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

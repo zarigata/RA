@@ -22,11 +22,34 @@ export interface ContextPacket {
 
 export const PACKET_FILE_HEAD_MAX_BYTES = 1024 * 1024;
 
+/** PROVISIONAL entry caps (W1-m 2026-12-23): junk shapes deny/clamp,
+ *  never throw and never unbound the packet. Legit callers pass
+ *  maxChars 280..24_000 and a declared file set. */
+export const PACKET_MAX_FILES = 1_024;
+export const PACKET_MAX_PATH_CHARS = 8_192;
+export const PACKET_MAX_CHARS_CAP = 1_048_576;
+export const COMPRESS_MAX_CHARS_CAP = 1_048_576;
+
+function saneCap(value: unknown, fallback: number, cap: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(cap, Math.max(0, Math.floor(value)));
+}
+
 export function buildContextPacket(cwd: string, files: string[], maxChars = 24_000): ContextPacket {
-  const perFile = files.length ? Math.max(800, Math.floor(maxChars / files.length)) : maxChars;
+  const safeCwd = typeof cwd === "string" ? cwd : "";
+  const list = (Array.isArray(files) ? files : []).slice(0, PACKET_MAX_FILES);
+  const cap = saneCap(maxChars, 24_000, PACKET_MAX_CHARS_CAP);
+  const perFile = list.length ? Math.max(800, Math.floor(cap / list.length)) : cap;
+  files = list;
+  cwd = safeCwd;
   const parts: string[] = [];
   const meta: PacketFile[] = [];
   for (const f of files) {
+    if (typeof f !== "string" || f.length === 0 || f.length > PACKET_MAX_PATH_CHARS) {
+      meta.push({ path: "(invalid)", chars: 0, truncated: false });
+      parts.push(`--- (invalid) (unreadable) ---`);
+      continue;
+    }
     const full = join(cwd, f);
     // W1-m residual (2026-12-20): head-read cap, PROVISIONAL. Packet
     // files were read whole then truncated (fifo blocked, huge file
@@ -53,11 +76,15 @@ export function buildContextPacket(cwd: string, files: string[], maxChars = 24_0
   return { text, files: meta, estTokens: Math.ceil(text.length / 4) };
 }
 
-/** Cap a subagent's return: keep head + tail, mark the cut. */
+/** Cap a subagent's return: keep head + tail, mark the cut.
+ *  Junk raw reads empty; junk/non-finite cap falls back to the
+ *  default (a NaN/negative cap used to bypass the cap entirely). */
 export function compressReturn(raw: string, maxChars = 1200): string {
-  const clean = raw.trim();
-  if (clean.length <= maxChars) return clean;
-  const head = Math.floor(maxChars * 0.7);
-  const tail = maxChars - head - 40;
+  const clean = typeof raw === "string" ? raw.trim() : "";
+  const cap = saneCap(maxChars, 1200, COMPRESS_MAX_CHARS_CAP);
+  if (clean.length <= cap) return clean;
+  if (cap < 80) return clean.slice(0, cap); // marker cannot fit honestly
+  const head = Math.floor(cap * 0.7);
+  const tail = cap - head - 40;
   return `${clean.slice(0, head)}\n[…${clean.length - head - tail} chars compressed…]\n${clean.slice(clean.length - tail)}`;
 }

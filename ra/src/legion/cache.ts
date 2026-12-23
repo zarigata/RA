@@ -216,27 +216,39 @@ export class ToolCache {
   }
 
   set(cwd: string, tool: string, args: Record<string, unknown>, deps: string[], value: CachedToolResult): void {
-    const k = this.key(cwd, tool, args, deps);
-    if (k === null) return;
-    if (!value || typeof value.summary !== "string") return;
-    if (value.summary.length > TOOL_CACHE_MAX_SUMMARY_CHARS) return;
-    if (!Array.isArray(value.artifacts) || value.artifacts.length > TOOL_CACHE_MAX_ARTIFACTS) return;
-    let artifactChars = 0;
-    for (const a of value.artifacts) {
-      if (typeof a !== "string") return;
-      artifactChars += a.length;
-      if (artifactChars > TOOL_CACHE_MAX_ARTIFACT_CHARS) return;
-    }
-    this.store.delete(k);
-    this.store.set(k, {
-      summary: value.summary,
-      artifacts: [...value.artifacts],
-      testStatus: value.testStatus,
-    });
-    while (this.store.size > TOOL_CACHE_MAX_ENTRIES) {
-      const oldest = this.store.keys().next().value;
-      if (oldest === undefined) break;
-      this.store.delete(oldest);
+    // Entry bounds (W1-m 2026-12-23): a throwing getter/proxy on the
+    // value used to propagate raw out of set() (message could carry
+    // secrets); junk testStatus was stored and handed back verbatim.
+    // Now any hostile shape is a plain no-store, testStatus is
+    // whitelist-only, and each field is read exactly once.
+    try {
+      const k = this.key(cwd, tool, args, deps);
+      if (k === null) return;
+      if (!value || typeof value !== "object") return;
+      const summary = value.summary;
+      if (typeof summary !== "string") return;
+      if (summary.length > TOOL_CACHE_MAX_SUMMARY_CHARS) return;
+      const artifacts = value.artifacts;
+      if (!Array.isArray(artifacts) || artifacts.length > TOOL_CACHE_MAX_ARTIFACTS) return;
+      let artifactChars = 0;
+      for (const a of artifacts) {
+        if (typeof a !== "string") return;
+        artifactChars += a.length;
+        if (artifactChars > TOOL_CACHE_MAX_ARTIFACT_CHARS) return;
+      }
+      const testStatus =
+        value.testStatus === "pass" || value.testStatus === "fail" || value.testStatus === "unknown"
+          ? value.testStatus
+          : undefined;
+      this.store.delete(k);
+      this.store.set(k, { summary, artifacts: [...artifacts], testStatus });
+      while (this.store.size > TOOL_CACHE_MAX_ENTRIES) {
+        const oldest = this.store.keys().next().value;
+        if (oldest === undefined) break;
+        this.store.delete(oldest);
+      }
+    } catch {
+      return; // throwing getter/proxy: no-store, never propagate
     }
   }
 

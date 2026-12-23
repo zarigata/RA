@@ -1,0 +1,22 @@
+W1-m legion/cache.ts set() + legion/context.ts entry bounds — measured 2026-12-23 (logic-only, no UI change)
+Pre-fix live probe:
+  ToolCache.set with throwing summary getter -> raw throw "secret-leak" propagated
+  ToolCache.set with throwing artifacts getter -> raw throw propagated
+  ToolCache.set testStatus {evil:1} -> stored, handed back verbatim by get()
+  buildContextPacket(cwd, null) -> TypeError files.length
+  buildContextPacket(cwd, [42]) / (null, ["x"]) -> raw join() TypeError
+  buildContextPacket maxChars Infinity / NaN -> whole file in packet (cap unbound)
+  buildContextPacket 200,000-entry file list -> all 200,000 processed
+  compressReturn(null) -> TypeError raw.trim
+  compressReturn(5000 chars, NaN) -> 5,026 chars out (cap bypassed)
+  compressReturn(5000 chars, -100) -> 4,957 chars out (cap bypassed)
+  compressReturn(5000 chars, 10) -> marker claimed 5,030 compressed
+Post-fix (PROVISIONAL deny/default/clamp): set() never throws (hostile
+value = plain no-store), fields read once, testStatus whitelist
+pass/fail/unknown only; packet junk cwd/files deny to empty, junk
+entries read "(invalid) (unreadable)", file list capped 1,024, path
+capped 8,192 chars, maxChars junk/non-finite = 24,000 default and
+clamped [0, 1 Mi]; compressReturn junk raw = "", junk/non-finite cap
+= 1,200 default clamped [0, 1 Mi], sub-80 caps hard-slice.
+Normal cache round-trip, packet text, and 280/1,200 compression
+unchanged (existing suites green).

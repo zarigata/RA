@@ -6397,6 +6397,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     category naming for parse-capped
     categories; CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m hint/search category naming
+    for parse-capped categories (2026-12-23
+    loop 2046Z):** pre-fix proven live at
+    78fc431: 100,000-char category
+    parse-capped to exactly 512 rendered
+    with NO truncation marker in inline
+    hint (519 chars), search hit row (606)
+    and no-match category list (635) —
+    categoryTruncatedFrom never reached
+    boundCatalogHint, while formatCatalog
+    already named it. Fix: hint/search
+    category labels carry the retained
+    original (inline, pinned, counts,
+    search hit, no-match; merged same-base
+    categories name the largest original
+    mirroring formatCatalog; junk
+    originals ignored, hostile getter
+    degrades, already-marked un-re-
+    truncated, exactly-cap/normal
+    byte-identical). Proof: +6 tests
+    ra/tests/agents-catalog-hint-search-
+    category-naming.test.ts registered
+    offline (546 files), scoped+neighbours
+    38/0 across 4 files; measured proof
+    `docs/assets/w1m-catalog-hint-search-
+    category-naming.txt`; brand inventory
+    regenerated. Full offline: ra 6078
+    pass / 5 fail across 498 files — 4
+    contention 5s timeouts + 1 stale brand
+    inventory; all 5 files re-run scoped
+    post-regen 38/0, so no defect remains
+    but a clean full-list green is NOT
+    claimed; anubis 515/2skip/0 across 51
+    files. Logic-only, no UI change, no
+    screenshots. Residual: next W1-m
+    delegate entry-bounds audit surface;
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

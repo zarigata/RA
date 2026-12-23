@@ -1,0 +1,30 @@
+W1-m hint/search category naming for parse-capped categories — measured proof
+2026-12-23 loop iteration 2046Z (logic-only, no UI change, no screenshots)
+No paid model runs.
+
+Defect (negative control at clean HEAD 78fc431): a 100,000-char
+category parse-capped to exactly 512 chars rendered with NO
+truncation marker in all three hint/search surfaces —
+  hint           len 519, names-truncation false, has-100000 false
+  search-hit     len 606, names-truncation false, has-100000 false
+  search-nomatch len 635, names-truncation false, has-100000 false
+formatCatalog already named it (2026-12-23 1946Z slice); the
+retained categoryTruncatedFrom never reached boundCatalogHint.
+
+Fix: boundCatalogHint takes the retained original length;
+catalogCategoryParts/label feed it from categoryTruncatedFrom
+(hostile getter degrades, junk originals ignored, already-marked
+text un-re-truncated). Inline hint, large-catalog pinned line and
+counts line, search hit rows and the no-match category list all
+name "… [category truncated in render: 100000 chars exceeds the
+512-char cap]"; merged same-base categories name the largest
+original (mirroring formatCatalog); exactly-cap/normal categories
+byte-identical. Stored fields stay capped.
+
+Post-fix negative-control rerun: hint len 590, search-hit 677,
+search-nomatch 706 — all names-truncation true, has-100000 true.
+Tests: +6 ra/tests/agents-catalog-hint-search-category-naming.test.ts
+registered offline (546 files); scoped + catalog neighbours 38/0
+across 4 files. Full offline numbers in ROADMAP tick for this slice.
+Residual: CONFIG_FILE_MAX_BYTES owner call (director-gated); next
+W1-m delegate entry-bounds audit surface.

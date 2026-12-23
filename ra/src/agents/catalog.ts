@@ -218,11 +218,38 @@ export function taskCatalogHint(cwd = process.cwd(), budgetTokens = 1200): strin
 export const CATALOG_HINT_ID_MAX_CHARS = 512;
 export const CATALOG_SEARCH_CATEGORIES_MAX = 100;
 const CATALOG_HINT_MARKED_RE = /… \[[^\]]* truncated(?: in render)?: \d+ chars exceeds the \d+-char (?:render )?cap\]$/;
-function boundCatalogHint(text: unknown, label: string): string {
+function boundCatalogHint(text: unknown, label: string, truncatedFrom?: unknown): string {
   const str = typeof text === "string" ? text
     : typeof text === "number" || typeof text === "boolean" ? String(text) : "";
-  if (str.length <= CATALOG_HINT_ID_MAX_CHARS || (str.length <= CATALOG_HINT_ID_MAX_CHARS + 128 && CATALOG_HINT_MARKED_RE.test(str))) return str;
-  return `${str.slice(0, CATALOG_HINT_ID_MAX_CHARS)}… [${label} truncated in render: ${str.length} chars exceeds the ${CATALOG_HINT_ID_MAX_CHARS}-char cap]`;
+  if (str.length <= CATALOG_HINT_ID_MAX_CHARS + 128 && CATALOG_HINT_MARKED_RE.test(str)) return str;
+  // Parse-capped categories arrive exactly at cap (2026-12-23): the
+  // retained original length names the truncation in hint/search
+  // too, mirroring formatCatalog. Junk originals are ignored.
+  const original = typeof truncatedFrom === "number" && Number.isFinite(truncatedFrom)
+    ? Math.max(Math.floor(truncatedFrom), str.length) : str.length;
+  if (original <= CATALOG_HINT_ID_MAX_CHARS) return str;
+  return `${str.slice(0, CATALOG_HINT_ID_MAX_CHARS)}… [${label} truncated in render: ${original} chars exceeds the ${CATALOG_HINT_ID_MAX_CHARS}-char cap]`;
+}
+/** Category parts for hint/search: bound base text plus the largest
+ *  known original length (supplied text or parse-cap record), so
+ *  truncation is named with the true original. A hostile getter
+ *  degrades to the plain bound, never throws. */
+function catalogCategoryParts(e: CatalogEntry): { base: string; from: number } {
+  const str = typeof e.category === "string" ? e.category
+    : typeof e.category === "number" || typeof e.category === "boolean" ? String(e.category) : "";
+  if (str.length <= CATALOG_HINT_ID_MAX_CHARS + 128 && CATALOG_HINT_MARKED_RE.test(str)) {
+    return { base: str, from: 0 };
+  }
+  let from = str.length;
+  try {
+    const v = e.categoryTruncatedFrom;
+    if (typeof v === "number" && Number.isFinite(v)) from = Math.max(from, Math.floor(v));
+  } catch { /* hostile getter: plain bound */ }
+  return { base: str.slice(0, CATALOG_HINT_ID_MAX_CHARS), from };
+}
+function catalogCategoryLabel(e: CatalogEntry): string {
+  const { base, from } = catalogCategoryParts(e);
+  return boundCatalogHint(base, "category", from || undefined);
 }
 const catalogEntries = (v: unknown): CatalogEntry[] =>
   (Array.isArray(v) ? v.slice(0, CATALOG_ENTRIES_MAX) : [])
@@ -232,13 +259,20 @@ const catalogEntries = (v: unknown): CatalogEntry[] =>
 export function renderAgentCatalogHint(rawEntries: CatalogEntry[], budgetTokens = 1200): string {
   budgetTokens = catalogBudget(budgetTokens);
   const entries = catalogEntries(rawEntries);
-  const groups = new Map<string, string[]>();
+  // Group by the bound category text (as before); the label names
+  // the largest parse-cap original among merged entries, mirroring
+  // formatCatalog, so a capped category is never silently whole.
+  const groups = new Map<string, { roles: string[]; from: number }>();
   for (const e of entries) {
-    const category = boundCatalogHint(e.category, "category");
-    if (!groups.has(category)) groups.set(category, []);
-    groups.get(category)!.push(boundCatalogHint(e.role, "role"));
+    const { base, from } = catalogCategoryParts(e);
+    if (!groups.has(base)) groups.set(base, { roles: [], from: 0 });
+    const g = groups.get(base)!;
+    g.from = Math.max(g.from, from);
+    g.roles.push(boundCatalogHint(e.role, "role"));
   }
-  const order = [...groups.entries()].sort((a, b) => (a[0] === "core" ? -1 : b[0] === "core" ? 1 : a[0].localeCompare(b[0])));
+  const order = [...groups.entries()]
+    .map(([base, g]) => [boundCatalogHint(base, "category", g.from || undefined), g.roles] as const)
+    .sort((a, b) => (a[0] === "core" ? -1 : b[0] === "core" ? 1 : a[0].localeCompare(b[0])));
   if (entries.length <= AGENT_INLINE_MAX) {
     const lines: string[] = [];
     let used = 0;
@@ -256,7 +290,11 @@ export function renderAgentCatalogHint(rawEntries: CatalogEntry[], budgetTokens 
   const core = entries.filter((e) => e.category === "core");
   const pinned = (core.length ? core : entries).slice(0, AGENT_PINNED);
   const pinnedRoles = new Set(pinned.map((e) => boundCatalogHint(e.role, "role")));
-  const pinnedLine = `${boundCatalogHint(pinned[0]!.category, "category")}: ${pinned.map((e) => boundCatalogHint(e.role, "role")).join(", ")} (pinned)`;
+  const pinnedParts = catalogCategoryParts(pinned[0]!);
+  const pinnedFrom = Math.max(pinnedParts.from,
+    ...entries.filter((e) => catalogCategoryParts(e).base === pinnedParts.base)
+      .map((e) => catalogCategoryParts(e).from));
+  const pinnedLine = `${boundCatalogHint(pinnedParts.base, "category", pinnedFrom || undefined)}: ${pinned.map((e) => boundCatalogHint(e.role, "role")).join(", ")} (pinned)`;
   const countRows = order
     .map(([category, roles]) => [category, roles.filter((r) => !pinnedRoles.has(r)).length] as const)
     .filter(([, n]) => n > 0);
@@ -312,7 +350,13 @@ export function searchAgentCatalog(rawEntries: CatalogEntry[], rawQuery: string)
       field(h.e.description).toLowerCase().includes(term)))
     .sort((a, b) => b.s - a.s || a.i - b.i);
   if (!hits.length) {
-    const allCategories = [...new Set(visible.map((e) => boundCatalogHint(e.category, "category")))].sort();
+    const byBase = new Map<string, number>();
+    for (const e of visible) {
+      const { base, from } = catalogCategoryParts(e);
+      byBase.set(base, Math.max(byBase.get(base) ?? 0, from));
+    }
+    const allCategories = [...byBase.entries()]
+      .map(([base, from]) => boundCatalogHint(base, "category", from || undefined)).sort();
     const categories = allCategories.slice(0, CATALOG_SEARCH_CATEGORIES_MAX).join(", ") +
       (allCategories.length > CATALOG_SEARCH_CATEGORIES_MAX ? `, …and ${allCategories.length - CATALOG_SEARCH_CATEGORIES_MAX} more categories omitted in render (${CATALOG_SEARCH_CATEGORIES_MAX}-row cap)` : "");
     return `No agent matches "${boundCatalogHint(query, "query")}" (${visible.length} agents configured; categories: ${categories}). Try a shorter term from a role name or its description.`;
@@ -323,7 +367,7 @@ export function searchAgentCatalog(rawEntries: CatalogEntry[], rawQuery: string)
     `Agents matching "${boundCatalogHint(query, "query")}" (${hits.length} of ${visible.length}):`,
     ...shown.map(({ e }) => {
       const desc = field(e.description).replace(/\s+/g, " ").trim().slice(0, 200);
-      return `  ${boundCatalogHint(e.role, "role")} (${boundCatalogHint(e.category, "category")})${desc ? ` — ${desc}` : ""}`;
+      return `  ${boundCatalogHint(e.role, "role")} (${catalogCategoryLabel(e)})${desc ? ` — ${desc}` : ""}`;
     }),
     ...(more > 0 ? [`  …and ${more} more — narrow the query.`] : []),
     "Spawn one with: TASK <role> <task>",

@@ -52,7 +52,44 @@ import { readDirEntriesOrRefuse } from "./server/bounded-dir.ts";
 import { readFileBounded } from "./server/bounded-json.ts";
 
 // ponytail: RA_PLUGIN_HOME seam shared with skills.ts — prod callers never set it.
-const userHome = () => process.env.RA_PLUGIN_HOME ?? homedir();
+const userHome = (): string => {
+  const env = process.env.RA_PLUGIN_HOME;
+  return typeof env === "string" && env.length > 0 && env.length <= 4096 && !env.includes("\0") ? env : homedir();
+};
+
+// W1-m delegate-core bounds (2026-12-23): exported cores read opts/
+// args directly — null opts and throwing getters crashed raw, a
+// traversal name escaped the skills dir via skillImportTargetDir,
+// 100k source/labels echoed in errors and persisted in provenance,
+// string warnings spread char-by-char, hostile fetcher responses
+// (null/evil status/headers/body) crashed raw (all proven live).
+// PROVISIONAL deny/default snapshots below; normal behaviour identical.
+const PATH_MAX = 4096;
+const URL_MAX = 8192;
+function snapField(obj: unknown, key: string): unknown {
+  try {
+    return obj && (typeof obj === "object" || typeof obj === "function")
+      ? (obj as Record<string, unknown>)[key] : undefined;
+  } catch { return undefined; }
+}
+function plainPath(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 && v.length <= PATH_MAX && !v.includes("\0") ? v : undefined;
+}
+function echoCap(v: string, max = 256): string {
+  return v.length > max ? `${v.slice(0, max)}…` : v;
+}
+/** Snapshot import opts once; hostile fields degrade to defaults. */
+function plainImportOpts(opts: unknown): SkillImportOptions {
+  const now = snapField(opts, "now");
+  return {
+    cwd: plainPath(snapField(opts, "cwd")),
+    home: plainPath(snapField(opts, "home")),
+    bundledDir: plainPath(snapField(opts, "bundledDir")),
+    project: snapField(opts, "project") === true,
+    force: snapField(opts, "force") === true,
+    now: typeof now === "function" ? (now as () => Date) : undefined,
+  };
+}
 
 export const IMPORT_CAPS = {
   skillMdBytes: 256 * 1024,
@@ -72,8 +109,9 @@ export type SkillImportErrorKind = "invalid" | "collision" | "usage" | "declined
 export class SkillImportError extends Error {
   readonly kind: SkillImportErrorKind;
   constructor(kind: SkillImportErrorKind, message: string) {
-    super(message);
-    this.kind = kind;
+    // Backstop: no refusal echoes an unbounded input whole.
+    super(typeof message === "string" ? echoCap(message, 2048) : "ra skills import: refused (nothing installed)");
+    this.kind = kind === "collision" || kind === "usage" || kind === "declined" ? kind : "invalid";
   }
 }
 
@@ -173,7 +211,10 @@ function cancelBody(body: AsyncIterable<Uint8Array> | null): void {
  * the message reaches the user; plain reasons survive untouched.
  */
 function sanitizeFetchError(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e);
+  let raw: string;
+  try { raw = e instanceof Error ? e.message : String(e); }
+  catch { raw = "fetch failed"; }
+  if (typeof raw !== "string") raw = "fetch failed";
   return raw.replace(/[?#][^\s'"]*/g, "").slice(0, 200);
 }
 
@@ -240,6 +281,7 @@ function collectDir(root: string): StagedFile[] {
 
 /** The SKILL.md contract, same rules the loader enforces (skills.ts). */
 function validateSkillMd(name: string, raw: string, sourceLabel: string): void {
+  sourceLabel = echoCap(sourceLabel);
   if (raw.includes("\0")) {
     refuse("invalid", `ra skills import: ${sourceLabel} contains NUL bytes — binary junk, not a SKILL.md (nothing installed)`);
   }
@@ -260,7 +302,7 @@ function validateSkillMd(name: string, raw: string, sourceLabel: string): void {
 
 function validateName(name: string): void {
   if (!NAME_RE.test(name) || name.length > 64) {
-    refuse("invalid", `ra skills import: '${name}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit, max 64 chars) — refusing (nothing installed)`);
+    refuse("invalid", `ra skills import: '${echoCap(name)}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit, max 64 chars) — refusing (nothing installed)`);
   }
 }
 
@@ -270,12 +312,17 @@ function validateName(name: string): void {
  * --force; usage → bad source argument) with nothing written.
  */
 export function importSkill(sourceArg: string, opts: SkillImportOptions = {}): SkillImportResult {
+  opts = plainImportOpts(opts);
+  if (typeof sourceArg !== "string" || !sourceArg || sourceArg.length > PATH_MAX || sourceArg.includes("\0")) {
+    refuse("usage", `ra skills import: source is not a usable path — give a skill directory or a SKILL.md file`);
+  }
   const cwd = opts.cwd ?? process.cwd();
   if (isSkillImportUrl(sourceArg)) {
     // Sync local path cannot fetch; the CLI routes URLs to
     // importSkillFromUrl (hash-before-install + confirmation).
     refuse("usage", `ra skills import: '${sourceArg}' is a URL — URL import runs through the CLI confirmation flow: ra skills import <https-url> [--yes]`);
   }
+  sourceArg = echoCap(sourceArg, PATH_MAX);
   const sourceAbs = resolve(cwd, sourceArg);
   let st;
   try {
@@ -347,14 +394,21 @@ interface InstallArgs {
 }
 
 function targetParentFor(cwd: string, opts: SkillImportOptions): string {
-  return opts.project
-    ? join(cwd, ".ra", "skills")
-    : join(opts.home ?? userHome(), ".ra", "skills");
+  const o = plainImportOpts(opts);
+  return o.project
+    ? join(plainPath(cwd) ?? process.cwd(), ".ra", "skills")
+    : join(o.home ?? userHome(), ".ra", "skills");
 }
 
-/** Directory a skill named `name` would land in (user or project target). */
+function validSkillName(name: unknown): name is string {
+  return typeof name === "string" && name.length <= 64 && NAME_RE.test(name);
+}
+
+/** Directory a skill named `name` would land in (user or project target).
+ * W1-m: an invalid/traversal name never escapes the skills dir — it
+ * maps to a deny placeholder inside it (install refuses it earlier). */
 export function skillImportTargetDir(name: string, cwd: string, opts: SkillImportOptions = {}): string {
-  return join(targetParentFor(cwd, opts), name);
+  return join(targetParentFor(cwd, opts), validSkillName(name) ? name : ".invalid-skill-name");
 }
 
 /** What already claims a skill name — the collision rule, as data. */
@@ -375,20 +429,23 @@ export interface SkillCollisionProbe {
  * directory counts.
  */
 export function probeSkillCollision(name: string, cwd: string, opts: SkillImportOptions = {}): SkillCollisionProbe {
+  opts = plainImportOpts(opts);
+  cwd = plainPath(cwd) ?? process.cwd();
+  const nameOk = validSkillName(name);
   const targetDir = skillImportTargetDir(name, cwd, opts);
   const { skills, diagnostics } = discoverSkills(cwd, opts);
   const existing = skills.find((s) => s.name === name);
   const refusedExisting = diagnostics.find((d) => d.name === name);
   const targetExists = existsSync(targetDir);
   return {
-    name,
+    name: typeof name === "string" ? echoCap(name) : "",
     targetDir,
     targetExists,
     ...(existing ? { existing: { source: existing.source, path: existing.path } } : {}),
     ...(refusedExisting
       ? { refused: { source: refusedExisting.source, path: refusedExisting.path, problem: refusedExisting.problem } }
       : {}),
-    collision: Boolean(existing || refusedExisting || targetExists),
+    collision: Boolean(!nameOk || existing || refusedExisting || targetExists),
   };
 }
 
@@ -398,6 +455,8 @@ export function probeSkillCollision(name: string, cwd: string, opts: SkillImport
  * name) needs explicit --force. Returns warnings to surface.
  */
 function checkCollision(name: string, cwd: string, opts: SkillImportOptions): string[] {
+  opts = plainImportOpts(opts);
+  cwd = plainPath(cwd) ?? process.cwd();
   const warnings: string[] = [];
   const probe = probeSkillCollision(name, cwd, opts);
   const targetDir = probe.targetDir;
@@ -427,7 +486,17 @@ function checkCollision(name: string, cwd: string, opts: SkillImportOptions): st
 
 /** Atomic stage-then-rename install of already-validated files. */
 function installValidated(args: InstallArgs): SkillImportResult {
-  const { name, cwd, opts } = args;
+  const opts = plainImportOpts(args.opts);
+  const cwd = plainPath(args.cwd) ?? process.cwd();
+  const name = args.name;
+  args = {
+    ...args, opts, cwd,
+    source: echoCap(typeof args.source === "string" ? args.source : "paste", PATH_MAX),
+    ...(typeof args.finalUrl === "string" ? { finalUrl: echoCap(args.finalUrl, URL_MAX) } : { finalUrl: undefined }),
+    warnings: Array.isArray(args.warnings)
+      ? args.warnings.filter((w): w is string => typeof w === "string").slice(0, 16).map((w) => echoCap(w, 512))
+      : [],
+  };
   // Portable-context conformance: foreign frontmatter fields RA does
   // not honour are dropped BY NAME from the installed SKILL.md (body
   // byte-preserved) and reported — never silently kept or vanished.
@@ -476,7 +545,13 @@ function installValidated(args: InstallArgs): SkillImportResult {
       source: args.source,
       sourceKind: args.sourceKind,
       ...(args.finalUrl ? { finalUrl: args.finalUrl } : {}),
-      importedAt: (opts.now?.() ?? new Date()).toISOString(),
+      importedAt: (() => {
+        try {
+          const d = opts.now?.();
+          if (d instanceof Date && Number.isFinite(d.getTime())) return d.toISOString();
+        } catch { /* wall clock below */ }
+        return new Date().toISOString();
+      })(),
       untrusted: true,
       scripts,
       ...(droppedFields.length ? { droppedFields } : {}),
@@ -494,7 +569,7 @@ function installValidated(args: InstallArgs): SkillImportResult {
   } catch (e) {
     rmSync(stageDir, { recursive: true, force: true });
     if (e instanceof SkillImportError) throw e;
-    refuse("invalid", `ra skills import: install of '${name}' failed (${e instanceof Error ? e.message : String(e)}) — nothing half-installed`);
+    refuse("invalid", `ra skills import: install of '${echoCap(name)}' failed (${sanitizeFetchError(e)}) — nothing half-installed`);
   }
 
   return {
@@ -526,6 +601,11 @@ export interface ValidatedSkillMd {
  * Board preview and URL fetch share this — no weaker second validator.
  */
 export function validateSkillMdBytes(data: Buffer, sourceLabel: string): ValidatedSkillMd {
+  sourceLabel = typeof sourceLabel === "string" && sourceLabel ? echoCap(sourceLabel) : "the source";
+  if (!(data instanceof Uint8Array)) {
+    refuse("invalid", `ra skills import: ${sourceLabel} sent malformed bytes, not a SKILL.md — refusing (nothing installed)`);
+  }
+  if (!Buffer.isBuffer(data)) data = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   if (data.length > IMPORT_CAPS.skillMdBytes) {
     refuse("invalid", `ra skills import: ${sourceLabel} is ${data.length} bytes, over the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap — refusing (nothing installed)`);
   }
@@ -574,16 +654,27 @@ export function installSkillMdBytes(args: {
   cwd?: string;
   opts?: SkillImportOptions;
 }): SkillImportResult {
-  const cwd = args.cwd ?? process.cwd();
-  const opts = args.opts ?? {};
-  const validated = validateSkillMdBytes(args.data, args.sourceKind === "url" && args.finalUrl ? args.finalUrl : args.source);
+  const data = snapField(args, "data") as Buffer;
+  const sourceKindRaw = snapField(args, "sourceKind");
+  if (sourceKindRaw !== "file" && sourceKindRaw !== "url" && sourceKindRaw !== "paste") {
+    refuse("usage", `ra skills import: source kind is not recognised — nothing installed`);
+  }
+  const sourceKind = sourceKindRaw as "file" | "url" | "paste";
+  const sourceRaw = snapField(args, "source");
+  const source = typeof sourceRaw === "string" && sourceRaw ? echoCap(sourceRaw, PATH_MAX) : "paste";
+  const finalRaw = snapField(args, "finalUrl");
+  const finalUrl = typeof finalRaw === "string" && finalRaw ? echoCap(finalRaw, URL_MAX) : undefined;
+  const warningsRaw = snapField(args, "warnings");
+  const cwd = plainPath(snapField(args, "cwd")) ?? process.cwd();
+  const opts = plainImportOpts(snapField(args, "opts"));
+  const validated = validateSkillMdBytes(data, sourceKind === "url" && finalUrl ? finalUrl : source);
   return installValidated({
     name: validated.name,
-    files: [{ rel: "SKILL.md", data: args.data }],
-    source: args.source,
-    sourceKind: args.sourceKind,
-    ...(args.finalUrl ? { finalUrl: args.finalUrl } : {}),
-    warnings: args.warnings ?? [],
+    files: [{ rel: "SKILL.md", data: Buffer.isBuffer(data) ? data : Buffer.from(data as Uint8Array) }],
+    source,
+    sourceKind,
+    ...(finalUrl ? { finalUrl } : {}),
+    warnings: Array.isArray(warningsRaw) ? warningsRaw : [],
     cwd,
     opts,
   });
@@ -596,7 +687,7 @@ const ARCHIVE_EXTS = [".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", 
 
 /** True when the argument looks like scheme://… (vs a disk path). */
 export function isSkillImportUrl(arg: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(arg);
+  return typeof arg === "string" && arg.length <= URL_MAX && /^[a-z][a-z0-9+.-]*:\/\//i.test(arg);
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -606,7 +697,10 @@ function isLoopbackHost(hostname: string): boolean {
 
 /** URL with query + fragment redacted — safe for plan/provenance/logs. */
 export function redactSkillUrl(url: URL): string {
-  const u = new URL(url.href);
+  const href = snapField(url, "href");
+  if (typeof href !== "string" || !href || href.length > URL_MAX) return "(redacted url)";
+  let u: URL;
+  try { u = new URL(href); } catch { return "(redacted url)"; }
   const hadQuery = u.search.length > 0;
   const hadHash = u.hash.length > 0;
   u.search = "";
@@ -682,16 +776,24 @@ export async function fetchSkillFromUrl(
   urlArg: string,
   opts: Pick<SkillUrlImportOptions, "fetcher" | "timeoutMs"> = {},
 ): Promise<FetchedSkill> {
+  if (typeof urlArg !== "string" || !urlArg || urlArg.length > URL_MAX || urlArg.includes("\0")) {
+    refuse("usage", `ra skills import: URL is not usable — give an https URL to a SKILL.md, or a skill directory / SKILL.md path on disk`);
+  }
   let start: URL;
   try {
     start = new URL(urlArg);
   } catch {
-    refuse("usage", `ra skills import: '${urlArg}' is not a valid URL — give an https URL to a SKILL.md, or a skill directory / SKILL.md path on disk`);
+    refuse("usage", `ra skills import: '${echoCap(urlArg)}' is not a valid URL — give an https URL to a SKILL.md, or a skill directory / SKILL.md path on disk`);
   }
   checkUrlPolicy(start!);
 
-  const fetcher = opts.fetcher ?? defaultFetcher;
-  const timeoutMs = resolveUrlTimeoutMs(opts.timeoutMs);
+  const fetcherRaw = snapField(opts, "fetcher");
+  if (fetcherRaw !== undefined && typeof fetcherRaw !== "function") {
+    // Never silently fall back to the real network on a bad injection.
+    refuse("usage", `ra skills import: fetcher is not usable — nothing installed`);
+  }
+  const fetcher = (fetcherRaw as SkillFetcher | undefined) ?? defaultFetcher;
+  const timeoutMs = resolveUrlTimeoutMs(snapField(opts, "timeoutMs") as number | undefined);
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -732,10 +834,23 @@ export async function fetchSkillFromUrl(
         if (e instanceof SkillImportError) throw e;
         refuse("invalid", `ra skills import: fetching ${redactSkillUrl(current)} failed (${sanitizeFetchError(e)}) — nothing installed`);
       }
-      const status = response!.status;
+      const statusRaw = snapField(response, "status");
+      if (typeof statusRaw !== "number" || !Number.isFinite(statusRaw)) {
+        refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent a malformed response — nothing installed`);
+      }
+      const status = statusRaw;
+      const headerGet = (name: string): string | null => {
+        try {
+          const headers = snapField(response, "headers");
+          const get = snapField(headers, "get");
+          if (typeof get !== "function") return null;
+          const v = (get as (n: string) => unknown).call(headers, name);
+          return typeof v === "string" && v.length <= URL_MAX ? v : null;
+        } catch { return null; }
+      };
       if (status >= 300 && status < 400) {
-        cancelBody(response!.body);
-        const location = response!.headers.get("location");
+        cancelBody(snapField(response, "body") as AsyncIterable<Uint8Array> | null);
+        const location = headerGet("location");
         if (!location) {
           refuse("invalid", `ra skills import: ${redactSkillUrl(current)} answered HTTP ${status} with no Location to follow — nothing installed`);
         }
@@ -758,44 +873,75 @@ export async function fetchSkillFromUrl(
         continue;
       }
       if (status !== 200) {
-        cancelBody(response!.body);
+        cancelBody(snapField(response, "body") as AsyncIterable<Uint8Array> | null);
         refuse("invalid", `ra skills import: ${redactSkillUrl(current)} answered HTTP ${status} — only a 200 SKILL.md can be imported (nothing installed)`);
       }
       break;
     }
 
-    const declared = Number(response!.headers.get("content-length"));
+    const declaredRaw = (() => {
+      try {
+        const headers = snapField(response, "headers");
+        const get = snapField(headers, "get");
+        if (typeof get !== "function") return null;
+        const v = (get as (n: string) => unknown).call(headers, "content-length");
+        return typeof v === "string" && v.length <= 64 ? v : null;
+      } catch { return null; }
+    })();
+    const declared = Number(declaredRaw);
     if (Number.isFinite(declared) && declared > IMPORT_CAPS.skillMdBytes) {
       refuse("invalid", `ra skills import: ${redactSkillUrl(current)} declares ${declared} bytes, over the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap — refusing (nothing installed)`);
     }
-    if (!response!.body) {
-      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent no body — nothing installed`);
+    const bodyRaw = snapField(response, "body");
+    if (!bodyRaw || typeof snapField(bodyRaw, Symbol.asyncIterator as never) !== "function") {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent no usable body — nothing installed`);
     }
 
     // Stream with the cap enforced during download; abort over cap.
     const chunks: Buffer[] = [];
     let total = 0;
-    const iterator = response!.body![Symbol.asyncIterator]();
+    let iterator: AsyncIterator<Uint8Array>;
+    try {
+      iterator = (bodyRaw as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
+    } catch (e) {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent a malformed body (${sanitizeFetchError(e)}) — nothing installed`);
+    }
+    if (!iterator! || typeof snapField(iterator, "next") !== "function") {
+      refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent a malformed body — nothing installed`);
+    }
     try {
       for (;;) {
-        const step = await race(iterator.next(), "downloading");
-        if (step.done) break;
-        // Hostile chunk shapes refuse by name, never crash; the cap
-        // is checked on byteLength BEFORE copying the chunk.
-        if (!(step.value instanceof Uint8Array)) {
+        let step: IteratorResult<Uint8Array>;
+        try {
+          step = await race(iterator!.next(), "downloading");
+        } catch (e) {
+          if (e instanceof SkillImportError) throw e;
+          refuse("invalid", `ra skills import: downloading ${redactSkillUrl(current)} failed (${sanitizeFetchError(e)}) — nothing installed`);
+        }
+        if (!step! || typeof step !== "object") {
           refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent a malformed body chunk — nothing installed`);
         }
-        total += step.value.byteLength;
+        let done: unknown;
+        try { done = step!.done; } catch { done = undefined; }
+        if (done) break;
+        // Hostile chunk shapes refuse by name, never crash; the cap
+        // is checked on byteLength BEFORE copying the chunk.
+        let chunk: unknown;
+        try { chunk = step!.value; } catch { chunk = undefined; }
+        if (!(chunk instanceof Uint8Array)) {
+          refuse("invalid", `ra skills import: ${redactSkillUrl(current)} sent a malformed body chunk — nothing installed`);
+        }
+        total += chunk.byteLength;
         if (total > IMPORT_CAPS.skillMdBytes) {
           controller.abort();
           refuse("invalid", `ra skills import: ${redactSkillUrl(current)} exceeds the ${IMPORT_CAPS.skillMdBytes}-byte SKILL.md cap while downloading — aborted, nothing installed`);
         }
-        chunks.push(Buffer.from(step.value));
+        chunks.push(Buffer.from(chunk));
       }
     } catch (e) {
       // Timeout / over-cap / malformed: release the body iterator
       // instead of leaving a dangling download behind.
-      try { void iterator.return?.()?.catch(() => {}); } catch { /* already gone */ }
+      try { void iterator!.return?.()?.catch(() => {}); } catch { /* already gone */ }
       throw e;
     }
     const data = Buffer.concat(chunks);
@@ -825,7 +971,24 @@ export async function importSkillFromUrl(
   urlArg: string,
   opts: SkillUrlImportOptions = {},
 ): Promise<SkillUrlImportResult> {
-  const cwd = opts.cwd ?? process.cwd();
+  const base = plainImportOpts(opts);
+  const onPlanRaw = snapField(opts, "onPlan");
+  const confirmRaw = snapField(opts, "confirm");
+  if ((onPlanRaw !== undefined && typeof onPlanRaw !== "function") ||
+      (confirmRaw !== undefined && typeof confirmRaw !== "function")) {
+    refuse("usage", `ra skills import: confirmation callbacks are not usable — nothing installed`);
+  }
+  const urlOpts: SkillUrlImportOptions = {
+    ...base,
+    yes: snapField(opts, "yes") === true,
+    isTTY: typeof snapField(opts, "isTTY") === "boolean" ? (snapField(opts, "isTTY") as boolean) : undefined,
+    fetcher: snapField(opts, "fetcher") as SkillFetcher | undefined,
+    timeoutMs: snapField(opts, "timeoutMs") as number | undefined,
+    onPlan: onPlanRaw as SkillUrlImportOptions["onPlan"],
+    confirm: confirmRaw as SkillUrlImportOptions["confirm"],
+  };
+  opts = urlOpts;
+  const cwd = base.cwd ?? process.cwd();
   const fetched = await fetchSkillFromUrl(urlArg, opts);
   const { name } = fetched;
   const plan: SkillUrlImportPlan = {
@@ -836,9 +999,14 @@ export async function importSkillFromUrl(
     redirects: fetched.redirects,
     bytes: fetched.bytes,
     sha256: fetched.sha256,
-    targetDir: join(targetParentFor(cwd, opts), name),
+    targetDir: skillImportTargetDir(name, cwd, opts),
   };
-  opts.onPlan?.(plan);
+  try {
+    opts.onPlan?.(plan);
+  } catch (e) {
+    if (e instanceof SkillImportError) throw e;
+    refuse("invalid", `ra skills import: showing the import plan failed (${sanitizeFetchError(e)}) — nothing installed`);
+  }
 
   // Collision before confirmation: never ask, then refuse.
   checkCollision(name, cwd, opts);
@@ -848,7 +1016,14 @@ export async function importSkillFromUrl(
     if (!isTTY) {
       refuse("declined", `ra skills import: not a terminal, so RA will not install '${name}' from ${plan.finalUrl} without explicit consent — re-run with --yes after checking the plan and sha256 above (nothing installed)`);
     }
-    const ok = opts.confirm ? await opts.confirm(plan) : false;
+    let ok = false;
+    if (opts.confirm) {
+      try { ok = Boolean(await opts.confirm(plan)); }
+      catch (e) {
+        if (e instanceof SkillImportError) throw e;
+        refuse("declined", `ra skills import: confirmation failed (${sanitizeFetchError(e)}) — '${name}' was not installed`);
+      }
+    }
     if (!ok) {
       refuse("declined", `ra skills import: declined — '${name}' from ${plan.finalUrl} was not installed`);
     }

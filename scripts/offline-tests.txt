@@ -513,3 +513,4 @@ ra/tests/selfcheck-doctor-status-core-bounds.test.ts
 ra/tests/last-run-history-core-bounds.test.ts
 ra/tests/sessions-replay-core-bounds.test.ts
 ra/tests/checkpoint-rewind-import-core-bounds.test.ts
+ra/tests/board-undo-skill-import-core-bounds.test.ts

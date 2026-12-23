@@ -1,0 +1,57 @@
+W1-m board-undo/skill-import delegate core bounds — 2026-12-23 loop 0546Z
+Offline/recorded only; no paid model runs. No visible surface, no screenshots.
+
+Proven live pre-fix (probe, temp dirs, mocked fetcher):
+- plainUndoReason: null crashed raw; 100k-char reason echoed whole.
+- BoardUndoManager: null/throwing-getter opts crashed raw; non-function
+  or throwing busy crashed preview; Infinity/NaN ttl tokens never
+  expired; preview recursed unbounded if the point raced away.
+- importSkill: null opts / throwing cwd getter crashed raw; 100k-char
+  source echoed whole in the refusal.
+- skillImportTargetDir("../../etc") escaped the skills dir;
+  probeSkillCollision reported no collision for a traversal name.
+- validateSkillMdBytes/installSkillMdBytes: null crashed raw; 100k
+  label echoed; 100k source persisted verbatim in provenance manifest;
+  string warnings spread char-by-char into the result.
+- isSkillImportUrl/redactSkillUrl: evil toString/href crashed raw.
+- fetchSkillFromUrl: non-function fetcher, null/evil-status response,
+  null headers, non-string Location, non-iterable/throwing body all
+  crashed raw; importSkillFromUrl onPlan/confirm throws propagated raw.
+
+Fix (PROVISIONAL deny/default, normal behaviour identical):
+- board-undo.ts: plainUndoReason type+512 cap; manager opts snapshot
+  (cwd 1..4096 no-NUL else no undo point, throwing busy fails closed
+  409, unusable clock -> wall time, ttl default + 1h ceiling); token
+  length cap; raced-away preview is a named 409, not recursion.
+- skills-import.ts: plainImportOpts snapshot (path caps, boolean-only
+  project/force, function-only now) at every exported entry; source/
+  label/name echo caps + SkillImportError 2048 backstop; invalid skill
+  names map to a deny placeholder inside the skills dir (probe counts
+  them as collision); bytes must be Uint8Array; install args snapshot
+  (sourceKind whitelist, source/finalUrl/warnings capped, clock guard);
+  URL cap 8192, redact placeholder on hostile input; fetcher/response/
+  headers/body/step snapshots with named malformed refusals (bad
+  fetcher injection never falls back to the real network); onPlan/
+  confirm failures named, nothing installed.
+
+Proof:
+- +8 tests ra/tests/board-undo-skill-import-core-bounds.test.ts,
+  registered in scripts/offline-tests.txt; 8/8 solo (58 expects).
+- Neighbours 161 pass/1 timeout-fail across 7 files (board-undo,
+  skills-import, skills-import-url, board-skills-import,
+  cli-skills-import-export-remove-render-bounds, tui-skill-import,
+  checkpoint-rewind-import-core-bounds); timeout solo green 32/0 ->
+  effective 162/0.
+- Full ra offline list (bun test summary count): 5,846 pass / 3 fail
+  across 468 files — 2 timeout-class under Godot-battery contention
+  (sessions-v2 fork, checkpoint mark/rewind) + brand-inventory drift;
+  all solo green after brand regen -> effective 5,849/0. Counting-
+  method note: bun summary totals differ from prior per-line/full-
+  discovery counts — neither quoted as settled.
+- anubis offline list (from anubis/): 515 pass / 2 skip / 0 fail
+  across 51 files.
+- Brand inventory regenerated (--write), brand test 12/0 solo.
+
+Residual: next W1-m audit surface (board-skills-import/remove/new +
+board-workflow delegate cores); CONFIG_FILE_MAX_BYTES owner call
+(director-gated).

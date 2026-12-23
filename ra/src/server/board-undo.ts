@@ -185,7 +185,11 @@ function plainUndoFile(rel: string): { plainFile: string; privateFile?: boolean 
  * "NUL byte"); anything unknown still goes through plainApprovalText
  * so no path token survives. Advanced keeps the raw `reason`.
  */
-export function plainUndoReason(reason: string): string {
+export function plainUndoReason(reason: unknown): string {
+  // W1-m: null/hostile reasons crashed raw; a 100k reason echoed
+  // whole through plainApprovalText. Cap before any processing.
+  if (typeof reason !== "string" || !reason) return "the saved name is not a plain file name";
+  reason = reason.slice(0, 512);
   if (reason.includes("symbolic link")) return "it passes through a shortcut link — undo never follows those";
   const known: Record<string, string> = {
     "empty path in the saved list": "the saved list has a blank entry",
@@ -203,6 +207,7 @@ export function plainUndoReason(reason: string): string {
 }
 
 function refusedPreview(rel: string, reason: string): UndoFilePreview {
+  reason = typeof reason === "string" ? reason.slice(0, 512) : "the saved name is not a plain file name";
   const plainReason = plainUndoReason(reason);
   return {
     file: rel, ...plainUndoFile(rel), status: "refused",
@@ -412,10 +417,35 @@ export class BoardUndoManager {
   private readonly tokens = new Map<string, PendingToken>();
 
   constructor(opts: BoardUndoOptions) {
-    this.cwd = opts.cwd;
-    this.busyFn = opts.busy ?? (() => false);
-    this.nowFn = opts.now ?? (() => Date.now());
-    this.ttlMs = opts.tokenTtlMs ?? UNDO_TOKEN_TTL_MS;
+    // W1-m: snapshot hostile opts once (null/throwing getters raw-
+    // crashed; non-function busy crashed preview; NaN/Infinity ttl
+    // made tokens never expire). PROVISIONAL deny/default: unusable
+    // cwd reads as no undo point, throwing busy fails closed (busy),
+    // unusable clock falls back to wall time, ttl defaults + 1h cap.
+    const snap = (k: string): unknown => {
+      try { return opts && typeof opts === "object" ? (opts as Record<string, unknown>)[k] : undefined; }
+      catch { return undefined; }
+    };
+    const cwd = snap("cwd");
+    this.cwd = typeof cwd === "string" && cwd.length > 0 && cwd.length <= 4096 && !cwd.includes("\0") ? cwd : "";
+    const busy = snap("busy");
+    this.busyFn = typeof busy === "function"
+      ? () => { try { return Boolean((busy as () => unknown)()); } catch { return true; } }
+      : () => false;
+    const now = snap("now");
+    this.nowFn = () => {
+      if (typeof now === "function") {
+        try {
+          const v = (now as () => unknown)();
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+        } catch { /* wall time below */ }
+      }
+      return Date.now();
+    };
+    const ttl = snap("tokenTtlMs");
+    this.ttlMs = typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0
+      ? Math.min(Math.floor(ttl), 60 * 60_000)
+      : UNDO_TOKEN_TTL_MS;
   }
 
   private prune(): void {
@@ -460,7 +490,8 @@ export class BoardUndoManager {
       );
     }
     const inspection = inspectLatest(this.cwd);
-    if (!inspection) return this.preview(); // raced away; re-read honestly
+    // W1-m: was unbounded recursion if the point kept racing away.
+    if (!inspection) return fail(409, "undo_stale", "That undo point just went away, so there is nothing safe to preview. Nothing was changed. Open Undo again to see what remains.");
     this.prune();
     const token = randomUUID();
     const expiresAt = this.nowFn() + this.ttlMs;
@@ -474,7 +505,7 @@ export class BoardUndoManager {
 
   /** Confirm with the preview token. Any mismatch restores nothing. */
   confirm(token: unknown): UndoOutcome<UndoResult> {
-    if (typeof token !== "string" || !token) {
+    if (typeof token !== "string" || !token || token.length > 128) {
       return fail(400, "token_required", "Undo needs the one-time token from the preview. Nothing was changed.");
     }
     const pending = this.tokens.get(token);
@@ -544,7 +575,7 @@ export class BoardUndoManager {
 
   /** Invalidate a preview token ("Keep everything"). */
   deny(token: unknown): boolean {
-    if (typeof token !== "string" || !token) return false;
+    if (typeof token !== "string" || !token || token.length > 128) return false;
     return this.tokens.delete(token);
   }
 }

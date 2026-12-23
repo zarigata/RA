@@ -33,9 +33,33 @@ function looksSecret(segment: string): boolean {
   return LONG_TOKEN.test(segment) && /[0-9]/.test(segment) && /[A-Za-z]/.test(segment);
 }
 
-/** Split a path on either separator, dropping empty segments. */
-function segmentsOf(path: string): string[] {
+/** Split a path on either separator, dropping empty segments.
+ *  A junk home/cwd from a record on disk reads as no segments,
+ *  never a crash (W1-m entry bounds, 2026-12-23). */
+function segmentsOf(path: unknown): string[] {
+  if (typeof path !== "string") return [];
   return path.split(/[\\/]+/).filter((s) => s.length > 0);
+}
+
+/** Epoch ms a Date can actually hold (mirrors saneEpochMs in
+ *  bounded-json.ts); beyond it every field reads NaN. */
+function saneTs(ts: unknown): ts is number {
+  return typeof ts === "number" && Number.isFinite(ts) && ts > 0 && ts <= 8.64e15;
+}
+
+/** Field read that survives null/junk records and throwing getters. */
+function safeField(rec: unknown, key: string): unknown {
+  if (!rec || typeof rec !== "object") return undefined;
+  try { return (rec as Record<string, unknown>)[key]; } catch { return undefined; }
+}
+
+/** Longest starter title/preview shown before an ellipsis. */
+export const PLAIN_TITLE_CAP = 240;
+
+function capTitle(t: string): string {
+  return t.length > PLAIN_TITLE_CAP
+    ? `${t.slice(0, PLAIN_TITLE_CAP - 1).trimEnd()}…`
+    : t;
 }
 
 function cleanName(segment: string): string {
@@ -96,6 +120,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 /** Plain calendar date, e.g. "3 Nov 2026" (local time). */
 export function plainDate(ts: number): string {
+  if (!saneTs(ts)) return "no date saved";
   const d = new Date(ts);
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
@@ -113,7 +138,7 @@ function startOfLocalDay(ts: number): number {
  * (clock skew) reads "today", a far-future one shows its date.
  */
 export function plainWhen(ts: unknown, now: number): string {
-  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return "no date saved";
+  if (!saneTs(ts)) return "no date saved";
   const days = Math.round((startOfLocalDay(now) - startOfLocalDay(ts)) / 86_400_000);
   if (days < 0) return days >= -1 ? "today" : plainDate(ts);
   if (days === 0) return "today";
@@ -128,6 +153,7 @@ export function plainWhen(ts: unknown, now: number): string {
 
 /** Plain clock time, e.g. "2:32 pm" (local, 12-hour). */
 export function plainClockTime(ts: number): string {
+  if (!saneTs(ts)) return "no time saved";
   const d = new Date(ts);
   const h24 = d.getHours();
   const h = h24 % 12 === 0 ? 12 : h24 % 12;
@@ -141,13 +167,14 @@ export function plainClockTime(ts: number): string {
  * far-future shows its date (same honesty rule as plainWhen).
  */
 export function plainMessageWhen(ts: unknown, now: number): string {
-  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return "no time saved";
+  if (!saneTs(ts)) return "no time saved";
   const day = plainWhen(ts, now);
   return `${day} at ${plainClockTime(ts)}`;
 }
 
 /** Real word count of a message body (whitespace-separated tokens). */
-export function countWords(content: string): number {
+export function countWords(content: unknown): number {
+  if (typeof content !== "string") return 0;
   const t = content.trim();
   return t ? t.split(/\s+/).length : 0;
 }
@@ -174,8 +201,17 @@ export function starterConversationMeta(
   now: number,
   home: string = homedir(),
 ): string {
-  const when = plainWhen(s.updated ?? s.created, now);
-  return `${plainProjectLabel(s.cwd, home)} · ${when} · ${s.messages} message${s.messages === 1 ? "" : "s"}`;
+  const when = plainWhen(safeField(s, "updated") ?? safeField(s, "created"), now);
+  const rawCount = safeField(s, "messages");
+  const count =
+    typeof rawCount === "number" && Number.isFinite(rawCount) &&
+    rawCount >= 0 && rawCount <= 10_000_000
+      ? Math.floor(rawCount)
+      : null;
+  const messageCount = count === null
+    ? "messages not counted"
+    : `${count.toLocaleString("en-US")} message${count === 1 ? "" : "s"}`;
+  return `${plainProjectLabel(safeField(s, "cwd"), home)} · ${when} · ${messageCount}`;
 }
 
 /**
@@ -186,8 +222,9 @@ export function starterConversationTitle(
   s: Pick<StarterConversationShape, "cwd" | "preview">,
   home: string = homedir(),
 ): string {
-  if (s.preview) return s.preview;
-  const label = plainProjectLabel(s.cwd, home);
+  const preview = safeField(s, "preview");
+  if (typeof preview === "string" && preview.trim()) return capTitle(preview.trim());
+  const label = plainProjectLabel(safeField(s, "cwd"), home);
   return label === "no project folder" ? "A past conversation" : `Conversation ${label}`;
 }
 
@@ -202,7 +239,7 @@ export function plainTaskTitle(title: unknown, home: string = homedir()): string
   const pathLike =
     t.startsWith("/") || t.startsWith("~/") || t.startsWith("~\\") ||
     /^[A-Za-z]:[\\/]/.test(t) || (!/\s/.test(t) && t.includes("/"));
-  if (!pathLike) return t;
+  if (!pathLike) return capTitle(t);
   const label = plainProjectLabel(t, home);
   return label === "no project folder" ? "Saved work" : `Work ${label}`;
 }

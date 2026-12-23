@@ -1,0 +1,29 @@
+W1-m plain-words.ts entry bounds — measured proof (2026-12-23 loop 1046Z)
+Starter copy helpers take records off disk; entry shapes trusted raw.
+Pre-fix live probe (34 exports x hostile shapes):
+- countWords(null/42/{}/Symbol) THROW TypeError
+- starterConversationMeta(null) THROW; junk messages leaked
+  "undefined messages"; starterConversationTitle(null) THROW
+- plainDate/plainClockTime junk leaked "NaN undefined NaN" /
+  "NaN:NaN pm"; plainWhen/plainMessageWhen at ts=1e20 same leak
+- plainProjectName/Label junk home THROW (path.split)
+- 1 MB plainTaskTitle and 1 MB conversation preview shown whole
+Post-fix same probe: clean except documented-verbatim text
+(plainApprovalText/plainMessageText/plainProgressLine/
+plainTampered/plainQuotedSlugs stay whole by design — informed
+starter decision, advanced keeps raw; not capped here).
+- saneTs epoch bound (mirrors saneEpochMs), junk date/time reads
+  "no date saved"/"no time saved"
+- safeField record reads (null/junk/throwing getters), message
+  count sanity 0..10,000,000 else "messages not counted"
+  PROVISIONAL; titles/previews capped PLAIN_TITLE_CAP=240
+  PROVISIONAL; junk home = no home; countWords junk = 0
+- normal inputs identical (test-pinned)
+Tests: +8 ra/tests/plain-words-entry-bounds.test.ts registered
+offline (526 files); neighbours 113/0 (5 files); anubis 524
+pass/5 skip/0 (53 files). Full ra offline list started, killed
+at clock ~10:57Z incomplete (1,973 pass / 6 timeout-fails under
+load, all 5s-timeout class; offline-list-drift+session+
+sessions-v2 re-proven scoped 18/0; board-intelligence/narrow
+timeout fails untouched surface, not re-run) — no full-list
+green claimed. No visible surface changed, no screenshots.

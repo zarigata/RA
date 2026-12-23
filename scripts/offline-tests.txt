@@ -523,3 +523,4 @@ ra/tests/auth-entry-bounds.test.ts
 ra/tests/remote-entry-bounds.test.ts
 ra/tests/run-compare-entry-bounds.test.ts
 ra/tests/transcript-entry-bounds.test.ts
+ra/tests/plain-words-entry-bounds.test.ts

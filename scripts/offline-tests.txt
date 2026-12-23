@@ -548,3 +548,4 @@ ra/tests/commands-plugins-entry-bounds.test.ts
 ra/tests/commands-sandbox-entry-bounds.test.ts
 ra/tests/commands-plugins-manifest-row-bounds.test.ts
 ra/tests/commands-index-entry-bounds.test.ts
+ra/tests/selfheal-entry-bounds.test.ts

@@ -6603,6 +6603,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     next family beyond commands/*);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m selfheal.ts selfHeal entry
+    null/hostile bounds (2026-12-23 loop
+    2316Z):** first delegate family beyond
+    commands/*. Pre-fix proven live at
+    12b050d: null/number opts, junk cwd/
+    files/runTest/attemptFix raw TypeError;
+    maxAttempts NaN/-5 silently ZERO
+    attempts yet BUGS.md failure written;
+    2.5 ceil'd to 3; Infinity unbounded
+    diagnose+fix loop (probe killed 13s+);
+    100k-char filename echoed whole into
+    log+BUGS.md (100,402 bytes). Fix
+    mirroring commands/* W1-m: plain-object
+    opts read once, hostile getters refuse
+    by name; cwd/bugsFile/files[i] path
+    strings <=4,096 no NUL; files <=256
+    (SELFHEAL_FILES_MAX PROVISIONAL)
+    refused whole over cap; runTest/
+    attemptFix must be functions (refused
+    before any run/write); maxAttempts
+    whole 1..10 (SELFHEAL_ATTEMPTS_MAX
+    PROVISIONAL, default 3); joined
+    diagnostics capped 65,536 named; log
+    echo 512/file, first 32 + honest +N;
+    normal pass/retry/log byte-identical.
+    Proof: +6 tests ra/tests/selfheal-
+    entry-bounds.test.ts registered
+    offline (551 files), scoped+neighbours
+    20/0 across 3 files, negative control
+    pre-fix 0/1 error + live probe;
+    measured proof `docs/assets/w1m-
+    selfheal-entry-bounds.txt`; brand
+    inventory regenerated (scoped 12/0).
+    Full ra offline temp-HOME 2 chunks:
+    6,624 pass / 2 skip / 3 fail (2 pack-
+    inventory temp-HOME env, scoped real-
+    HOME 7/0; 1 brand drift, regen scoped
+    12/0 — clean full-list green NOT
+    claimed); anubis 524/5skip/0.
+    Logic-only, no UI change, no
+    screenshots. Residual: next W1-m
+    delegate entry-bounds audit surface
+    beyond selfheal.ts; CONFIG_FILE_MAX_
+    BYTES owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

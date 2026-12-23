@@ -1,0 +1,38 @@
+W1-m selfheal.ts selfHeal entry null/hostile bounds
+2026-12-23 loop 2316Z, negative control at 12b050d (probe)
+
+Pre-fix proven live:
+- null/number opts: raw TypeError (opts.maxAttempts / opts.runTest)
+- junk cwd (number): raw TypeError from path join
+- junk files (string): raw TypeError (opts.files.join)
+- junk runTest/attemptFix: raw TypeError "is not a function"
+- maxAttempts NaN / -5: silently ZERO attempts, passed=false,
+  BUGS.md failure entry still written for a heal never tried
+- maxAttempts 2.5: silently ceil'd to 3 attempts
+- maxAttempts Infinity: unbounded diagnose+fix loop (probe killed
+  after 13s+, still looping)
+- 100k-char filename echoed whole into log + BUGS.md (100,402
+  bytes written)
+
+Fix (mirrors commands/* W1-m; first delegate family beyond
+commands/*):
+- opts must be a plain object; every field read exactly once,
+  hostile getters refuse by name (UsageError with fix)
+- cwd/bugsFile/files[i]: non-empty path strings, <=4,096 chars,
+  no NUL; files list capped at 256 (SELFHEAL_FILES_MAX
+  PROVISIONAL), over-cap refuses whole, at-cap accepted
+- runTest/attemptFix must be functions, refused by name before
+  any test run or BUGS.md write
+- maxAttempts: whole number 1..10 (SELFHEAL_ATTEMPTS_MAX
+  PROVISIONAL, default 3 unchanged); NaN/fraction/negative/
+  Infinity/over-cap refuse by name
+- joined diagnostics capped at 65,536 chars with named
+  truncation; log file echo bounded (512/file, first 32 +
+  honest +N more)
+- normal pass/retry behaviour and log shape byte-identical
+
+Tests: +6 ra/tests/selfheal-entry-bounds.test.ts, registered
+offline (551 files); scoped selfheal+diagnostics 20/0 across
+3 files; negative control pre-fix 0 pass / 1 error (exports
+absent) + live probe above. Full numbers in ROADMAP entry.
+Logic-only, no UI change, no screenshots.

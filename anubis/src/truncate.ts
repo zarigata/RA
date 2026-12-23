@@ -59,3 +59,27 @@ export function capRenderList(
 export function renderOmitted(total: number, shown: number, noun: string): string {
   return total > shown ? `… [+${total - shown} more ${noun} omitted in render]` : "";
 }
+
+/** Core hostile-shape bounds (W1-m residual, 2026-12-23;
+ *  PROVISIONAL): delegate cores (env/lanes/providers/models)
+ *  read config/env/store fields directly, so a throwing getter
+ *  or hostile Proxy crashed routing/render with a raw error
+ *  (proven live). Unreadable fields read as absent — the same
+ *  degrade-by-name/default rule as null shapes; normal objects
+ *  read byte-identically. */
+export function safeGet(obj: unknown, key: string): unknown {
+  try {
+    return obj && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function safeEntries(obj: unknown): Array<[string, unknown]> {
+  try {
+    return obj && typeof obj === "object" && !Array.isArray(obj)
+      ? Object.entries(obj as Record<string, unknown>) : [];
+  } catch {
+    return [];
+  }
+}

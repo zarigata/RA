@@ -9,7 +9,7 @@
 import type { RaConfig } from "./config.ts";
 import type { OllamaClient } from "./ollama.ts";
 import { estimateTokensFromChars } from "./cost.ts";
-import { capRenderField, renderNum } from "./truncate.ts";
+import { capRenderField, renderNum, safeEntries, safeGet } from "./truncate.ts";
 
 /** Anthropic Messages max_tokens is REQUIRED on every request; when
  * no caller cap is set the native client sends this default (and the
@@ -72,10 +72,19 @@ const saneTokens = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) && v > 0
     ? Math.min(CONTEXT_TOKENS_MAX, Math.floor(v)) : null;
 const saneModel = (v: unknown): string => (typeof v === "string" ? v : "");
+/** W1-m core bounds (PROVISIONAL): throwing getters crashed
+ *  context cores raw, a 100k-entry cap map was copied whole,
+ *  CONTEXT_TABLE was mutable-poisonable to Infinity windows,
+ *  a throwing probe rejected modelMaxContextLive (proven live
+ *  2026-12-23). Unreadable fields read as absent, maps/cache/
+ *  ledger scans saturate far above real sizes, normal values
+ *  byte-identical. */
+export const CONTEXT_MAP_ENTRIES_MAX = 4096;
+export const CONTEXT_LEDGER_SCAN_MAX = 262_144;
 const saneTokenMap = (v: unknown): Record<string, number> => {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   const out: Record<string, number> = {};
-  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+  for (const [k, val] of safeEntries(v).slice(0, CONTEXT_MAP_ENTRIES_MAX)) {
+    if (k.length > 1024) continue;
     const n = saneTokens(val);
     if (n !== null) out[k] = n;
   }
@@ -104,12 +113,19 @@ export const CONTEXT_TABLE: Array<{ match: string[]; window: number; note: strin
   { match: ["mistral"], window: 32 * K, note: "" },
   { match: ["phi"], window: 16 * K, note: "" },
 ];
+// Frozen: a mutated entry (window Infinity) poisoned every
+// later lookup process-wide (proven live).
+for (const e of CONTEXT_TABLE) { Object.freeze(e.match); Object.freeze(e); }
+Object.freeze(CONTEXT_TABLE);
 
 /** Static-table lookup by substring on the bare model id. */
 export function tableContext(modelId: string): number | null {
-  const id = saneModel(modelId).toLowerCase();
+  const id = saneModel(modelId).slice(0, 1024).toLowerCase();
   for (const e of CONTEXT_TABLE) {
-    if (e.match.some((m) => id.includes(m))) return e.window;
+    const window = saneTokens(safeGet(e, "window"));
+    const match = safeGet(e, "match");
+    if (window !== null && Array.isArray(match)
+      && match.some((m) => typeof m === "string" && !!m && id.includes(m))) return window;
   }
   return null;
 }
@@ -121,10 +137,10 @@ export function modelKind(modelId: string, config?: RaConfig): "local" | "cloud"
   // Built-in local providers are local regardless of their (possibly
   // {env:VAR}-templated) baseURL.
   if (/^(ollama-lan|ollama|lmstudio|llamacpp)\//i.test(modelId)) return "local";
-  const providers = (config && typeof config === "object" ? config.provider : undefined) as Record<string, { options?: { baseURL?: string } }> | undefined;
+  const providers = safeGet(config, "provider");
   const slash = modelId.indexOf("/");
-  if (slash > 0 && providers) {
-    let url = providers[modelId.slice(0, slash)]?.options?.baseURL;
+  if (slash > 0 && providers && typeof providers === "object") {
+    let url: unknown = safeGet(safeGet(safeGet(providers, modelId.slice(0, slash)), "options"), "baseURL");
     if (typeof url !== "string") url = "";
     if (url) url = url.replace(/\{env:([A-Z0-9_]+)\}/g, (_, k) => process.env[k] ?? "");
     if (url && !/localhost|127\.0\.0\.1|192\.168\./.test(url)) return "cloud";
@@ -134,22 +150,22 @@ export function modelKind(modelId: string, config?: RaConfig): "local" | "cloud"
 
 /** Resolve the `context` config block with defaults. */
 export function contextPolicy(config?: Partial<Pick<RaConfig, "context">>): ContextPolicy {
-  const raw = config && typeof config === "object" ? config.context : undefined;
+  const raw = safeGet(config, "context");
   const c = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : undefined;
-  const low = clamp01(c?.low_watermark, 0.7);
-  const critical = Math.max(low + 0.01, clamp01(c?.critical_watermark, 0.9));
-  const resume = c?.resume_limit;
-  const minCtx = c?.min_context_tokens;
+  const low = clamp01(safeGet(c, "low_watermark"), 0.7);
+  const critical = Math.max(low + 0.01, clamp01(safeGet(c, "critical_watermark"), 0.9));
+  const resume = safeGet(c, "resume_limit");
+  const minCtx = safeGet(c, "min_context_tokens");
   return {
-    adaptive: c?.adaptive !== false,
+    adaptive: safeGet(c, "adaptive") !== false,
     resumeLimit: typeof resume === "number" && Number.isFinite(resume)
       ? Math.min(1000, Math.max(0, Math.floor(resume))) : 3,
     lowWatermark: low,
     criticalWatermark: critical,
     minContextTokens: typeof minCtx === "number" && Number.isFinite(minCtx)
       ? Math.min(CONTEXT_TOKENS_MAX, Math.max(0, Math.floor(minCtx))) : 8192,
-    serverCap: saneTokenMap(c?.server_cap),
-    modelOverrides: saneTokenMap(c?.model_overrides),
+    serverCap: saneTokenMap(safeGet(c, "server_cap")),
+    modelOverrides: saneTokenMap(safeGet(c, "model_overrides")),
   };
 }
 
@@ -160,11 +176,11 @@ function clamp01(n: unknown, fallback: number): number {
 
 /** `provider/model` entry carrying an explicit context override in ra.json. */
 function providerModelOverride(modelId: string, config?: RaConfig): number | null {
-  const providers = (config && typeof config === "object" ? config.provider : undefined) as Record<string, { models?: Record<string, { context?: number }> }> | undefined;
+  const providers = safeGet(config, "provider");
   const slash = modelId.indexOf("/");
   if (slash <= 0 || !providers || typeof providers !== "object") return null;
-  const entry = providers[modelId.slice(0, slash)]?.models?.[modelId.slice(slash + 1)];
-  return saneTokens(entry?.context);
+  const entry = safeGet(safeGet(safeGet(providers, modelId.slice(0, slash)), "models"), modelId.slice(slash + 1));
+  return saneTokens(safeGet(entry, "context"));
 }
 
 /**
@@ -208,17 +224,30 @@ export function resetContextProbeCache(): void {
 export async function modelMaxContextLive(client: OllamaClient, modelId: string, config?: RaConfig): Promise<ContextInfo> {
   const info = modelMaxContext(modelId, config);
   if (info.source === "config") return info;
-  if (!client || typeof client.showContext !== "function") return info;
+  const showContext = safeGet(client, "showContext");
+  if (typeof showContext !== "function") return info;
   const safeId = saneModel(modelId);
   const bare = safeId.includes("/") ? safeId.split("/").pop()! : safeId;
-  const key = `${typeof client.baseURL === "string" ? client.baseURL : ""}::${bare}`;
+  if (!bare || bare.length > 1024) return info;
+  const baseURL = safeGet(client, "baseURL");
+  const key = `${typeof baseURL === "string" ? baseURL.slice(0, 1024) : ""}::${bare}`;
   const hit = probeCache.get(key);
   let probed: number | null;
-  if (hit && Date.now() - hit.at < PROBE_TTL_MS) {
+  if (hit && Number.isFinite(hit.at) && Date.now() - hit.at < PROBE_TTL_MS) {
     probed = hit.window;
   } else {
-    probed = await client.showContext(bare);
-    probeCache.set(key, { at: Date.now(), window: probed });
+    // A throwing probe is an unknown window, never a crash of
+    // the routing core; the table/default info stands.
+    try {
+      probed = await (showContext as (m: string) => Promise<number | null>).call(client, bare);
+    } catch {
+      return info;
+    }
+    if (probeCache.size >= 512 && !probeCache.has(key)) {
+      const oldest = probeCache.keys().next().value;
+      if (oldest !== undefined) probeCache.delete(oldest);
+    }
+    probeCache.set(key, { at: Date.now(), window: saneTokens(probed) });
   }
   const probedSane = saneTokens(probed);
   if (probedSane !== null) return { windowTokens: probedSane, source: "probe" };
@@ -230,7 +259,7 @@ export function serverCapFor(modelId: string, clientKind: "local" | "cloud", pol
   if (clientKind === "cloud") return null; // no VRAM to guard in the cloud
   const id = saneModel(modelId);
   const prefix = id.includes("/") ? id.split("/")[0] : "";
-  const caps = policy && typeof policy === "object" ? saneTokenMap(policy.serverCap) : {};
+  const caps = saneTokenMap(safeGet(policy, "serverCap"));
   if (prefix && caps[prefix] != null) return caps[prefix];
   return DEFAULT_LOCAL_CAP;
 }
@@ -242,10 +271,14 @@ export function serverCapFor(modelId: string, clientKind: "local" | "cloud", pol
  */
 export function usableContext(max: ContextInfo, modelId: string, clientKind: "local" | "cloud", policy: ContextPolicy): ContextInfo {
   const safe = max && typeof max === "object" ? max : ({} as ContextInfo);
-  const windowTokens = saneTokens(safe.windowTokens) ?? 0;
+  const rawWindow = safeGet(safe, "windowTokens");
+  const windowTokens = saneTokens(rawWindow) ?? 0;
   const cap = serverCapFor(modelId, clientKind, policy);
-  if (cap != null && windowTokens > cap) return { windowTokens: cap, source: safe.source, cap };
-  return windowTokens === safe.windowTokens ? safe : { ...safe, windowTokens };
+  const sourceRaw = safeGet(safe, "source");
+  const source = (["config", "probe", "table", "default"] as string[]).includes(sourceRaw as string)
+    ? sourceRaw as ContextSource : "default";
+  if (cap != null && windowTokens > cap) return { windowTokens: cap, source, cap };
+  return windowTokens === rawWindow && source === sourceRaw ? safe : { windowTokens, source };
 }
 
 /** num_ctx value to send to native Ollama so the server reserves the window. */
@@ -276,10 +309,9 @@ export class ContextLedger {
     policy: Pick<ContextPolicy, "lowWatermark" | "criticalWatermark">,
   ) {
     this.windowTokens = saneTokens(windowTokens) ?? DEFAULT_LOCAL_CONTEXT;
-    const p = policy && typeof policy === "object" ? policy : ({} as typeof policy);
     this.policy = {
-      lowWatermark: clamp01(p.lowWatermark, 0.7),
-      criticalWatermark: clamp01(p.criticalWatermark, 0.9),
+      lowWatermark: clamp01(safeGet(policy, "lowWatermark"), 0.7),
+      criticalWatermark: clamp01(safeGet(policy, "criticalWatermark"), 0.9),
     };
   }
 
@@ -290,11 +322,11 @@ export class ContextLedger {
 
   /** Calibrate with real counts from a response (msgCount = messages sent). */
   noteUsage(usage: { prompt_tokens?: number; completion_tokens?: number } | null | undefined, msgCount: number): void {
-    const prompt = saneTokens(usage?.prompt_tokens);
+    const prompt = saneTokens(safeGet(usage, "prompt_tokens"));
     if (prompt !== null) {
       this.real = {
         promptTokens: prompt,
-        completionTokens: saneTokens(usage?.completion_tokens) ?? 0,
+        completionTokens: saneTokens(safeGet(usage, "completion_tokens")) ?? 0,
         msgCount: typeof msgCount === "number" && Number.isFinite(msgCount) && msgCount > 0 ? Math.floor(msgCount) : 0,
       };
     }
@@ -302,15 +334,23 @@ export class ContextLedger {
 
   usedTokens(messages: Array<{ content: string }>): number {
     const msgs = Array.isArray(messages) ? messages : [];
-    const chars = (m: unknown) =>
-      m && typeof m === "object" && typeof (m as { content?: unknown }).content === "string"
-        ? (m as { content: string }).content.length : 0;
+    const chars = (m: unknown) => {
+      const content = safeGet(m, "content");
+      return typeof content === "string" ? content.length : 0;
+    };
+    // Saturating scan: beyond the cap the estimate reports the
+    // token ceiling (pressure critical) rather than walking an
+    // unbounded array or under-reporting.
+    const scan = Math.min(msgs.length, CONTEXT_LEDGER_SCAN_MAX);
     let est = 0;
-    for (const m of msgs) est += estimateTokensFromChars(chars(m));
+    for (let i = 0; i < scan && est < CONTEXT_TOKENS_MAX; i++) est += estimateTokensFromChars(chars(msgs[i]));
+    if (msgs.length > CONTEXT_LEDGER_SCAN_MAX) return CONTEXT_TOKENS_MAX;
+    est = Math.min(CONTEXT_TOKENS_MAX, est);
     if (this.real) {
       let extra = 0;
-      for (let i = this.real.msgCount; i < msgs.length; i++) extra += estimateTokensFromChars(chars(msgs[i]));
-      return Math.max(est, this.real.promptTokens + this.real.completionTokens + extra);
+      for (let i = this.real.msgCount; i < scan && extra < CONTEXT_TOKENS_MAX; i++) extra += estimateTokensFromChars(chars(msgs[i]));
+      return Math.min(CONTEXT_TOKENS_MAX,
+        Math.max(est, this.real.promptTokens + this.real.completionTokens + extra));
     }
     return est;
   }
@@ -330,7 +370,7 @@ export class ContextLedger {
 /** Minimum usable context a model must have to be routed a job. */
 export function minContextForJob(job: string, policy: Pick<ContextPolicy, "minContextTokens">): number {
   const jobFloor = /^(code|reasoning)$/.test(saneModel(job)) ? 16384 : 8192;
-  const floor = policy && typeof policy === "object" ? policy.minContextTokens : undefined;
+  const floor = safeGet(policy, "minContextTokens");
   return Math.max(typeof floor === "number" && Number.isFinite(floor) ? Math.min(CONTEXT_TOKENS_MAX, Math.max(0, floor)) : 8192, jobFloor);
 }
 
@@ -380,17 +420,17 @@ export function assessLocalContextFloor(input: {
   detail?: string;
 }): LocalFloorAssessment {
   const safe = input && typeof input === "object" ? input : ({} as typeof input);
-  const model = saneModel(safe.model);
+  const model = saneModel(safeGet(safe, "model"));
   const shownModel = capRenderField(model);
-  const floor = saneTokens(safe.floorTokens) ?? LOCAL_CONTEXT_FLOOR_TOKENS;
-  const budget = saneTokens(safe.profileBudgetTokens);
+  const floor = saneTokens(safeGet(safe, "floorTokens")) ?? LOCAL_CONTEXT_FLOOR_TOKENS;
+  const budget = saneTokens(safeGet(safe, "profileBudgetTokens"));
   const required = budget !== null ? Math.min(floor, budget) : floor;
-  const served = saneTokens(safe.servedTokens);
+  const served = saneTokens(safeGet(safe, "servedTokens"));
   const base = { model, servedTokens: served, requiredTokens: required, floorTokens: floor };
   if (served === null || !(served > 0)) {
     return {
       ...base, servedTokens: null, verdict: "warn-unknown",
-      reason: `local context floor: served context for "${shownModel}" is unknown (${capRenderField(typeof safe.detail === "string" && safe.detail ? safe.detail : "host does not report it", 2048)}) — binding with a named warning, never as verified ≥${required} (floor ${floor}, PROVISIONAL)`,
+      reason: `local context floor: served context for "${shownModel}" is unknown (${capRenderField(typeof safeGet(safe, "detail") === "string" && safeGet(safe, "detail") ? safeGet(safe, "detail") : "host does not report it", 2048)}) — binding with a named warning, never as verified ≥${required} (floor ${floor}, PROVISIONAL)`,
     };
   }
   if (served >= required) {
@@ -402,8 +442,8 @@ export function assessLocalContextFloor(input: {
   // Below required. RA can still raise a native-Ollama pin per request
   // (options.num_ctx overrides the Modelfile default) when the model's
   // architecture ceiling allows it — that binds with a named warning.
-  const arch = saneTokens(safe.archTokens);
-  if (safe.raCanRaise && arch !== null && arch >= required) {
+  const arch = saneTokens(safeGet(safe, "archTokens"));
+  if (safeGet(safe, "raCanRaise") === true && arch !== null && arch >= required) {
     return {
       ...base, verdict: "warn-raised",
       reason: `local context floor: "${shownModel}" serves ${served} by default, below required ${required} (floor ${floor}) — RA raises num_ctx per request toward the ${arch} architecture ceiling; raise the host pin (Modelfile PARAMETER num_ctx / OLLAMA_CONTEXT_LENGTH) to silence this`,
@@ -423,8 +463,9 @@ export function formatContext(info: ContextInfo, max?: ContextInfo): string {
   };
   const safe = info && typeof info === "object" ? info : ({} as ContextInfo);
   const safeMax = max && typeof max === "object" ? max : undefined;
-  if (safe.cap != null && safeMax && renderNum(safeMax.windowTokens) > renderNum(safe.windowTokens)) {
-    return `ctx ${fmt(safe.windowTokens)}·capped(${fmt(safeMax.windowTokens)}·${capRenderField(safeMax.source, 128)})`;
+  if (safeGet(safe, "cap") != null && safeMax
+    && renderNum(safeGet(safeMax, "windowTokens")) > renderNum(safeGet(safe, "windowTokens"))) {
+    return `ctx ${fmt(safeGet(safe, "windowTokens"))}·capped(${fmt(safeGet(safeMax, "windowTokens"))}·${capRenderField(safeGet(safeMax, "source"), 128)})`;
   }
-  return `ctx ${fmt(safe.windowTokens)}·${capRenderField(safe.source, 128)}`;
+  return `ctx ${fmt(safeGet(safe, "windowTokens"))}·${capRenderField(safeGet(safe, "source"), 128)}`;
 }

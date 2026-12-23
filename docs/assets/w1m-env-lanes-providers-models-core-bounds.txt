@@ -1,0 +1,40 @@
+W1-m residual: env/lanes/providers/models delegate core null/hostile bounds
+Loop iteration 2026-12-23 0246Z, HEAD e719169 pre-fix. Measured probe
+(bun, hostile shapes) before/after:
+
+PRE-FIX (proven live):
+  formatRaEnv(throwing-getter env)        THROW getter boom
+  formatLanes(getter cfg / getter env)    THROW getter boom
+  candidateModels(getter config/env)      THROW getter boom
+  candidateModels(100k-model provider)    100000 candidates
+  pickForJob(getter router)               THROW getter boom
+  pickForJob(50k keyless cloud models)    50000 skipped entries
+  contextPolicy(getter context)           THROW getter boom
+  contextPolicy(100k-entry server_cap)    100000 entries copied
+  CONTEXT_TABLE.push(window Infinity)     tableContext -> Infinity
+  ContextLedger(getter msg / policy)      THROW getter boom
+  usableContext/assess/formatContext      THROW getter boom
+  modelMaxContextLive(getter client)      THROW getter boom
+  modelMaxContextLive(throwing probe)     THROW probe boom (rejected)
+  modelMaxContextLive(100k-char model id) probed + cached whole
+
+POST-FIX (same probe):
+  all getter shapes degrade to absent/default renders + routing
+  candidate pool saturates CANDIDATE_POOL_MAX 4096 (lanes first),
+  model ids > MODEL_ID_MAX_CHARS 1024 skipped, skipped <= 4095
+  context maps saturate CONTEXT_MAP_ENTRIES_MAX 4096, keys >1024 dropped
+  CONTEXT_TABLE frozen (push throws), entries validated on read
+  ledger scan saturates CONTEXT_LEDGER_SCAN_MAX 262144 msgs ->
+  CONTEXT_TOKENS_MAX (pressure critical, never under-reports)
+  throwing probe/client -> table/default info, hostile-length id
+  never probed/cached, probe cache capped 512 oldest-evicted
+  pickForJob/providerExhausted hostile now -> wall clock
+  assessLocalContextFloor raCanRaise must be boolean true
+  usableContext bogus source normalized to "default"
+  normal routing/renders/context values byte-identical (pinned)
+
+Caps PROVISIONAL (director may retune). No visible surface
+changed (guards only bite hostile shapes), no screenshots.
+Note: /tmp was 100% full (other crew movie dirs) during this
+iteration; quota-store test failed on clean HEAD for that
+reason alone. Suites run with TMPDIR on workspace disk.

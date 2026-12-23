@@ -5046,6 +5046,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     core null shapes (next W1-m surface);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: env/lanes/providers/models
+    delegate core null/hostile bounds** (**DONE
+    2026-12-23 loop iteration 0246Z**): throwing
+    getters crashed every delegate core raw
+    (formatRaEnv/formatLanes/candidateModels/
+    pickForJob/contextPolicy/ContextLedger/
+    usable/assess/formatContext/modelMaxContextLive),
+    100k-model provider built 100k pool + 50k
+    skipped, 100k-entry cap map copied whole,
+    CONTEXT_TABLE poisonable to Infinity windows,
+    throwing probe rejected the live lookup. Fix
+    (PROVISIONAL deny/default): safeGet/safeEntries
+    (truncate.ts) unreadable=absent everywhere,
+    pool saturates CANDIDATE_POOL_MAX 4096 lanes
+    first, ids >1024 skipped, maps 4096 entries,
+    table frozen+validated, ledger scan saturates
+    262144 msgs at token ceiling, probe throw =
+    unknown (table stands), cache 512 capped,
+    hostile now = wall clock, raCanRaise boolean-
+    true only; normal routing/renders identical.
+    Proof: +9 tests
+    ra/tests/env-lanes-providers-models-core-bounds.test.ts
+    registered offline (57 expects, negative
+    control pre-fix 0 pass/1 fail import-absent +
+    live probe); neighbours 110/0 across 8 files;
+    full ra offline list temp-HOME 6,302/2skip/16
+    (513 files: 16 temp-HOME/env class —
+    bootstrap-gpg/usage/artifact/token/pack —
+    all solo green real-HOME 49/0 + 7/0) ->
+    effective 6,318/2skip/0; anubis full 524
+    pass/5 skip/0 (53 files); brand regen;
+    measured proof
+    `docs/assets/w1m-env-lanes-providers-models-core-bounds.txt`.
+    No visible surface changed, no screenshots.
+    Note: /tmp 100% full (other crew movie dirs)
+    broke quota-store tests on clean HEAD; suites
+    ran TMPDIR on workspace disk. Residual: next
+    W1-m audit surface (ping/which/quota/profile
+    delegate cores); CONFIG_FILE_MAX_BYTES owner
+    call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

@@ -1,9 +1,16 @@
 /** Sanitize env display — never print API keys */
 import { preferLine } from "./tui.ts";
-import { capRenderField } from "./truncate.ts";
+import { capRenderField, safeGet } from "./truncate.ts";
 
 export function formatRaEnv(env: Record<string, string | undefined> = process.env): string {
-  const e = env && typeof env === "object" ? env : {};
+  // W1-m core bounds: throwing getters crashed the render raw;
+  // unreadable env fields read as unset, normal env identical.
+  const src = env && typeof env === "object" ? env : {};
+  const e: Record<string, string | undefined> = {};
+  for (const k of ["OLLAMA_LAN_URL", "OLLAMA_LOCAL_URL", "OLLAMA_BASE_URL", "OLLAMA_API_KEY", "ZAI_API_KEY", "RA_ASCII", "TERM"]) {
+    const v = safeGet(src, k);
+    if (typeof v === "string") e[k] = v;
+  }
   const mask = (v?: string) => {
     if (typeof v !== "string" || !v) return "(unset)";
     if (v.length < 8) return "***";

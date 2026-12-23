@@ -6,6 +6,74 @@
 
 ---
 
+## 2026-12-23 — Codex 0.180 stable lands; 1214 usage extends again; Helium queued, Ada invite-only
+
+Web sweep Dec 22-23 (sources linked; vendor/secondary labelled).
+Headline: **harness releases, no new public frontier checkpoint**
+— Codex 0.180.0 stable (Dec 23, automatic approval review by
+default [secondary digest]) and Claude Code 2.1.357 (Dec 23)
+landed; the Dec 22 watch item "Codex 0.180 stable" is CLOSED.
+Gemini Helium (public Dec 18, $1.50/$7.50, 1M ctx [vendor via
+secondary]) has no RA profile yet — queued below, smoke-only.
+GPT-Ada (Dec 21 Voyager) is invite-only, no public API/price —
+no profile, watch only.
+[tesseract](https://tesseract.dev/reports/coding-agents/) ·
+[digest](https://ibrahimsobh.github.io/coding-agents-digest/) ·
+[Helium/Ada](https://aimachinevs.com/blog/gemini-helium-gpt-6-2-cyber-gpt-ada-voyager-december-2026)
+
+### 1. Usage — 1214 CONFIRMED + EXTENDED
+
+- BenchLeader (data 23 Dec): 1214 **42.7%** of OpenRouter week
+  (1017 12.9%) and **11.1%** combined across 7 platforms
+  (1017 6.8%; DeepSeek lab 36.1%). Dec 22 entry CONFIRMED,
+  OpenRouter share EXTENDED upward, combined share slightly
+  down (11.5% → 11.1%) — volume crown holds either way.
+  [BenchLeader usage](https://www.benchleader.com/usage) ·
+  [OpenRouter rankings](https://openrouter.ai/rankings?ref=altky.sk)
+
+### 2. Boards — no official move; vendor harness claim noted
+
+- SWE-bench Verified/Pro, Aider Polyglot, LiveCodeBench,
+  Terminal-Bench official boards: no Dec 22-23 move found;
+  frozen-board stance CONFIRMED. A Dec 21 vendor/self-reported
+  harness claim (Future AGI Omega: Aider Polyglot pass@1
+  45.3% → 80.4% on 1214, LiveCodeBench v6 85.9% → 92.8%
+  [vendor, unverified, traces not independently checked]) is
+  exactly the harness-lift shape RA's P4/P11 programme tests —
+  noted as a claim to replicate, never cited as settled.
+  [claim](https://github.com/LiveCodeBench/LiveCodeBench/issues/179) ·
+  [boards compared](https://www.javascripthacker.com/blog/combined-ai-coding-leaderboard-cursorbench-deepswe)
+
+### 3. Harness pace — EXTENDED; approval defaults move
+
+- Claude Code 2.1.356 (Dec 22) → 2.1.357 (Dec 23); Codex
+  0.180.0 stable Dec 23 with automatic approval review on by
+  default [secondary] — approval-default posture keeps moving
+  in rival harnesses (Dec 21 git-approval note CONFIRMED as a
+  trend); RA's named-refusal/forced-ask Board stance stands.
+  OpenCode 2.6.7 / Kilo 7.11.2 / Qwen Code 0.31.0 (Dec 22)
+  stand. Skills-over-MCP GA (Dec 18, SEP-2640) corroborated by
+  Dec 20-22 secondary write-ups; Team/Enterprise default-on
+  flips 2027-01-21 — RA MCP-skills auto-surface remains a
+  director call (unchanged).
+  [changelog](https://agentvera.dev/en/agent-changelog/) ·
+  [skills over MCP](https://blog.bokvi.com/blog/skills-over-mcp-ga/)
+
+### 4. Local scene — no displacement
+
+- Ollama v0.40.25 (Dec 19) / llama.cpp v1.2.0 (Dec 16) still
+  latest in Dec 23 sweep; no new local pick. Dec 22 entry
+  CONFIRMED.
+  [local runtimes](https://dev.to/repoforai/lm-studio-vs-ollama-2026-licensing-headless-automation-and-when-to-move-to-llamacpp-or-vllm-512g)
+
+### Queue added today
+
+- Matrix-refresh 2026-12-23: dated `gemini-helium` profile
+  (smoke-passed only, not tuned; live cells director budget).
+  GPT-Ada: no profile until public access/price exists.
+- Watch: 5.6 independent benchmark rows; GPT-6.3 replication;
+  Omega harness-lift replication shape (carried/new).
+
 ## 2026-12-22 — Opus/Sonnet 5.6 become Claude Code defaults; 1214 usage extends; boards quiet
 
 Web sweep Dec 21-22 (sources linked; vendor/secondary labelled).

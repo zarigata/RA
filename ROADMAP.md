@@ -5445,6 +5445,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     remote.ts client / auth.ts entry);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: auth.ts entry
+    null/hostile bounds** (**DONE 2026-12-23 loop
+    iteration 0846Z**): null/numeric host, token,
+    cookie, req/url, detail crashed raw; numeric
+    token "enforced" auth unmatchable, 1 MB token
+    stored whole; NaN clock made cookie expiry
+    fail open and pruned limiter buckets (guessing
+    fail-open), Infinity clock locked a client out
+    permanently with Infinity retry-after; limiter
+    client cap had no ceiling (1e9 accepted);
+    audit record(null) crashed (all proven live).
+    Fix (PROVISIONAL deny/default): junk host is
+    non-loopback, junk/oversize/blank token is no
+    token (env/persisted/minted still enforce
+    non-loopback), token/cookie caps, hostile
+    req/url present no token (oversize keeps source
+    so it still counts wrong), junk stamp/clock
+    expire closed, drive-by refuses hostile shapes,
+    limiter ceiling + bounded clocks + capped
+    retry-after, audit snapshots/sanitises hostile
+    input; normal behaviour identical. Proof: +8
+    tests ra/tests/auth-entry-bounds.test.ts
+    registered offline (522 files); neighbours
+    81/0 (6 files); anubis 524 pass/5 skip/0 (53
+    files); brand regen no diff; full ra offline
+    list not re-run (clock, prior partial stands,
+    re-run owed quiet box), no full-list green
+    claimed; measured proof `docs/assets/w1m-auth-
+    entry-bounds.txt`. No visible surface changed,
+    no screenshots. Residual: next W1-m audit
+    surface (remote.ts client entry);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

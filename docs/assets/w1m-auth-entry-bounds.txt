@@ -1,0 +1,35 @@
+W1-m auth.ts entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 0846Z, HEAD base 569ac05
+
+Pre-fix (proven live, probe script against auth.ts exports):
+- isLoopbackHost(null|123) THREW TypeError
+- resolveAuth(null) THREW; resolveAuth(loopback, 123) enforced
+  with numeric token 123 (unmatchable); 1 MB token stored whole
+- tokenMatches(null,"a") / ("a",123) THREW (createHash.update)
+- parseTokenCookie(null) THREW; presentedTokenDetail(null,null)
+  THREW; shouldRenewTokenCookie(null) THREW
+- isTokenCookieExpired(stamped, NaN) = false (fail-open expiry)
+- tokenCookieHeader(null) issued cookie for token "null"
+- driveByRefusalDetail(null,null,null) THREW into routing
+- AuthFailureLimiter maxClients=1e9 accepted (no ceiling);
+  check(123) THREW; check(NaN clock) pruned bucket -> limited
+  false (fail-open guessing); recordFailure(Infinity) locked
+  client permanently, retryAfterMs Infinity
+- AuthAuditLog.record(null) THREW; method=123 THREW;
+  record(now=-5) stored at=-5
+
+Post-fix (same probe): every shape fails closed, no throws —
+junk host non-loopback, junk/oversize/blank token = no token
+(env/persisted/minted still enforce non-loopback), no match,
+no presented token, expiry true on junk clock, drive-by
+refusal, maxClients clamped 16384, NaN clock keeps bucket
+limited with retryAfterMs <= window, audit sanitises.
+
+Tests: +8 ra/tests/auth-entry-bounds.test.ts registered
+offline (522 files); neighbours 81 pass/0 fail (6 files:
+auth-entry-bounds, board-auth-audit, board-auth-audit-narrow,
+board-auth-rate-limit, daemon-driveby, daemon-options-bounds);
+anubis 524 pass/5 skip/0 (53 files); brand inventory regen
+no diff. Full ra offline list not re-run (clock; prior
+partial stands, re-run owed quiet box) — no full-list green
+claimed. No visible surface changed, no screenshots.

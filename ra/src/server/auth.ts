@@ -17,8 +17,35 @@ export const TOKEN_COOKIE = "ra_token";
 /** Whole-file cap (W1-m residual, 2026-12-20; PROVISIONAL). */
 export const TOKEN_FILE_MAX_BYTES = 4096;
 
+// Entry bounds (W1-m residual, 2026-12-23): every exported entry
+// below used to trust its argument shapes — null/numeric host,
+// token, cookie, req/url/detail crashed raw, a numeric token
+// "enforced" auth with an unmatchable value, a huge token was
+// stored/echoed unbounded, the failure limiter's client cap had
+// no ceiling, a NaN clock pruned buckets (fail-open guessing) and
+// an Infinity clock locked a client out permanently. Hostile
+// shapes now fail closed (non-loopback, no match, refusal,
+// sanitised defaults); normal behaviour is identical. Caps
+// PROVISIONAL.
+export const AUTH_HOST_MAX_CHARS = 256;
+export const AUTH_TOKEN_MAX_CHARS = 4096;
+export const AUTH_COOKIE_MAX_CHARS = 16_384;
+
+/** Bounded string or null: non-string/oversize never flows on. */
+function boundedString(value: unknown, max: number): string | null {
+  return typeof value === "string" && value.length <= max ? value : null;
+}
+
+/** Caller clock or the real one: NaN/Infinity/negative/junk
+ *  clocks must neither prune limiter buckets nor lock clients. */
+function boundedNow(now: unknown): number {
+  return typeof now === "number" && Number.isFinite(now) && now >= 0 ? now : Date.now();
+}
+
 export function isLoopbackHost(host: string): boolean {
-  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const raw = boundedString(host, AUTH_HOST_MAX_CHARS);
+  if (raw === null) return false; // junk host is never loopback
+  const h = raw.trim().toLowerCase().replace(/^\[|\]$/g, "");
   // Numeric 127/8 only: "127.0.0.1.evil.example" is an attacker hostname,
   // not loopback (drive-by guard, 2026-12-15).
   return h === "::1" || h === "localhost" || /^127(?:\.\d{1,3}){3}$/.test(h);
@@ -58,7 +85,13 @@ export interface ResolvedAuth {
  * configured via option/env — loopback itself is the explicit safe choice.
  */
 export function resolveAuth(host: string, explicitToken?: string): ResolvedAuth {
-  const configured = explicitToken ?? process.env.RA_WEB_TOKEN ?? undefined;
+  // Junk/oversize/blank tokens are no token: fall through to env,
+  // then persisted/minted — non-loopback still always enforces.
+  const usable = (v: unknown): string | undefined => {
+    const s = boundedString(v, AUTH_TOKEN_MAX_CHARS);
+    return s !== null && s.trim() ? s : undefined;
+  };
+  const configured = usable(explicitToken) ?? usable(process.env.RA_WEB_TOKEN);
   if (isLoopbackHost(host)) {
     return configured
       ? { enforced: true, token: configured, generated: false }
@@ -74,9 +107,11 @@ export function resolveAuth(host: string, explicitToken?: string): ResolvedAuth 
 
 /** Constant-time token comparison (digest both sides first: no length leak). */
 export function tokenMatches(expected: string, presented: string | null | undefined): boolean {
-  if (!presented) return false;
-  const a = createHash("sha256").update(expected).digest();
-  const b = createHash("sha256").update(presented).digest();
+  const e = boundedString(expected, AUTH_TOKEN_MAX_CHARS);
+  const p = boundedString(presented, AUTH_TOKEN_MAX_CHARS);
+  if (!e || !p) return false;
+  const a = createHash("sha256").update(e).digest();
+  const b = createHash("sha256").update(p).digest();
   return timingSafeEqual(a, b);
 }
 
@@ -113,6 +148,9 @@ export interface ParsedTokenCookie {
  *  token URL-encoded after the stamp). Hostile shapes degrade to
  *  a legacy parse, never throw. */
 export function parseTokenCookie(value: string): ParsedTokenCookie {
+  if (boundedString(value, AUTH_COOKIE_MAX_CHARS) === null) {
+    return { token: "", issuedAt: null }; // never matches, never throws
+  }
   if (value.startsWith(TOKEN_COOKIE_STAMP_PREFIX)) {
     const rest = value.slice(TOKEN_COOKIE_STAMP_PREFIX.length);
     const dot = rest.indexOf(".");
@@ -150,23 +188,46 @@ export interface PresentedToken {
 /** Pull the presented token from header, cookie, or query — in
  *  that order — with its source, for cookie renewal decisions. */
 export function presentedTokenDetail(req: Request, url: URL): PresentedToken {
-  const auth = req.headers.get("authorization");
-  if (auth?.toLowerCase().startsWith("bearer ")) {
-    return { token: auth.slice(7).trim(), source: "header", cookieIssuedAt: null, rawCookie: null };
+  // Hostile req/url shapes present no token (never throw); an
+  // oversize presented token keeps its source and a capped value
+  // tokenMatches rejects, so it still counts as a wrong token.
+  const none: PresentedToken = { token: null, source: null, cookieIssuedAt: null, rawCookie: null };
+  const cap = (t: string): string => t.slice(0, AUTH_TOKEN_MAX_CHARS + 1);
+  let get: (name: string) => string | null;
+  try {
+    if (!req || typeof req !== "object" || typeof req.headers?.get !== "function") return none;
+    get = (name) => {
+      const v: unknown = req.headers.get(name);
+      return typeof v === "string" ? v : null;
+    };
+  } catch {
+    return none;
   }
-  const header = req.headers.get("x-ra-token");
-  if (header) return { token: header.trim(), source: "header", cookieIssuedAt: null, rawCookie: null };
-  const cookie = req.headers.get("cookie") ?? "";
-  for (const part of cookie.split(";")) {
-    const [k, ...rest] = part.trim().split("=");
-    if (k === TOKEN_COOKIE) {
-      const raw = rest.join("=");
-      const parsed = parseTokenCookie(raw);
-      return { token: parsed.token, source: "cookie", cookieIssuedAt: parsed.issuedAt, rawCookie: raw };
+  try {
+    const auth = get("authorization");
+    if (auth !== null && auth.slice(0, 7).toLowerCase() === "bearer ") {
+      return { token: cap(auth.slice(7, AUTH_TOKEN_MAX_CHARS + 24).trim()), source: "header", cookieIssuedAt: null, rawCookie: null };
     }
+    const header = get("x-ra-token");
+    if (header) return { token: cap(header.trim()), source: "header", cookieIssuedAt: null, rawCookie: null };
+    const cookie = (get("cookie") ?? "").slice(0, AUTH_COOKIE_MAX_CHARS * 2);
+    for (const part of cookie.split(";")) {
+      const [k, ...rest] = part.trim().split("=");
+      if (k === TOKEN_COOKIE) {
+        const raw = rest.join("=").slice(0, AUTH_COOKIE_MAX_CHARS);
+        const parsed = parseTokenCookie(raw);
+        return { token: cap(parsed.token), source: "cookie", cookieIssuedAt: parsed.issuedAt, rawCookie: raw };
+      }
+    }
+    const query: unknown =
+      url && typeof url === "object" && typeof url.searchParams?.get === "function"
+        ? url.searchParams.get("token")
+        : null;
+    if (typeof query !== "string") return none;
+    return { token: cap(query), source: "query", cookieIssuedAt: null, rawCookie: null };
+  } catch {
+    return none;
   }
-  const query = url.searchParams.get("token");
-  return { token: query, source: query === null ? null : "query", cookieIssuedAt: null, rawCookie: null };
 }
 
 /** Pull the presented token from header, cookie, or query — in that order. */
@@ -178,10 +239,13 @@ export function presentedToken(req: Request, url: URL): string | null {
  *  pairing cookie? Only cookie auth renews; legacy unstamped and
  *  future-dated cookies renew immediately into honest form. */
 export function shouldRenewTokenCookie(detail: PresentedToken, now: number = Date.now()): boolean {
-  if (detail.source !== "cookie" || detail.token === null) return false;
+  if (!detail || typeof detail !== "object" || detail.source !== "cookie" || typeof detail.token !== "string" || !detail.token) return false;
   if (detail.cookieIssuedAt === null) return true;
-  if (detail.cookieIssuedAt > now + TOKEN_COOKIE_CLOCK_SKEW_MS) return true;
-  return now - detail.cookieIssuedAt >= TOKEN_COOKIE_RENEW_AFTER_MS;
+  // Junk stamp renews into honest form (only reached post-auth).
+  if (typeof detail.cookieIssuedAt !== "number" || !Number.isFinite(detail.cookieIssuedAt)) return true;
+  const at = boundedNow(now);
+  if (detail.cookieIssuedAt > at + TOKEN_COOKIE_CLOCK_SKEW_MS) return true;
+  return at - detail.cookieIssuedAt >= TOKEN_COOKIE_RENEW_AFTER_MS;
 }
 
 /** Server-side pairing expiry (drive-by audit close-out,
@@ -197,13 +261,16 @@ export function shouldRenewTokenCookie(detail: PresentedToken, now: number = Dat
  *  until rotated; expiry bounds the pairing cookie, not the
  *  token). Header/query presentation never expires here. */
 export function isTokenCookieExpired(detail: PresentedToken, now: number = Date.now()): boolean {
-  if (detail.source !== "cookie" || detail.cookieIssuedAt === null) return false;
-  return now - detail.cookieIssuedAt >= TOKEN_COOKIE_MAX_AGE_SECONDS * 1000;
+  if (!detail || typeof detail !== "object" || detail.source !== "cookie" || detail.cookieIssuedAt === null) return false;
+  // Junk stamp / junk clock fail closed: expired, re-pair honestly.
+  if (typeof detail.cookieIssuedAt !== "number" || !Number.isFinite(detail.cookieIssuedAt)) return true;
+  return boundedNow(now) - detail.cookieIssuedAt >= TOKEN_COOKIE_MAX_AGE_SECONDS * 1000;
 }
 
 export function tokenCookieHeader(token: string, now: number = Date.now()): string {
   const issuedAt = Number.isFinite(now) && now > 0 ? Math.floor(now) : Date.now();
-  const value = `${TOKEN_COOKIE_STAMP_PREFIX}${issuedAt}.${encodeURIComponent(token)}`;
+  const safe = boundedString(token, AUTH_TOKEN_MAX_CHARS) ?? "";
+  const value = `${TOKEN_COOKIE_STAMP_PREFIX}${issuedAt}.${encodeURIComponent(safe)}`;
   return `${TOKEN_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${TOKEN_COOKIE_MAX_AGE_SECONDS}`;
 }
 
@@ -255,9 +322,36 @@ export interface DriveByRefusal {
 /** Refusal with its audit category (category only is ever logged —
  *  raw Host/Origin header values never enter the audit ring). */
 export function driveByRefusalDetail(req: Request, url: URL, bindHost: string): DriveByRefusal | null {
-  const hostHeader = (req.headers.get("host") ?? url.host).trim().toLowerCase();
+  // Hostile shapes refuse (fail closed), never throw into routing.
+  const refuse: DriveByRefusal = {
+    category: "untrusted-host",
+    message: "drive-by refused: untrusted Host for this daemon (DNS-rebinding guard)",
+  };
+  const bindRaw = boundedString(bindHost, AUTH_HOST_MAX_CHARS);
+  if (bindRaw === null || !bindRaw.trim()) return refuse;
+  let hostHeader: string;
+  let origin: string | null;
+  let fetchSite: string | undefined;
+  let method: string;
+  try {
+    if (!req || typeof req !== "object" || typeof req.headers?.get !== "function") return refuse;
+    const get = (name: string): string | null => {
+      const v: unknown = req.headers.get(name);
+      return typeof v === "string" ? v : null;
+    };
+    const urlHost: unknown =
+      url && typeof url === "object" && typeof url.host === "string" ? url.host : null;
+    const host = get("host") ?? urlHost;
+    if (host === null) return refuse;
+    hostHeader = host.slice(0, AUTH_HOST_MAX_CHARS + 16).trim().toLowerCase();
+    origin = get("origin")?.slice(0, 2048) ?? null;
+    fetchSite = get("sec-fetch-site")?.trim().toLowerCase();
+    method = typeof req.method === "string" ? req.method : "";
+  } catch {
+    return refuse;
+  }
   const hostname = hostnameOf(hostHeader);
-  const bind = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const bind = bindRaw.trim().toLowerCase().replace(/^\[|\]$/g, "");
   const wildcard = bind === "0.0.0.0" || bind === "::" || bind === "*";
   if (!wildcard) {
     const hostOk = isLoopbackHostname(bind)
@@ -267,7 +361,6 @@ export function driveByRefusalDetail(req: Request, url: URL, bindHost: string): 
       return { category: "untrusted-host", message: `drive-by refused: untrusted Host "${shown(hostHeader)}" for this daemon (DNS-rebinding guard)` };
     }
   }
-  const origin = req.headers.get("origin");
   if (origin !== null) {
     let originHost: string | null = null;
     try {
@@ -279,8 +372,7 @@ export function driveByRefusalDetail(req: Request, url: URL, bindHost: string): 
       return { category: "cross-origin", message: `drive-by refused: cross-origin request from "${shown(origin)}" (the Board is same-origin only)` };
     }
   }
-  const fetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
-  if (fetchSite === "cross-site" && req.method !== "GET" && req.method !== "HEAD") {
+  if (fetchSite === "cross-site" && method !== "GET" && method !== "HEAD") {
     return { category: "cross-site", message: "drive-by refused: cross-site request to a state-changing route (Sec-Fetch-Site guard)" };
   }
   return null;
@@ -310,14 +402,15 @@ export const AUTH_FAILURE_LIMIT_CEILING = 1000;
 export const AUTH_FAILURE_WINDOW_MS = 60_000;
 export const AUTH_FAILURE_WINDOW_CEILING_MS = 3_600_000;
 export const AUTH_FAILURE_MAX_CLIENTS = 1024;
+export const AUTH_FAILURE_MAX_CLIENTS_CEILING = 16_384;
 
 export function resolveAuthFailureLimit(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value) || value < 1) return AUTH_FAILURE_LIMIT;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1) return AUTH_FAILURE_LIMIT;
   return Math.min(Math.floor(value), AUTH_FAILURE_LIMIT_CEILING);
 }
 
 export function resolveAuthFailureWindowMs(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value) || value < 1) return AUTH_FAILURE_WINDOW_MS;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1) return AUTH_FAILURE_WINDOW_MS;
   return Math.min(Math.floor(value), AUTH_FAILURE_WINDOW_CEILING_MS);
 }
 
@@ -331,7 +424,9 @@ export class AuthFailureLimiter {
     this.limit = resolveAuthFailureLimit(limit);
     this.windowMs = resolveAuthFailureWindowMs(windowMs);
     this.maxClients =
-      Number.isFinite(maxClients) && maxClients >= 1 ? Math.floor(maxClients) : AUTH_FAILURE_MAX_CLIENTS;
+      typeof maxClients === "number" && Number.isFinite(maxClients) && maxClients >= 1
+        ? Math.min(Math.floor(maxClients), AUTH_FAILURE_MAX_CLIENTS_CEILING)
+        : AUTH_FAILURE_MAX_CLIENTS;
   }
 
   /** Tracked client buckets (test/observability surface). */
@@ -342,7 +437,7 @@ export class AuthFailureLimiter {
   private key(client: string | null | undefined): string {
     // Unknown address shares one conservative bucket; cap the key so
     // a hostile address string cannot bloat the map entry.
-    const k = (client ?? "").trim().toLowerCase().slice(0, 64);
+    const k = (typeof client === "string" ? client : "").trim().toLowerCase().slice(0, 64);
     return k || "unknown";
   }
 
@@ -355,16 +450,19 @@ export class AuthFailureLimiter {
 
   /** Is this client over the failure limit right now? */
   check(client: string | null | undefined, now: number = Date.now()): { limited: boolean; retryAfterMs: number } {
-    const kept = this.prune(this.key(client), now);
+    const at = boundedNow(now);
+    const kept = this.prune(this.key(client), at);
     if (kept.length < this.limit) return { limited: false, retryAfterMs: 0 };
-    // Retry once the oldest in-window failure ages out.
-    return { limited: true, retryAfterMs: Math.max(1, kept[0]! + this.windowMs - now) };
+    // Retry once the oldest in-window failure ages out (capped
+    // at the window so a skewed clock cannot mint a huge 429).
+    return { limited: true, retryAfterMs: Math.min(this.windowMs, Math.max(1, kept[0]! + this.windowMs - at)) };
   }
 
   recordFailure(client: string | null | undefined, now: number = Date.now()): void {
+    const at = boundedNow(now);
     const key = this.key(client);
-    const kept = this.prune(key, now);
-    kept.push(now);
+    const kept = this.prune(key, at);
+    kept.push(at);
     // Refresh insertion order (most-recently-active last) and cap
     // the map: evict least-recently-active clients beyond the cap.
     this.failures.delete(key);
@@ -430,20 +528,20 @@ const AUDIT_METHODS: ReadonlySet<string> = new Set([
 function auditMethod(method: string | null | undefined): string {
   // Whitelist only: a method string is attacker-controlled and must
   // never become a channel for smuggling secret fragments into the log.
-  const m = (method ?? "").trim().toUpperCase();
+  const m = (typeof method === "string" ? method : "").trim().toUpperCase();
   return AUDIT_METHODS.has(m) ? m : "?";
 }
 
 function auditPath(path: string | null | undefined): string {
   // Pathname only: cut any query/fragment even if a caller passes a
   // full URL path, then neutralise controls and cap the length.
-  const raw = (path ?? "").split(/[?#]/)[0] ?? "";
+  const raw = (typeof path === "string" ? path.slice(0, 4096) : "").split(/[?#]/)[0] ?? "";
   const clean = raw.replace(/[^\x21-\x7e]/g, "?").slice(0, 200);
   return clean || "/";
 }
 
 function auditClient(client: string | null | undefined): string {
-  const c = (client ?? "").trim().toLowerCase().replace(/[^\x21-\x7e]/g, "?").slice(0, 64);
+  const c = (typeof client === "string" ? client : "").trim().toLowerCase().replace(/[^\x21-\x7e]/g, "?").slice(0, 64);
   return c || "unknown";
 }
 
@@ -454,7 +552,9 @@ export class AuthAuditLog {
 
   constructor(cap: number = AUTH_AUDIT_CAP) {
     this.cap =
-      Number.isFinite(cap) && cap >= 1 ? Math.min(Math.floor(cap), AUTH_AUDIT_CAP_CEILING) : AUTH_AUDIT_CAP;
+      typeof cap === "number" && Number.isFinite(cap) && cap >= 1
+        ? Math.min(Math.floor(cap), AUTH_AUDIT_CAP_CEILING)
+        : AUTH_AUDIT_CAP;
   }
 
   record(
@@ -467,19 +567,30 @@ export class AuthAuditLog {
     },
     now: number = Date.now(),
   ): void {
+    // Snapshot hostile input once; unreadable fields sanitise to
+    // defaults — recording a refusal must never throw.
+    const read = <K extends keyof typeof input>(k: K): (typeof input)[K] | undefined => {
+      try {
+        return input && typeof input === "object" ? input[k] : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const rawKind = read("kind");
     const kind: AuthAuditKind =
-      input.kind === "rate-limited" || input.kind === "drive-by" ? input.kind : "wrong-token";
+      rawKind === "rate-limited" || rawKind === "drive-by" ? rawKind : "wrong-token";
+    const rawCategory = read("category");
     this.totals[kind]++;
     this.ring.push({
-      at: Number.isFinite(now) ? now : Date.now(),
+      at: boundedNow(now),
       kind,
       category:
-        kind === "drive-by" && input.category && AUDIT_CATEGORIES.has(input.category)
-          ? input.category
+        kind === "drive-by" && rawCategory && AUDIT_CATEGORIES.has(rawCategory)
+          ? rawCategory
           : null,
-      method: auditMethod(input.method),
-      path: auditPath(input.path),
-      client: auditClient(input.client),
+      method: auditMethod(read("method")),
+      path: auditPath(read("path")),
+      client: auditClient(read("client")),
     });
     if (this.ring.length > this.cap) this.ring.splice(0, this.ring.length - this.cap);
   }

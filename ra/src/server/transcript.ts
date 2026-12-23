@@ -7,8 +7,14 @@
 // Every count here is computed from the real session file.
 
 import { redact } from "../../../anubis/src/redact.ts";
+import { safeGet } from "../../../anubis/src/truncate.ts";
 import { BRAND } from "../brand.ts";
-import { previewFromMessages, SESSION_PREVIEW_CHARS, type Message, type Session } from "./session.ts";
+import { sanitizeModelAttribution } from "../model-attribution.ts";
+import { saneEpochMs } from "./bounded-json.ts";
+import {
+  previewFromMessages, SESSION_CORE_MESSAGES_MAX, SESSION_PREVIEW_CHARS, snapshotMessage,
+  type Message, type Session,
+} from "./session.ts";
 import { countWords, plainMessageLength, plainMessageWhen, plainProjectLabel, plainWhen } from "./plain-words.ts";
 
 /** Newest messages kept in one transcript payload. */
@@ -18,6 +24,22 @@ export const TRANSCRIPT_CHAR_CAP = 20_000;
 /** Total content budget across the payload; oldest drop first. */
 export const TRANSCRIPT_TOTAL_CHAR_CAP = 400_000;
 export { SESSION_PREVIEW_CHARS };
+
+/** Entry hostile-shape bounds (W1-m residual, 2026-12-23;
+ *  PROVISIONAL deny/default): the session comes off disk (or an
+ *  injected finder), so null/junk sessions, non-array messages,
+ *  null/numeric-content entries and throwing getters crashed
+ *  buildTranscript/sessionPreview raw, junk roles polluted counts
+ *  (NaN) with plainRole undefined, and numeric/1 MB id/cwd/model
+ *  fields leaked whole (all proven live). Fields are snapshotted
+ *  via safeGet, entries via snapshotMessage (invalid dropped,
+ *  model/ts sanitised), scan capped like the session core;
+ *  normal sessions shape byte-identically. */
+export const TRANSCRIPT_ID_CAP = 512;
+export const TRANSCRIPT_CWD_CAP = 4096;
+function cappedStr(v: unknown, cap: number): string {
+  return typeof v === "string" ? v.slice(0, cap) : "";
+}
 
 export type TranscriptRole = Message["role"];
 
@@ -29,6 +51,7 @@ export function plainRole(role: TranscriptRole): string {
     case "assistant":
       return BRAND.proseName;
     case "system":
+    default:
       return "Setup note";
   }
 }
@@ -87,6 +110,7 @@ export interface Transcript {
 function shapeMessage(m: Message, index: number, now: number): TranscriptMessage {
   const { text, count } = redact(m.content);
   const truncated = text.length > TRANSCRIPT_CHAR_CAP;
+  const words = countWords(m.content);
   return {
     index,
     role: m.role,
@@ -94,8 +118,8 @@ function shapeMessage(m: Message, index: number, now: number): TranscriptMessage
     ts: m.ts,
     plainWhen: plainMessageWhen(m.ts, now),
     chars: m.content.length,
-    words: countWords(m.content),
-    plainLength: plainMessageLength(countWords(m.content)),
+    words,
+    plainLength: plainMessageLength(words),
     content: truncated ? text.slice(0, TRANSCRIPT_CHAR_CAP) : text,
     truncated,
     redactions: count,
@@ -110,10 +134,18 @@ function shapeMessage(m: Message, index: number, now: number): TranscriptMessage
  * `omittedMessages` so the UI can say so plainly.
  */
 export function buildTranscript(session: Session, now: number = Date.now()): Transcript {
-  const all = session.messages;
+  const at = typeof now === "number" && Number.isFinite(now) ? now : Date.now();
+  const rawMsgs = safeGet(session, "messages");
+  let scanned: unknown[] = [];
+  try { scanned = Array.isArray(rawMsgs) ? rawMsgs.slice(0, SESSION_CORE_MESSAGES_MAX) : []; } catch { scanned = []; }
+  const all: { m: Message; index: number }[] = [];
+  for (let i = 0; i < scanned.length; i++) {
+    const snap = snapshotMessage(scanned[i]);
+    if (snap) all.push({ m: snap, index: i });
+  }
   const counts: Record<TranscriptRole, number> = { user: 0, assistant: 0, system: 0 };
   let totalChars = 0;
-  for (const m of all) {
+  for (const { m } of all) {
     counts[m.role]++;
     totalChars += m.content.length;
   }
@@ -122,28 +154,31 @@ export function buildTranscript(session: Session, now: number = Date.now()): Tra
   const kept: TranscriptMessage[] = [];
   let budget = TRANSCRIPT_TOTAL_CHAR_CAP;
   for (let i = all.length - 1; i >= 0 && kept.length < TRANSCRIPT_MESSAGE_CAP; i--) {
-    const shaped = shapeMessage(all[i]!, i, now);
+    const shaped = shapeMessage(all[i]!.m, all[i]!.index, at);
     if (kept.length > 0 && shaped.content.length > budget) break;
     budget -= shaped.content.length;
     kept.push(shaped);
   }
   kept.reverse();
 
+  const created = saneEpochMs(safeGet(session, "created")) ?? 0;
+  const updated = saneEpochMs(safeGet(session, "updated")) ?? null;
+  const cwd = cappedStr(safeGet(session, "cwd"), TRANSCRIPT_CWD_CAP);
   return {
-    id: session.id,
-    cwd: session.cwd,
-    projectLabel: plainProjectLabel(session.cwd),
-    whenWords: plainWhen(session.updated ?? session.created, now),
-    created: session.created,
-    updated: session.updated ?? null,
-    model: session.modelOverride ?? null,
+    id: cappedStr(safeGet(session, "id"), TRANSCRIPT_ID_CAP),
+    cwd,
+    projectLabel: plainProjectLabel(cwd),
+    whenWords: plainWhen(updated ?? created, at),
+    created,
+    updated,
+    model: sanitizeModelAttribution(safeGet(session, "modelOverride")) ?? null,
     messageCount: all.length,
     omittedMessages: all.length - kept.length,
     counts,
     totalChars,
     redactions: kept.reduce((n, m) => n + m.redactions, 0),
-    firstTs: all.length ? all[0]!.ts : null,
-    lastTs: all.length ? all[all.length - 1]!.ts : null,
+    firstTs: all.length ? all[0]!.m.ts : null,
+    lastTs: all.length ? all[all.length - 1]!.m.ts : null,
     messages: kept,
   };
 }
@@ -154,5 +189,6 @@ export function buildTranscript(session: Session, now: number = Date.now()): Tra
  * collapsed, capped. Empty session → "" (the UI teaches instead).
  */
 export function sessionPreview(session: Pick<Session, "messages">): string {
-  return previewFromMessages(session.messages);
+  const msgs = safeGet(session, "messages");
+  return previewFromMessages(Array.isArray(msgs) ? msgs : []);
 }

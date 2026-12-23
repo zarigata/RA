@@ -1,0 +1,29 @@
+W1-m transcript.ts entry bounds — measured proof (2026-12-23 loop 1016Z)
+Session comes off disk / injected finder; buildTranscript trusted
+every field. Pre-fix live probe:
+- buildTranscript(null/42/no-messages/messages:"hi") THROW TypeError
+- message entries [null], content:42 THROW; throwing messages/
+  content getters THROW raw
+- junk role "evil" polluted counts (evil:NaN -> null), plainRole
+  returned undefined; "__proto__" role silently uncounted
+- numeric id/cwd/created/modelOverride leaked as numbers; 1 MB id
+  and 1 MB message model passed whole
+- NaN created / Infinity updated / NaN ts serialised as null
+- sessionPreview(null) THROW
+Post-fix same probe:
+- null/junk shape to ""/0/null defaults, empty messages, no crash
+- invalid entries dropped via snapshotMessage, valid keep original
+  index; counts only user/assistant/system; plainRole junk =
+  "Setup note" PROVISIONAL
+- id capped 512, cwd capped 4096 PROVISIONAL; model/modelOverride
+  via sanitizeModelAttribution (junk/huge omitted/null)
+- timestamps via saneEpochMs (junk created 0, updated null, ts 0)
+- scan capped SESSION_CORE_MESSAGES_MAX 100,000 (2M-message probe
+  counts 100,000, payload still newest 200); junk now falls back
+- normal session key order/values byte-identical (test-pinned)
+Tests: +8 ra/tests/transcript-entry-bounds.test.ts registered
+offline (525 files); neighbours 84/0 (5 files; one combined-run
+render timeout flake in board-transcript, green alone 55/0 and in
+neighbour re-run); anubis 515 pass/2 skip/0 (51 files, offline
+list). Full ra offline list not re-run (clock), no full-list green
+claimed. No visible surface, no screenshots.

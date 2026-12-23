@@ -35,6 +35,17 @@ import { armProcKill, readProcOutputCapped } from "../proc-output.ts";
 
 /** Fleet-snapshot git read kill bound. PROVISIONAL. */
 export const PROOF_GIT_TIMEOUT_MS = 30_000;
+/** PROVISIONAL entry bounds (W1-m, 2026-12-23): junk roots silently
+ *  snapshotted cwd, junk mode silently ran legion, parsers raw
+ *  TypeError on null, bareCount returned Infinity, 100k inventory
+ *  items hung buildProofTasks O(n^2). Named refusal / deny-to-
+ *  default / caps; normal behaviour identical. */
+export const PROOF_ITEMS_MAX = 1024;
+export const PROOF_TEXT_MAX_CHARS = 4_000_000;
+const proofItems = (pack: any): PackInventoryItem[] =>
+  (Array.isArray(pack?.inventory?.items) ? pack.inventory.items : [])
+    .filter((i: any) => i && typeof i === "object")
+    .slice(0, PROOF_ITEMS_MAX);
 
 /**
  * Hooks for a pack run (P4.8): ra.json hooks first (user policy), then
@@ -42,6 +53,12 @@ export const PROOF_GIT_TIMEOUT_MS = 30_000;
  * proof must not die because the dev VM's ra.json is absent.
  */
 export function packHookRuntime(pack: ProjectPack, emitTree?: TreeEmitter): HookRuntime {
+  if (!pack || typeof pack !== "object" || typeof pack.name !== "string" || !pack.name) {
+    throw new Error("pack proof: pack with a name is required for hook runtime");
+  }
+  if (pack.hooks !== undefined && (!Array.isArray(pack.hooks) || pack.hooks.some((h: any) => !h || typeof h !== "object"))) {
+    throw new Error("pack proof: pack hooks must be an array of hook objects — refusing to silently drop hook policy");
+  }
   let configHooks: HookDef[] = [];
   try {
     configHooks = validateHooksConfig(loadRaConfig(ANUBIS_HOME).hooks).hooks;
@@ -49,7 +66,7 @@ export function packHookRuntime(pack: ProjectPack, emitTree?: TreeEmitter): Hook
   return new HookRuntime([...configHooks, ...(pack.hooks ?? [])], {
     sessionId: `pack-proof-${pack.name}`,
     projectRoot: packRoot(pack),
-    emitTree: emitTree ? (e) => emitTree(e) : undefined,
+    emitTree: typeof emitTree === "function" ? (e) => emitTree(e) : undefined,
   });
 }
 
@@ -78,6 +95,9 @@ async function gitRead(root: string, argv: string[]): Promise<string> {
 
 /** Read-only fleet-tree snapshot (no index refresh, no writes). */
 export async function snapshotFleetTree(root: string): Promise<FleetSnapshot> {
+  if (typeof root !== "string" || !root.trim() || root.length > 4096) {
+    throw new Error("pack proof: snapshot root must be a non-empty string path (junk roots never snapshot cwd)");
+  }
   const head = await gitRead(root, ["rev-parse", "HEAD"]);
   const porcelain = await gitRead(root, ["status", "--porcelain"]);
   return {
@@ -100,7 +120,8 @@ function firstInt(text: string): number {
  */
 export function parseEvidenceBlocks(prompt: string): Map<string, string> {
   const blocks = new Map<string, string>();
-  const parts = prompt.split(/\n(?=\[proof-[^\]]+\] )/);
+  if (typeof prompt !== "string") return blocks;
+  const parts = prompt.slice(0, PROOF_TEXT_MAX_CHARS).split(/\n(?=\[proof-[^\]]+\] )/);
   for (const part of parts) {
     const m = part.match(/^\[(proof-[^\]]+)\] ([\s\S]*)$/);
     if (m) blocks.set(m[1]!, m[2]!.trim());
@@ -112,7 +133,8 @@ export function parseEvidenceBlocks(prompt: string): Map<string, string> {
  *  structured inventory uses artifacts, scouts restate what they see). */
 export function countPaths(text: string): number {
   const paths = new Set<string>();
-  for (const line of text.split("\n")) {
+  if (typeof text !== "string") return 0;
+  for (const line of text.slice(0, PROOF_TEXT_MAX_CHARS).split("\n")) {
     const t = line.trim();
     if (/^[\w./-]+\.\w+$/.test(t) && !t.startsWith("…")) paths.add(t);
   }
@@ -122,27 +144,31 @@ export function countPaths(text: string): number {
 /** Counter tools print a bare number; anything else (git log, HEAD sha)
  *  is evidence, not a count. */
 export function bareCount(text: string): number | null {
+  if (typeof text !== "string") return null;
   const t = text.trim();
-  return /^\d+$/.test(t) ? Number(t) : null;
+  return /^\d{1,15}$/.test(t) ? Number(t) : null;
 }
 
 export function itemCountFromBlock(item: PackInventoryItem, block: string | undefined): number | null {
-  if (block == null) return null;
+  if (!item || typeof item !== "object" || typeof block !== "string") return null;
   if (item.kind === "tool") return bareCount(block);
   if (item.kind === "glob") return countPaths(block);
   return null;
 }
 
 export function itemLine(item: PackInventoryItem, block: string | undefined): string {
-  if (item.kind === "read") return `${item.label}: evidence captured (${block ? block.split("\n").length : 0} lines)`;
-  const n = itemCountFromBlock(item, block);
-  if (n != null) return `${item.label}: ${n}${item.countLabel ? ` ${item.countLabel}` : ""}`;
-  const head = (block ?? "").split("\n")[0]?.slice(0, 60) ?? "no evidence";
-  return `${item.label}: ${head}`;
+  const it: any = item && typeof item === "object" ? item : {};
+  const label = boundProofRender(it.label, "label", PROOF_RENDER_ID_MAX_CHARS);
+  const text = typeof block === "string" ? block : undefined;
+  if (it.kind === "read") return `${label}: evidence captured (${text ? text.slice(0, PROOF_TEXT_MAX_CHARS).split("\n").length : 0} lines)`;
+  const n = itemCountFromBlock(it, text);
+  if (n != null) return `${label}: ${n}${it.countLabel ? ` ${boundProofRender(it.countLabel, "countLabel", PROOF_RENDER_ID_MAX_CHARS)}` : ""}`;
+  const head = (text ?? "").split("\n")[0]?.slice(0, 60) || "no evidence";
+  return `${label}: ${head}`;
 }
 
 export function groupsOf(pack: ProjectPack): string[] {
-  return [...new Set((pack.inventory?.items ?? []).map((i) => i.group))];
+  return [...new Set(proofItems(pack).map((i) => i.group).filter((g) => typeof g === "string" && g))];
 }
 
 function toolTaskId(mode: "legion" | "baseline", itemId: string): string {
@@ -166,7 +192,9 @@ function itemToolTask(mode: "legion" | "baseline", item: PackInventoryItem): Leg
 }
 
 export function buildProofTasks(pack: ProjectPack, mode: "legion" | "baseline"): LegionTask[] {
-  const items = pack.inventory?.items ?? [];
+  if (!pack || typeof pack !== "object") throw new Error("pack proof: pack is required to build proof tasks");
+  if (mode !== "legion" && mode !== "baseline") throw new Error(`pack proof: mode '${String(mode).slice(0, 128)}' must be legion or baseline`);
+  const items = proofItems(pack);
   const tools = items.map((item) => itemToolTask(mode, item));
   if (mode === "baseline") {
     const packetFiles = items.filter((i) => i.kind === "read").map((i) => i.file!);
@@ -232,7 +260,7 @@ export function buildProofTasks(pack: ProjectPack, mode: "legion" | "baseline"):
 }
 
 function proofHandlers(pack: ProjectPack) {
-  const items = pack.inventory?.items ?? [];
+  const items = proofItems(pack);
   const handlers: Record<string, (prompt: string) => string> = {};
   for (const group of groupsOf(pack)) {
     handlers[`proof-s-${group}`] = (prompt) => {
@@ -297,16 +325,18 @@ export interface InventoryItemResult {
 
 /** Structured inventory from Legion tool results — never from LLM prose. */
 export function extractInventory(pack: ProjectPack, legion: LegionRunReport): InventoryItemResult[] {
-  return (pack.inventory?.items ?? []).map((item) => {
-    const r = legion.results.find((x) => x.taskId === toolTaskId("legion", item.id));
+  const results: any[] = Array.isArray((legion as any)?.results)
+    ? (legion as any).results.filter((x: any) => x && typeof x === "object") : [];
+  return proofItems(pack).map((item) => {
+    const r = results.find((x) => x.taskId === toolTaskId("legion", item.id));
     if (item.kind === "glob") {
-      const files = r?.artifacts ?? [];
+      const files: string[] = Array.isArray(r?.artifacts) ? r.artifacts.filter((f: any) => typeof f === "string") : [];
       return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: files.length, countLabel: item.countLabel, detail: files.slice(0, 3).join(", ") + (files.length > 3 ? `, +${files.length - 3} more` : ""), files };
     }
     if (item.kind === "tool") {
-      return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: r ? bareCount(r.summary) : null, countLabel: item.countLabel, detail: (r?.summary ?? "").split("\n")[0]?.slice(0, 120) ?? "" };
+      return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: r ? bareCount(r.summary) : null, countLabel: item.countLabel, detail: (typeof r?.summary === "string" ? r.summary : "").split("\n")[0]?.slice(0, 120) ?? "" };
     }
-    return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: null, countLabel: item.countLabel, detail: r ? `${r.summary.split("\n").length} lines captured from ${item.file}` : "missing" };
+    return { id: item.id, label: item.label, group: item.group, kind: item.kind, count: null, countLabel: item.countLabel, detail: r ? `${(typeof r.summary === "string" ? r.summary : "").slice(0, PROOF_TEXT_MAX_CHARS).split("\n").length} lines captured from ${item.file}` : "missing" };
   });
 }
 
@@ -323,10 +353,14 @@ export interface FleetProofResult {
 }
 
 export async function runFleetProof(pack: ProjectPack, opts: { emitTree?: TreeEmitter } = {}): Promise<FleetProofResult> {
+  if (!pack || typeof pack !== "object" || typeof pack.name !== "string" || !pack.name) {
+    throw new Error("pack proof: pack with a name is required");
+  }
+  opts = opts && typeof opts === "object" ? opts : {};
   if (pack.template) {
     throw new Error(`pack '${pack.name}' is a template (root '${pack.root}' is a placeholder) — bind a real root before proof`);
   }
-  if (!pack.inventory?.items.length) {
+  if (!Array.isArray(pack.inventory?.items) || !pack.inventory.items.length) {
     throw new Error(`pack '${pack.name}' declares no inventory spec — add pack.inventory.items (see docs/PACKS.md) before proof`);
   }
   const root = packRoot(pack);

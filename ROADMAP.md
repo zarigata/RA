@@ -5980,6 +5980,36 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     security/secret-scan, teams/board entries);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m packs/init + packs/proof entry
+    null/hostile bounds (2026-12-23):** junk
+    roots silently resolved to cwd (initPack
+    scaffolded into caller tree, snapshot
+    hashed wrong tree), shell-metachar layout
+    dirs interpolated into bash -lc pack
+    commands, junk ts runner accepted,
+    renderRaMd 10MB hostile echo, proof
+    parsers raw TypeError, bareCount Infinity,
+    junk mode silently legion, 100k inventory
+    items hung buildProofTasks O(n^2), junk
+    hooks char-spread/silently accepted.
+    Named refusal (never cwd, hook policy
+    never dropped) / deny-to-default / caps
+    (items 1024, text 4M, render id512/text2048/
+    rows100). Proof: +17 tests
+    ra/tests/packs-init-proof-entry-bounds.test.ts
+    registered offline (537 files), negative
+    control pre-fix 1 pass/11 fail + hang;
+    neighbours 112/0 + drift 3/0 + brand-
+    inventory 12/0 regenerated; measured proof
+    `docs/assets/w1m-packs-init-proof-entry-bounds.txt`.
+    Full offline list NOT run (~784s under
+    load vs hard clock) — no full green
+    claimed. Logic-only, no UI change, no
+    screenshots. Residual: next W1-m audit
+    surface beyond packs/init+proof
+    (agents/catalog, security/secret-scan,
+    teams/board entries); CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

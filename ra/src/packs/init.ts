@@ -15,6 +15,29 @@ import { defaultPacksDir, expandHome, validatePack, type ProjectPack } from "./p
 export const PACK_PACKAGE_JSON_MAX_BYTES = 4 * 1024 * 1024;
 /** PROVISIONAL per-dir scan cap for layout detection walks (W1-m). */
 export const PACK_INIT_DIR_SCAN_MAX = 4096;
+/** PROVISIONAL entry bounds (W1-m, 2026-12-23): junk roots silently
+ *  resolved to cwd (initPack scaffolded into the caller's tree),
+ *  shell-metachar layout dirs interpolated into bash -lc pack
+ *  commands, renderRaMd echoed hostile fields unbounded (10MB).
+ *  Named refusal / deny-to-default / render caps; normal identical. */
+export const PACK_INIT_PATH_MAX_CHARS = 4096;
+export const PACK_INIT_NAME_MAX_CHARS = 64;
+const LAYOUT_DIR_RE = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$|^\.$/;
+function layoutDir(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.length > PACK_INIT_PATH_MAX_CHARS || !LAYOUT_DIR_RE.test(value) || value.split("/").includes("..")) {
+    throw new Error(`pack init: layout dir ${label} '${String(value).slice(0, 128)}' is not a plain relative path — refusing to interpolate it into pack commands`);
+  }
+  return value;
+}
+const strList = (v: unknown, cap: number): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, cap) : [];
+const RA_MD_ID_MAX = 512;
+const RA_MD_TEXT_MAX = 2_048;
+const RA_MD_ROWS_MAX = 100;
+function boundRaMd(text: unknown, label: string, cap: number): string {
+  const str = typeof text === "string" ? text : text == null ? "" : String(text);
+  return str.length <= cap ? str : `${str.slice(0, cap)}… [${label} truncated in render: ${str.length} chars exceeds the ${cap}-char cap]`;
+}
 
 export interface DetectedLayout {
   languages: string[];
@@ -77,6 +100,9 @@ function countFiles(root: string, pred: (name: string) => boolean, maxDepth = 3,
 
 /** Inspect a project tree and report the layout RA can pack. Read-only. */
 export function detectLayout(root: string): DetectedLayout {
+  if (typeof root !== "string" || !root.trim() || root.length > PACK_INIT_PATH_MAX_CHARS) {
+    throw new Error("pack init: layout root must be a non-empty string path (junk roots never scan cwd)");
+  }
   const abs = resolve(expandHome(root));
   const layout: DetectedLayout = { languages: [], notes: [] };
   const scanState = { truncated: false };
@@ -156,6 +182,28 @@ const GIT_TOOLS = [
 
 /** Build a valid pack object from a detected layout (not yet written). */
 export function buildPackFromLayout(name: string, root: string, layout: DetectedLayout): ProjectPack {
+  const rawLayout: any = layout && typeof layout === "object" ? layout : {};
+  layout = {
+    ...rawLayout,
+    languages: strList(rawLayout.languages, 64),
+    notes: strList(rawLayout.notes, 512),
+    godot: rawLayout.godot && typeof rawLayout.godot === "object"
+      ? { gameDir: layoutDir(rawLayout.godot.gameDir, "godot.gameDir"), testsDir: rawLayout.godot.testsDir == null ? null : layoutDir(rawLayout.godot.testsDir, "godot.testsDir") }
+      : undefined,
+    go: rawLayout.go && typeof rawLayout.go === "object" ? { moduleDir: layoutDir(rawLayout.go.moduleDir, "go.moduleDir") } : undefined,
+    ts: rawLayout.ts && typeof rawLayout.ts === "object" ? {
+      runner: ["bun", "npm", "pnpm", "yarn"].includes(rawLayout.ts.runner) ? rawLayout.ts.runner : "npm",
+      hasTypeScript: rawLayout.ts.hasTypeScript === true,
+      hasEslint: rawLayout.ts.hasEslint === true,
+      testScript: typeof rawLayout.ts.testScript === "string" ? rawLayout.ts.testScript : null,
+      typecheckScript: typeof rawLayout.ts.typecheckScript === "string" ? rawLayout.ts.typecheckScript : null,
+      testGlobs: strList(rawLayout.ts.testGlobs, 16).length ? strList(rawLayout.ts.testGlobs, 16) : ["**/*.test.ts"],
+    } : undefined,
+    luau: rawLayout.luau && typeof rawLayout.luau === "object"
+      ? { rojoProject: rawLayout.luau.rojoProject == null ? null : layoutDir(rawLayout.luau.rojoProject, "luau.rojoProject"), testsDir: rawLayout.luau.testsDir == null ? null : layoutDir(rawLayout.luau.testsDir, "luau.testsDir") }
+      : undefined,
+    python: rawLayout.python && typeof rawLayout.python === "object" ? { testDir: layoutDir(rawLayout.python.testDir, "python.testDir") } : undefined,
+  };
   const tools: ProjectPack["tools"] = [...GIT_TOOLS];
   const scoped: ProjectPack["suites"]["scoped"] = [];
   const items: NonNullable<ProjectPack["inventory"]>["items"] = [];
@@ -374,9 +422,29 @@ export function buildPackFromLayout(name: string, root: string, layout: Detected
 
 /** RA.md project brief for the Legion lead (scaffolded, then human-owned). */
 export function renderRaMd(pack: ProjectPack, layout: DetectedLayout): string {
-  const scoped = pack.suites.scoped.map((s) => `- \`${s.name}\`: \`${s.command.join(" ")}\`${s.description ? ` — ${s.description}` : ""}`).join("\n");
-  const tools = pack.tools.map((t) => `- \`${t.name}\` (${t.class})${t.description ? ` — ${t.description}` : ""}`).join("\n");
-  const notes = pack.conventions.notes.length ? pack.conventions.notes.map((n) => `- ${n}`).join("\n") : "- (none yet — add project-specific laws here)";
+  const p: any = pack && typeof pack === "object" ? pack : {};
+  const lay: any = layout && typeof layout === "object" ? layout : {};
+  const cmd = (c: unknown): string => boundRaMd(Array.isArray(c) ? c.filter((x) => typeof x === "string").join(" ") : "", "command", RA_MD_TEXT_MAX);
+  const scopedRows = (Array.isArray(p.suites?.scoped) ? p.suites.scoped : []).slice(0, RA_MD_ROWS_MAX)
+    .map((s: any) => `- \`${boundRaMd(s?.name, "suite", RA_MD_ID_MAX)}\`: \`${cmd(s?.command)}\`${s?.description ? ` — ${boundRaMd(s.description, "description", RA_MD_TEXT_MAX)}` : ""}`);
+  const scoped = scopedRows.join("\n");
+  const tools = (Array.isArray(p.tools) ? p.tools : []).slice(0, RA_MD_ROWS_MAX)
+    .map((t: any) => `- \`${boundRaMd(t?.name, "tool", RA_MD_ID_MAX)}\` (${boundRaMd(t?.class, "class", RA_MD_ID_MAX)})${t?.description ? ` — ${boundRaMd(t.description, "description", RA_MD_TEXT_MAX)}` : ""}`).join("\n");
+  const noteList = strList(p.conventions?.notes, 50);
+  const notes = noteList.length ? noteList.map((n) => `- ${boundRaMd(n, "note", RA_MD_ID_MAX)}`).join("\n") : "- (none yet — add project-specific laws here)";
+  pack = {
+    ...p,
+    name: boundRaMd(p.name, "name", RA_MD_ID_MAX),
+    description: boundRaMd(p.description, "description", RA_MD_TEXT_MAX),
+    root: boundRaMd(p.root, "root", RA_MD_ID_MAX),
+    languages: strList(p.languages, 64),
+    suites: { scoped: [], battery: { command: [] } },
+    claims: {
+      recordDir: boundRaMd(p.claims?.recordDir, "recordDir", RA_MD_ID_MAX),
+      scopeRule: boundRaMd(p.claims?.scopeRule, "scopeRule", RA_MD_TEXT_MAX),
+    },
+  };
+  layout = { ...lay, languages: strList(lay.languages, 64), notes: [] };
   return `# ${pack.name} — RA project brief
 
 Generated by \`ra pack init\` from the detected layout (${layout.languages.join(", ") || "unrecognised"}).
@@ -399,7 +467,7 @@ ${scoped}
 
 Full battery (before any close-out; needs a quiet box):
 
-- \`${pack.suites.battery.command.join(" ")}\`
+- \`${cmd(p.suites?.battery?.command)}\`
 
 ## Tool workers
 
@@ -435,8 +503,17 @@ export interface PackInitResult {
  * either file — a scaffold never clobbers human edits.
  */
 export function initPack(opts: { dir: string; name?: string; packsDir?: string }): PackInitResult {
+  if (!opts || typeof opts !== "object" || typeof opts.dir !== "string" || !opts.dir.trim() || opts.dir.length > PACK_INIT_PATH_MAX_CHARS) {
+    throw new Error("pack init: dir must be a non-empty string path (junk dirs never scaffold into cwd)");
+  }
+  if (opts.name !== undefined && (typeof opts.name !== "string" || opts.name.length > PACK_INIT_NAME_MAX_CHARS)) {
+    throw new Error(`pack init: name must be a string of at most ${PACK_INIT_NAME_MAX_CHARS} chars (pass --name)`);
+  }
+  if (opts.packsDir !== undefined && (typeof opts.packsDir !== "string" || !opts.packsDir.trim() || opts.packsDir.length > PACK_INIT_PATH_MAX_CHARS)) {
+    throw new Error("pack init: packsDir must be a non-empty string path");
+  }
   const dir = resolve(expandHome(opts.dir));
-  if (!existsSync(dir)) throw new Error(`pack init: directory ${dir} does not exist`);
+  if (!existsSync(dir)) throw new Error(`pack init: directory ${dir.slice(0, 512)} does not exist`);
   const name = (opts.name ?? basename(dir)).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new Error(`pack init: name '${name}' must match ^[a-z0-9][a-z0-9-]*$ (pass --name)`);
   const packsDir = opts.packsDir ?? defaultPacksDir();

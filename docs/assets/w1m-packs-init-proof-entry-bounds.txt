@@ -1,0 +1,61 @@
+W1-m packs/init.ts + packs/proof.ts entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1546Z (logic-only, no UI change, no screenshots)
+No paid model runs; local tmp scaffolds only.
+
+Pre-fix probe (live, HEAD 3a031c9):
+  detectLayout null/42/""     silently scanned cwd (expandHome junk
+                              -> "" -> resolve cwd)
+  initPack dir=42             scaffolded RA.md + packs/ra.json into
+                              cwd tree (probe artifacts removed)
+  snapshotFleetTree null/""   snapshotted cwd, wrong-tree evidence
+  buildPackFromLayout         null layout / bare-string languages
+                              raw TypeError; godot gameDir
+                              "a; rm -rf / #" interpolated into
+                              bash -lc pack command; junk ts runner
+                              accepted as argv[0]
+  renderRaMd null             raw TypeError; hostile fields
+                              rendered 10,309,227 chars
+  initPack null/name=42/      raw TypeError; 100k name raw
+    packsDir=42               ENAMETOOLONG echoing whole name
+  proof parsers null          parseEvidenceBlocks/countPaths/
+                              bareCount/itemCountFromBlock/itemLine/
+                              groupsOf/buildProofTasks/
+                              extractInventory/packHookRuntime/
+                              runFleetProof raw TypeError
+  bareCount 100k digits       Infinity count
+  itemLine 100k label         echoed whole (100,062 chars)
+  buildProofTasks mode=evil   silently ran legion tasks
+  buildProofTasks 100k items  hung >20s (O(n^2) group filters)
+  packHookRuntime hooks="abc" char-spread into hook runtime;
+                              [null,42] silently accepted
+  extractInventory            bare-string results / null entries
+                              raw TypeError
+
+Post-fix: junk roots/modes/hooks named refusal (pack init:/pack
+proof:), never cwd, hook policy never silently dropped; layout
+dirs plain-relative-path validated before shell interpolation,
+ts runner whitelisted, languages/notes/testGlobs deny-to-default;
+renderRaMd bounded (id 512 / text 2048 / rows 100, notes 50x512,
+truncation named, normal byte-identical); parsers deny junk to
+empty/0/null; bareCount 1-15 digits; itemLine label capped 512;
+proof items count-capped 1024 (validated-pack ceiling), junk
+entries skipped; text scans capped 4M chars. All PROVISIONAL.
+Valid behaviour pinned identical (scaffold, ts pack, RA.md,
+evidence blocks, counts, task ids legion+baseline, inventory).
+
+Tests:
+  new ra/tests/packs-init-proof-entry-bounds.test.ts  17 pass / 0 fail
+  negative control (pre-fix, tests first)   1 pass / 11 fail +
+    100k-item test hung (killed at 30s; per-test 5s timeout now)
+  neighbours packs/packs-entry/pack-inventory x2/readdir/hook-
+    pack/plugin-pack/cli-bench-pack/readdir-tail/proc-output/
+    proof-render 112/0, offline-list-drift 3/0, brand-inventory
+    12/0 after regen
+  registered in scripts/offline-tests.txt (537 files)
+  brand inventory regenerated (--write)
+  full offline list NOT run this iteration (~784s under load;
+  hard return clock) — no full green claimed.
+
+Residual: next W1-m audit surface beyond packs/init+proof
+(agents/catalog, security/secret-scan, teams/board entries);
+CONFIG_FILE_MAX_BYTES owner call (director-gated).

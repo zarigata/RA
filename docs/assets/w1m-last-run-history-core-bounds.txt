@@ -1,0 +1,28 @@
+W1-m residual: last-run/history delegate core null/hostile bounds
+Loop iteration 2026-12-23 0416Z, HEAD b15921c pre-fix. Measured probe
+(bun, hostile shapes) before/after:
+
+PRE-FIX (proven live):
+  formatLastRun/Summary/Timings/Files/Show/Result/
+    Lane/Intent/Prefer (throwing getter any field) THROW raw
+  formatHistory (getter at/timings/files, proxy runs) THROW raw
+  isLastRunShape (getter task)                     THROW raw
+  formatTimings (entry getter stage/ms)            THROW raw
+  proxy stages array                               THROW raw
+  capLastRunField(max=Infinity)                    unbounded echo
+  capLastRunList(maxItems=NaN/-1, sep=null)        "[+NaN more]" / wrong rows / "anullb"
+  loadHistory(-1 / NaN / "2")                      19 of 20 / all / coerced
+
+POST-FIX:
+  all shapes above                                 degrade absent/default, no throw
+  cap maxima NaN/negative/Infinity                 default 512/100 (PROVISIONAL)
+  loadHistory limit                                invalid=10, negative=0, cap 1000
+  omission totals                                  exact beyond 4096 scan cap
+  normalizeLastRun                                 non-string optionals dropped,
+                                                   enumerable-getter spread rebuilt
+  normal last-run/history renders                  byte-identical (neighbour suites)
+
+Fix (PROVISIONAL deny/default): snapshotLastRun via safeGet
+(truncate.ts) once per core, coreArr/coreLen scan cap 4096 with
+exact length totals, saneCap on cap helpers. No visible surface
+changed, no screenshots.

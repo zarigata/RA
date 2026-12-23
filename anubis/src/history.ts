@@ -4,7 +4,7 @@ import { readTextFileTail } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LastRun } from "./last-run.ts";
-import { capLastRunField, capLastRunList, formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun } from "./last-run.ts";
+import { capLastRunField, capLastRunList, coreArr, coreLen, formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun, snapshotLastRun } from "./last-run.ts";
 import { BRAND } from "../../ra/src/brand.ts";
 
 const MAX = 20;
@@ -52,7 +52,9 @@ function loadHistoryRaw(): LastRun[] {
 }
 
 export function loadHistory(limit = 10): LastRun[] {
-  return loadHistoryRaw().slice(-limit).reverse();
+  const n = typeof limit === "number" && Number.isFinite(limit)
+    ? Math.min(1000, Math.max(0, Math.floor(limit))) : 10;
+  return n === 0 ? [] : loadHistoryRaw().slice(-n).reverse();
 }
 
 /** History render bounds (W1-m residual, 2026-12-22; PROVISIONAL):
@@ -62,9 +64,10 @@ export function loadHistory(limit = 10): LastRun[] {
 export const HISTORY_RENDER_RUNS_MAX = 100;
 
 export function formatHistory(runs: LastRun[]): string {
-  const list = (Array.isArray(runs) ? runs : []).filter(
-    (r) => !!r && typeof r === "object",
-  ) as LastRun[];
+  const total = coreLen(runs);
+  const list = coreArr(runs, HISTORY_RENDER_RUNS_MAX)
+    .map((r) => snapshotLastRun(r))
+    .filter((r): r is LastRun => !!r);
   if (list.length === 0) return `No ${BRAND.proseName} full-dev history yet.`;
   const latest = list[0]!;
   const head = [
@@ -92,8 +95,8 @@ export function formatHistory(runs: LastRun[]): string {
       return `${i + 1}. ${when}${ms}${hosts}${intent}${lane} ${capLastRunList(r.stages, "→", 25, 256)} → ${files}\n   ${taskShown}`;
     })
     .join("\n");
-  const omitted = list.length > HISTORY_RENDER_RUNS_MAX
-    ? `\n… [+${list.length - HISTORY_RENDER_RUNS_MAX} more runs omitted in history render]`
+  const omitted = total > HISTORY_RENDER_RUNS_MAX
+    ? `\n… [+${total - HISTORY_RENDER_RUNS_MAX} more runs omitted in history render]`
     : "";
   return [...head, body + omitted].join("\n");
 }

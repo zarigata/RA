@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { roleDisplayName } from "./ui.ts";
 import { BRAND } from "../../ra/src/brand.ts";
+import { safeGet } from "./truncate.ts";
 
 export interface StageTiming {
   stage: string;
@@ -47,8 +48,29 @@ export function saveLastRun(run: Omit<LastRun, "at">): LastRun {
   return full;
 }
 
-const isStringArray = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.every((x) => typeof x === "string");
+/* W1-m core bounds (2026-12-23; PROVISIONAL deny/default): the
+ * last-run/history delegate cores read run/entry fields directly,
+ * so throwing getters and proxy arrays crashed every formatter,
+ * isLastRunShape and normalizeLastRun raw (proven live); cap
+ * helpers accepted NaN/negative/Infinity maxima (unbounded or
+ * "[+NaN more]"), loadHistory(-1) returned nearly all runs.
+ * Runs snapshot once via safeGet (unreadable = absent), scans cap
+ * at 4096 with exact length totals, normal renders identical. */
+const CORE_SCAN_MAX = 4096;
+export function coreArr(v: unknown, cap = CORE_SCAN_MAX): unknown[] {
+  try { return Array.isArray(v) ? v.slice(0, cap) : []; } catch { return []; }
+}
+export function coreLen(v: unknown): number {
+  try { return Array.isArray(v) ? v.length : 0; } catch { return 0; }
+}
+const isStringArray = (v: unknown): v is string[] => {
+  let isArr = false;
+  try { isArr = Array.isArray(v); } catch { return false; }
+  if (!isArr) return false;
+  const n = coreLen(v);
+  return n <= 100_000 && coreArr(v, 100_000).length === n &&
+    coreArr(v, 100_000).every((x) => typeof x === "string");
+};
 
 /**
  * Shape-check a parsed last-run/history record (W2 sweep): a
@@ -58,46 +80,76 @@ const isStringArray = (v: unknown): v is string[] =>
  */
 export function isLastRunShape(v: unknown): v is LastRun {
   if (!v || typeof v !== "object" || Array.isArray(v)) return false;
-  const r = v as Record<string, unknown>;
+  const at = safeGet(v, "at");
   return (
-    typeof r.task === "string" &&
-    isStringArray(r.stages) &&
-    isStringArray(r.models) &&
-    isStringArray(r.filesWritten) &&
-    typeof r.at === "number" &&
-    Number.isFinite(r.at) &&
-    r.at > 0 &&
-    r.at < 4_102_444_800_000 // 2100-01-01: Date#toISOString-safe
+    typeof safeGet(v, "task") === "string" &&
+    isStringArray(safeGet(v, "stages")) &&
+    isStringArray(safeGet(v, "models")) &&
+    isStringArray(safeGet(v, "filesWritten")) &&
+    typeof at === "number" &&
+    Number.isFinite(at) &&
+    at > 0 &&
+    at < 4_102_444_800_000 // 2100-01-01: Date#toISOString-safe
   );
 }
 
 /** Drop malformed optional fields (timings/outputs/hosts/ms) from a shape-valid run. */
 export function normalizeLastRun(r: LastRun): LastRun {
-  const out: LastRun = { ...r };
-  if (out.timings !== undefined) {
-    out.timings = Array.isArray(out.timings)
-      ? out.timings.filter(
-          (t) =>
-            t && typeof t === "object" &&
-            typeof t.stage === "string" && typeof t.model === "string" && typeof t.host === "string" &&
-            typeof t.ms === "number" && Number.isFinite(t.ms),
-        )
-      : undefined;
+  let out: LastRun;
+  try { out = { ...(r as object) } as LastRun; } catch {
+    out = {} as LastRun;
+    for (const k of ["task", "stages", "models", "filesWritten", "at"] as const)
+      (out as Record<string, unknown>)[k] = safeGet(r, k);
   }
-  if (out.outputs !== undefined) {
-    out.outputs = Array.isArray(out.outputs)
-      ? out.outputs.filter(
-          (o) => o && typeof o === "object" && typeof o.stage === "string" && typeof o.model === "string" && typeof o.content === "string",
-        )
-      : undefined;
-  }
-  if (out.hosts !== undefined && !isStringArray(out.hosts)) out.hosts = undefined;
-  if (out.ms !== undefined && !(typeof out.ms === "number" && Number.isFinite(out.ms))) out.ms = undefined;
-  if (out.verification !== undefined) {
-    const v = out.verification as { ok?: unknown; lines?: unknown };
-    if (!v || typeof v !== "object" || typeof v.ok !== "boolean" || !isStringArray(v.lines)) out.verification = undefined;
+  const timings = safeGet(r, "timings");
+  out.timings = timings === undefined ? undefined : Array.isArray(timings)
+    ? coreArr(timings, 100_000).filter((t) => {
+        const ms = safeGet(t, "ms");
+        return !!t && typeof t === "object" &&
+          typeof safeGet(t, "stage") === "string" && typeof safeGet(t, "model") === "string" &&
+          typeof safeGet(t, "host") === "string" && typeof ms === "number" && Number.isFinite(ms);
+      }) as StageTiming[]
+    : undefined;
+  const outputs = safeGet(r, "outputs");
+  out.outputs = outputs === undefined ? undefined : Array.isArray(outputs)
+    ? coreArr(outputs, 100_000).filter((o) =>
+        !!o && typeof o === "object" && typeof safeGet(o, "stage") === "string" &&
+        typeof safeGet(o, "model") === "string" && typeof safeGet(o, "content") === "string",
+      ) as LastRun["outputs"]
+    : undefined;
+  const hosts = safeGet(r, "hosts");
+  out.hosts = hosts === undefined || isStringArray(hosts) ? hosts as string[] | undefined : undefined;
+  const ms = safeGet(r, "ms");
+  out.ms = typeof ms === "number" && Number.isFinite(ms) ? ms : undefined;
+  const verification = safeGet(r, "verification");
+  out.verification = verification !== undefined && verification && typeof verification === "object" &&
+    typeof safeGet(verification, "ok") === "boolean" && isStringArray(safeGet(verification, "lines"))
+    ? verification as LastRun["verification"] : undefined;
+  for (const k of ["status", "error", "intent", "cwd"] as const) {
+    const v = safeGet(r, k);
+    (out as Record<string, unknown>)[k] = typeof v === "string" ? v : undefined;
   }
   return out;
+}
+
+/** Plain snapshot of the fields formatters read; unreadable = absent. */
+export function snapshotLastRun(run: unknown): LastRun | null {
+  if (!run || typeof run !== "object") return null;
+  const timings = coreArr(safeGet(run, "timings"))
+    .filter((t) => !!t && typeof t === "object")
+    .map((t) => ({
+      stage: safeGet(t, "stage"), model: safeGet(t, "model"),
+      host: safeGet(t, "host"), ms: safeGet(t, "ms"),
+    })) as unknown as StageTiming[];
+  return {
+    status: safeGet(run, "status"), error: safeGet(run, "error"),
+    task: safeGet(run, "task"), stages: coreArr(safeGet(run, "stages")),
+    models: coreArr(safeGet(run, "models")),
+    filesWritten: coreArr(safeGet(run, "filesWritten")),
+    hosts: coreArr(safeGet(run, "hosts")), ms: safeGet(run, "ms"),
+    intent: safeGet(run, "intent"), cwd: safeGet(run, "cwd"),
+    timings, at: safeGet(run, "at"),
+  } as unknown as LastRun;
 }
 
 let lastRunWarned = false;
@@ -147,7 +199,11 @@ const renderArr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const renderMs = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
+const saneCap = (v: unknown, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : fallback;
+
 export function capLastRunField(v: unknown, max = LAST_RUN_RENDER_FIELD_MAX_CHARS): string {
+  max = saneCap(max, LAST_RUN_RENDER_FIELD_MAX_CHARS);
   const text = renderStr(v);
   if (text.length <= max) return text;
   if (/\[truncated in last-run render: \d+ chars total\]$/.test(text)) return text;
@@ -160,11 +216,13 @@ export function capLastRunList(
   maxItems = LAST_RUN_RENDER_ITEMS_MAX,
   maxField = LAST_RUN_RENDER_FIELD_MAX_CHARS,
 ): string {
-  const items = renderArr(v);
-  const shown = items.slice(0, maxItems).map((x) => capLastRunField(x, maxField));
+  maxItems = saneCap(maxItems, LAST_RUN_RENDER_ITEMS_MAX);
+  if (typeof sep !== "string") sep = ",";
+  const total = coreLen(v);
+  const shown = coreArr(v, maxItems).map((x) => capLastRunField(x, maxField));
   const joined = shown.join(sep);
-  if (items.length <= maxItems) return joined;
-  return `${joined}${joined ? sep : ""}… [+${items.length - maxItems} more omitted in last-run render]`;
+  if (total <= maxItems) return joined;
+  return `${joined}${joined ? sep : ""}… [+${total - maxItems} more omitted in last-run render]`;
 }
 
 function renderWhen(at: unknown): string {
@@ -179,29 +237,28 @@ function capTaskPreview(v: unknown, max: number): string {
 }
 
 const timingsOf = (run: LastRun | null): StageTiming[] =>
-  renderArr(run?.timings).filter(
-    (t): t is StageTiming => !!t && typeof t === "object",
-  ) as StageTiming[];
-const hostsOf = (run: LastRun | null): unknown[] => renderArr(run?.hosts);
+  (snapshotLastRun(run)?.timings ?? []) as StageTiming[];
+const hostsOf = (run: LastRun | null): unknown[] => snapshotLastRun(run)?.hosts ?? [];
 const elapsed = (run: LastRun | null): string | null => {
-  const ms = renderMs(run?.ms);
+  const ms = renderMs(safeGet(run, "ms"));
   return ms != null ? `elapsed: ${(ms / 1000).toFixed(1)}s` : null;
 };
 
-export function formatLastRun(run: LastRun | null): string {
-  if (!run || typeof run !== "object") return `No previous ${BRAND.proseName} full-dev run.`;
+export function formatLastRun(runIn: LastRun | null): string {
+  const run = snapshotLastRun(runIn);
+  if (!run) return `No previous ${BRAND.proseName} full-dev run.`;
   const hosts = hostsOf(run);
   const timings = timingsOf(run);
   return [
     `last: ${renderWhen(run.at)}`,
     `task: ${capTaskPreview(run.task, 80)}`,
-    `stages: ${capLastRunList(run.stages, " → ")}`,
-    `models: ${capLastRunList(run.models, ", ")}`,
-    hosts.length ? `hosts: ${capLastRunList(hosts, ", ")}` : null,
+    `stages: ${capLastRunList(safeGet(runIn, "stages"), " → ")}`,
+    `models: ${capLastRunList(safeGet(runIn, "models"), ", ")}`,
+    hosts.length ? `hosts: ${capLastRunList(safeGet(runIn, "hosts"), ", ")}` : null,
     run.intent ? `intent: ${capLastRunField(run.intent)}` : null,
     run.cwd ? `cwd: ${capLastRunField(run.cwd)}` : null,
     timings.length ? `timings: ${formatTimings(timings)}` : null,
-    `files: ${capLastRunList(run.filesWritten, ", ") || "(none)"}`,
+    `files: ${capLastRunList(safeGet(runIn, "filesWritten"), ", ") || "(none)"}`,
     elapsed(run),
   ]
     .filter(Boolean)
@@ -209,53 +266,58 @@ export function formatLastRun(run: LastRun | null): string {
 }
 
 export function formatTimings(timings: StageTiming[]): string {
-  const rows = renderArr(timings).filter((t) => !!t && typeof t === "object") as StageTiming[];
+  const total = coreLen(timings);
+  const rows = coreArr(timings).filter((t) => !!t && typeof t === "object")
+    .map((t) => ({ stage: safeGet(t, "stage"), model: safeGet(t, "model"), host: safeGet(t, "host"), ms: safeGet(t, "ms") })) as unknown as StageTiming[];
   const shown = rows.slice(0, LAST_RUN_RENDER_ITEMS_MAX).map((t) => {
     const ms = renderMs(t.ms) ?? 0;
     return `${capLastRunField(roleDisplayName(capLastRunField(t.stage)))}@${capLastRunField(t.host)}=${(ms / 1000).toFixed(1)}s`;
   });
-  if (rows.length > LAST_RUN_RENDER_ITEMS_MAX)
-    shown.push(`… [+${rows.length - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`);
+  if (total > LAST_RUN_RENDER_ITEMS_MAX)
+    shown.push(`… [+${total - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`);
   return shown.join(" → ");
 }
 
 /** Bash/TUI block for last-run stage timings */
-export function formatRaTimings(run: LastRun | null): string {
+export function formatRaTimings(runIn: LastRun | null): string {
+  const run = snapshotLastRun(runIn);
   const timings = timingsOf(run);
+  const totalTimings = coreLen(safeGet(runIn, "timings"));
   if (!timings.length) return `${BRAND.proseName} timings: no stage timings yet. Run a full-dev first.`;
   const lines = [
     `${BRAND.proseName} timings`,
-    formatTimings(timings),
+    formatTimings(safeGet(runIn, "timings") as StageTiming[]),
     ...timings.slice(0, LAST_RUN_RENDER_ITEMS_MAX).map(
       (t) => `  ${capLastRunField(roleDisplayName(capLastRunField(t.stage)))}: ${capLastRunField(t.model)} @${capLastRunField(t.host)} ${renderMs(t.ms) ?? 0}ms`,
     ),
-    ...(timings.length > LAST_RUN_RENDER_ITEMS_MAX
-      ? [`  … [+${timings.length - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`]
+    ...(totalTimings > LAST_RUN_RENDER_ITEMS_MAX
+      ? [`  … [+${totalTimings - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`]
       : []),
-    formatLaneLine(run!),
-    formatIntentLine(run),
-    formatPreferLine(run),
+    formatLaneLine(runIn!),
+    formatIntentLine(runIn),
+    formatPreferLine(runIn),
   ];
   return lines.join("\n");
 }
 
 /** One-line summary for bash gates */
 export function formatResultLine(run: LastRun): string {
-  const r = (run && typeof run === "object" ? run : {}) as LastRun;
+  const r = (snapshotLastRun(run) ?? {}) as LastRun;
   const ms = renderMs(r.ms);
   const hosts = hostsOf(r);
   const timings = timingsOf(r);
   const msPart = ms != null ? ` ms=${ms}` : "";
-  const hostsPart = hosts.length ? ` hosts=${capLastRunList(hosts, ",")}` : "";
+  const hostsPart = hosts.length ? ` hosts=${capLastRunList(safeGet(run, "hosts"), ",")}` : "";
   const intent = r.intent ? ` intent=${capLastRunField(r.intent)}` : "";
   const cwd = r.cwd ? ` cwd=${capLastRunField(r.cwd)}` : "";
-  const n = timings.length ? ` stages_n=${timings.length}` : "";
+  const tn = coreLen(safeGet(run, "timings")); const n = tn ? ` stages_n=${tn}` : "";
   const status = r.status ? capLastRunField(r.status, 128) : "unknown";
-  return `RA RESULT status=${status} stages=${capLastRunList(r.stages, "→")} models=${capLastRunList(r.models, ",")} files=${capLastRunList(r.filesWritten, ",") || "none"}${hostsPart}${msPart}${intent}${cwd}${n}`;
+  return `RA RESULT status=${status} stages=${capLastRunList(safeGet(run, "stages"), "→")} models=${capLastRunList(safeGet(run, "models"), ",")} files=${capLastRunList(safeGet(run, "filesWritten"), ",") || "none"}${hostsPart}${msPart}${intent}${cwd}${n}`;
 }
 
 /** Compact post–full-dev snapshot for bash greps */
-export function formatLaneLine(run: LastRun): string {
+export function formatLaneLine(runIn: LastRun): string {
+  const run = snapshotLastRun(runIn) as LastRun;
   const timings = timingsOf(run);
   const small = timings.find((t) => t.stage === "thoth");
   const big = timings.find((t) => t.stage === "ptah");
@@ -266,12 +328,14 @@ export function formatLaneLine(run: LastRun): string {
 
 /** Bash/TUI one-liner for last-run intent */
 export function formatIntentLine(run: LastRun | null): string {
-  if (!run?.intent) return "RA intent: no full-dev yet. Try ra demo or /quick.";
-  return `RA intent ${capLastRunField(run.intent)}`;
+  const intent = safeGet(run, "intent");
+  if (!intent) return "RA intent: no full-dev yet. Try ra demo or /quick.";
+  return `RA intent ${capLastRunField(intent)}`;
 }
 
 /** Prefer line from actual last-run hosts (falls back to policy defaults) */
-export function formatPreferLine(run: LastRun | null): string {
+export function formatPreferLine(runIn: LastRun | null): string {
+  const run = snapshotLastRun(runIn);
   const timings = timingsOf(run);
   const hosts = hostsOf(run);
   const small = timings.find((t) => t.stage === "thoth");
@@ -286,17 +350,18 @@ export function formatPreferLine(run: LastRun | null): string {
   return `RA prefer ${a} → ${b}`;
 }
 
-export function formatRaSummary(run: LastRun | null): string {
-  if (!run || typeof run !== "object") return `${BRAND.proseName} summary: no full-dev yet. Try ra demo or /quick.`;
+export function formatRaSummary(runIn: LastRun | null): string {
+  const run = snapshotLastRun(runIn);
+  if (!run) return `${BRAND.proseName} summary: no full-dev yet. Try ra demo or /quick.`;
   const timings = timingsOf(run);
   return [
     `${BRAND.proseName} summary`,
-    formatLastRun(run),
-    formatResultLine(run),
-    formatLaneLine(run),
-    timings.length ? `lane: ${formatTimings(timings)}` : null,
-    formatPreferLine(run),
-    elapsed(run),
+    formatLastRun(runIn),
+    formatResultLine(runIn!),
+    formatLaneLine(runIn!),
+    timings.length ? `lane: ${formatTimings(safeGet(runIn, "timings") as StageTiming[])}` : null,
+    formatPreferLine(runIn),
+    elapsed(runIn),
     "again: ra again --quick --verify",
   ]
     .filter(Boolean)
@@ -304,7 +369,8 @@ export function formatRaSummary(run: LastRun | null): string {
 }
 
 /** Print last artifact for bash/TUI `/show` */
-export function formatShow(run: LastRun | null, which = 0): string {
+export function formatShow(runIn: LastRun | null, which = 0): string {
+  const run = snapshotLastRun(runIn);
   const files = renderArr(run?.filesWritten).filter((f): f is string => typeof f === "string");
   if (!files.length) return `${BRAND.proseName} show: no files from last full-dev.`;
   const idx = Number.isInteger(which) && which >= 0 && which < files.length ? which : 0;
@@ -315,10 +381,10 @@ export function formatShow(run: LastRun | null, which = 0): string {
   const body = head.text;
   const preview = body.length > 4000 || head.truncated ? body.slice(0, 4000) + "\n…(truncated)" : body;
   const footer = [
-    formatLaneLine(run!),
-    formatIntentLine(run),
-    formatPreferLine(run),
-    elapsed(run),
+    formatLaneLine(runIn!),
+    formatIntentLine(runIn),
+    formatPreferLine(runIn),
+    elapsed(runIn),
   ]
     .filter(Boolean)
     .join("\n");
@@ -326,21 +392,23 @@ export function formatShow(run: LastRun | null, which = 0): string {
 }
 
 /** List last full-dev artifacts for bash/TUI `/files` */
-export function formatRaFiles(run: LastRun | null): string {
+export function formatRaFiles(runIn: LastRun | null): string {
+  const run = snapshotLastRun(runIn);
   const files = renderArr(run?.filesWritten);
+  const totalFiles = coreLen(safeGet(runIn, "filesWritten"));
   if (!files.length) {
     return `${BRAND.proseName} files: no files from last full-dev. Try ra demo or /quick.`;
   }
   return [
     `${BRAND.proseName} files`,
     ...files.slice(0, LAST_RUN_RENDER_ITEMS_MAX).map((f) => `  ${capLastRunField(f)}`),
-    ...(files.length > LAST_RUN_RENDER_ITEMS_MAX
-      ? [`  … [+${files.length - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`]
+    ...(totalFiles > LAST_RUN_RENDER_ITEMS_MAX
+      ? [`  … [+${totalFiles - LAST_RUN_RENDER_ITEMS_MAX} more omitted in last-run render]`]
       : []),
-    formatLaneLine(run!),
-    formatIntentLine(run),
-    formatPreferLine(run),
-    elapsed(run),
+    formatLaneLine(runIn!),
+    formatIntentLine(runIn),
+    formatPreferLine(runIn),
+    elapsed(runIn),
   ]
     .filter(Boolean)
     .join("\n");

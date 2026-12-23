@@ -6086,6 +6086,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: teams/board entries;
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m teams/board entry null/hostile
+    bounds (2026-12-23 loop 1716Z):** pre-fix
+    proven live at b0f14bd: ctor junk name/root
+    raw TypeError, empty root created board
+    relative to cwd, 5M mission / 1M agent /
+    junk task/model/layer stored whole,
+    completeCard null/getter and failCard/
+    postMail null raw-threw, finish junk status
+    stored, logMission 2M + newline forged a
+    log line, readMail NaN limit returned all
+    (negative limit returned all-but-5),
+    formatBoard null/null-card/getter threw,
+    listTeamBoards junk root presented empty
+    store, hostile in-cap board.json loaded
+    100k name / 1M mission / 5000 cards /
+    negative ms / 1e308 tokens+layer, list row
+    mission 1M chars. Fix (PROVISIONAL named
+    refusal / deny-to-default / caps mirroring
+    prior W1-m): junk name/root/path UsageError
+    never cwd-relative, mission 32Ki / task
+    8Ki / note 2Ki stored caps with marker, id
+    512, cards 4096 (new at cap refuses,
+    restart works), numbers finite >=0 clamped,
+    complete/fail/log/mail getter-safe, log
+    single-line, readMail limit junk->50 clamp
+    [0,1000] + entry caps, list rows capped,
+    scanMax invalid fails closed, formatBoard/
+    pendingCards null/getter/mutation-safe,
+    flush refuses by name before writing an
+    over-read-cap or unserialisable board.
+    Proof: +6 tests
+    ra/tests/teams-board-entry-bounds.test.ts
+    registered offline (540 files), negative
+    control pre-fix probe + suite failing;
+    scoped+neighbours+drift+brand 88/0 across
+    9 files, brand inventory regenerated;
+    measured proof
+    `docs/assets/w1m-teams-board-entry-
+    bounds.txt`. Full offline list NOT run
+    (hard clock) — no full green claimed.
+    Logic-only, no UI change, no screenshots.
+    Residual: team.ts runMoaTeam entry;
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

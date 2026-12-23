@@ -1,0 +1,47 @@
+W1-m teams/board.ts entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1716Z (logic-only, no UI change, no screenshots)
+No paid model runs; synthetic values only.
+
+Pre-fix probe (live, HEAD b0f14bd):
+  ctor name null/123, root 123   raw TypeError (path.join)
+  ctor root ""                  board created relative to cwd
+  begin 5M-char mission         stored whole; begin(null) stored null
+  addCard 1M agent/null task/   stored whole/junk (model 42, layer NaN)
+    model 42/layer NaN
+  completeCard null/getter      raw throw; failCard null raw TypeError
+  finish("evil")                junk status stored
+  logMission 2M + newline       logged whole, forged log line injected
+  postMail null text            raw TypeError; 1M-char from stored whole
+  readMail limit NaN            all 201 returned; limit -5 returned 196
+  formatBoard null/null-card/   raw TypeError / getter throw
+    getter
+  listTeamBoards root 123       [] (empty store presented as truth)
+  listTeamBoards scanMax NaN/   refusal naming NaN/Infinity cap
+    Infinity
+  hostile board.json (in cap)   name 100k, mission 1M, 5000 cards,
+                                ms -5, tokens/layer 1e308 all loaded;
+                                list row mission 1M chars
+
+Fix (PROVISIONAL named refusal / deny-to-default / caps):
+  junk name/root/path refuse UsageError (echo capped 80, never
+  cwd-relative); mission 32Ki, task 8Ki, note 2Ki stored caps with
+  named truncation marker, id fields 512, cards 4096 (new card at
+  cap refuses by name, restart still works); numbers finite >=0
+  clamped (ms 1y, tokens 1e12, layer 10000), negative/junk dropped;
+  complete/fail/log/mail getter-safe sanitised, log single-line
+  2Ki, mail from/to 512 text 4000; readMail limit junk->50 clamp
+  [0,1000], lines scanned last 10000, entry fields capped on read;
+  list rows capped (mission 2Ki), scanMax invalid fails closed
+  naming 0 cap, finite clamped to 4096; formatBoard/pendingCards
+  null/getter/mutation-safe; flush refuses by name before writing
+  a board over the 8MiB read cap or unserialisable state, file
+  left untouched. Normal valid behaviour identical (neighbours
+  green, incl. readdir-refusal NaN pin).
+
+Proof: +6 tests ra/tests/teams-board-entry-bounds.test.ts
+(registered offline, 540 files); negative control: pre-fix probe
+above + new suite failing pre-fix; scoped + neighbours + drift +
+brand 88/0 across 9 files (brand inventory regenerated).
+Full offline list NOT run (hard clock) — no full green claimed.
+Residual: team.ts runMoaTeam entry; CONFIG_FILE_MAX_BYTES
+director-gated.

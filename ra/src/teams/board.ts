@@ -62,7 +62,50 @@ export class TeamBoardsDirTooLargeError extends Error {
   }
 }
 
-const teamsRoot = (override?: string): string => override ?? join(homedir(), ".ra", "teams");
+/** PROVISIONAL entry bounds (W1-m teams/board, 2026-12-23):
+ *  identifier 512 / mission 32Ki / task 8Ki / note 2Ki / cards
+ *  4096 / mail limit 1000 mirror prior W1-m render+store caps.
+ *  Junk refuses by name or deny-to-default; never raw-throws,
+ *  never coerces junk into a path, never stores unbounded. */
+export const TEAM_BOARD_ID_MAX_CHARS = 512;
+export const TEAM_BOARD_MISSION_MAX_CHARS = 32_768;
+export const TEAM_BOARD_TASK_MAX_CHARS = 8_192;
+export const TEAM_BOARD_NOTE_MAX_CHARS = 2_048;
+export const TEAM_BOARD_CARDS_MAX = 4_096;
+export const TEAM_MAIL_LIMIT_MAX = 1_000;
+const TEAM_BOARD_MS_MAX = 31_536_000_000;
+const TEAM_BOARD_TOKENS_MAX = 1e12;
+const TEAM_BOARD_LAYER_MAX = 10_000;
+const TEAM_MAIL_LINES_MAX = 10_000;
+
+function capStored(text: string, cap: number, label: string): string {
+  if (text.length <= cap) return text;
+  return `${text.slice(0, cap)}\u2026 [${label} truncated in team board: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+function capId(v: unknown): string | undefined {
+  return typeof v === "string" && v ? v.slice(0, TEAM_BOARD_ID_MAX_CHARS) : undefined;
+}
+function capNum(v: unknown, max: number): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(v, max) : undefined;
+}
+function safeGet(o: unknown, key: string): unknown {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+}
+function safeText(v: unknown, fallback: string): string {
+  if (typeof v === "string") return v;
+  if (v == null) return fallback;
+  try { return String(v); } catch { return fallback; }
+}
+function validRoot(override?: string): string {
+  if (override === undefined) return join(homedir(), ".ra", "teams");
+  if (typeof override !== "string" || !override) {
+    throw new UsageError("invalid teams root (fix: pass a non-empty directory path, or omit it for the default store)");
+  }
+  return override;
+}
+
+const teamsRoot = (override?: string): string => validRoot(override);
 
 const now = (): string => new Date().toISOString();
 
@@ -75,7 +118,9 @@ const BOARD_STATUSES = new Set(["active", "completed", "partial", "failed"]);
  * with a fresh board; malformed cards are dropped, not crashed on.
  */
 export function loadBoardData(path: string, name: string): TeamBoardData {
-  const fresh = (): TeamBoardData => ({ name, mission: "", status: "active", createdAt: now(), updatedAt: now(), cards: [] });
+  if (typeof path !== "string" || !path) throw new UsageError("invalid team board path (fix: pass a non-empty board.json path)");
+  const safeName = capId(name) ?? "team";
+  const fresh = (): TeamBoardData => ({ name: safeName, mission: "", status: "active", createdAt: now(), updatedAt: now(), cards: [] });
   // W1-m: stat-first cap. Oversize is NOT corruption — the board may
   // be valid resumable state, so refuse by name and leave the file
   // untouched (no rename, no fresh-board overwrite on next flush).
@@ -91,31 +136,37 @@ export function loadBoardData(path: string, name: string): TeamBoardData {
     const cards: BoardCard[] = [];
     if (Array.isArray(b.cards)) {
       for (const c of b.cards) {
+        if (cards.length >= TEAM_BOARD_CARDS_MAX) break;
         if (!c || typeof c !== "object") continue;
         const card = c as Record<string, unknown>;
-        if (typeof card.agent !== "string" || typeof card.task !== "string" || typeof card.status !== "string" || !CARD_STATUSES.has(card.status)) continue;
+        if (typeof card.agent !== "string" || !card.agent || typeof card.task !== "string" || typeof card.status !== "string" || !CARD_STATUSES.has(card.status)) continue;
+        const model = capId(card.model); const lane = capId(card.lane);
+        const ms = capNum(card.ms, TEAM_BOARD_MS_MAX);
+        const layer = capNum(card.layer, TEAM_BOARD_LAYER_MAX);
+        const tokensIn = capNum(card.tokensIn, TEAM_BOARD_TOKENS_MAX);
+        const tokensOut = capNum(card.tokensOut, TEAM_BOARD_TOKENS_MAX);
         cards.push({
-          agent: card.agent,
-          task: card.task,
+          agent: card.agent.slice(0, TEAM_BOARD_ID_MAX_CHARS),
+          task: capStored(card.task, TEAM_BOARD_TASK_MAX_CHARS, "task"),
           status: card.status as CardStatus,
-          updatedAt: typeof card.updatedAt === "string" ? card.updatedAt : now(),
-          ...(typeof card.model === "string" ? { model: card.model } : {}),
-          ...(typeof card.note === "string" ? { note: card.note } : {}),
-          ...(typeof card.ms === "number" && Number.isFinite(card.ms) ? { ms: card.ms } : {}),
-          ...(typeof card.layer === "number" && Number.isFinite(card.layer) ? { layer: card.layer } : {}),
-          ...(typeof card.tokensIn === "number" && Number.isFinite(card.tokensIn) ? { tokensIn: card.tokensIn } : {}),
-          ...(typeof card.tokensOut === "number" && Number.isFinite(card.tokensOut) ? { tokensOut: card.tokensOut } : {}),
+          updatedAt: capId(card.updatedAt) ?? now(),
+          ...(model ? { model } : {}),
+          ...(typeof card.note === "string" ? { note: capStored(card.note, TEAM_BOARD_NOTE_MAX_CHARS, "note") } : {}),
+          ...(ms !== undefined ? { ms } : {}),
+          ...(layer !== undefined ? { layer } : {}),
+          ...(tokensIn !== undefined ? { tokensIn } : {}),
+          ...(tokensOut !== undefined ? { tokensOut } : {}),
           ...(card.tokensEstimated === true ? { tokensEstimated: true } : {}),
-          ...(typeof card.lane === "string" ? { lane: card.lane } : {}),
+          ...(lane ? { lane } : {}),
         });
       }
     }
     return {
-      name: typeof b.name === "string" && b.name ? b.name : name,
-      mission: typeof b.mission === "string" ? b.mission : "",
+      name: capId(b.name) ?? safeName,
+      mission: typeof b.mission === "string" ? capStored(b.mission, TEAM_BOARD_MISSION_MAX_CHARS, "mission") : "",
       status: typeof b.status === "string" && BOARD_STATUSES.has(b.status) ? (b.status as TeamBoardData["status"]) : "active",
-      createdAt: typeof b.createdAt === "string" ? b.createdAt : now(),
-      updatedAt: typeof b.updatedAt === "string" ? b.updatedAt : now(),
+      createdAt: capId(b.createdAt) ?? now(),
+      updatedAt: capId(b.updatedAt) ?? now(),
       cards,
     };
   } catch (e) {
@@ -130,7 +181,7 @@ export class TeamBoard {
   private data: TeamBoardData;
 
   constructor(name: string, rootOverride?: string) {
-    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name)) throw new UsageError(`invalid team name '${name}' (fix: 1-64 chars, starting alphanumeric, then letters/digits/-/_)`);
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name)) throw new UsageError(`invalid team name '${safeText(name, "").slice(0, 80)}' (fix: 1-64 chars, starting alphanumeric, then letters/digits/-/_)`);
     this.dir = join(teamsRoot(rootOverride), name);
     const path = join(this.dir, "board.json");
     if (existsSync(path)) {
@@ -144,32 +195,53 @@ export class TeamBoard {
   get board(): Readonly<TeamBoardData> { return this.data; }
 
   private flush(): void {
-    mkdirSync(this.dir, { recursive: true });
     this.data.updatedAt = now();
+    let body: string;
+    try { body = JSON.stringify(this.data, null, 2); }
+    catch { throw new Error(`team board ${this.dir} could not be serialised (circular or hostile state) — left untouched`); }
+    // Never write a board the bounded loader would refuse to read back.
+    if (Buffer.byteLength(body) > TEAM_BOARD_MAX_BYTES) {
+      throw new Error(`team board ${this.dir} serialises over the ${TEAM_BOARD_MAX_BYTES}-byte read cap (too large) — left untouched; trim cards/notes, then retry`);
+    }
+    mkdirSync(this.dir, { recursive: true });
     const p = join(this.dir, "board.json");
     const tmp = `${p}.tmp.${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    writeFileSync(tmp, body);
     renameSync(tmp, p);
   }
 
   /** Start (or restart) a mission; keeps completed cards for resume. */
   begin(mission: string, note = ""): void {
-    this.data.mission = mission;
+    if (typeof mission !== "string") throw new UsageError("invalid mission (fix: pass the mission as text)");
+    this.data.mission = capStored(mission, TEAM_BOARD_MISSION_MAX_CHARS, "mission");
     this.data.status = "active";
-    this.logMission(`mission start: ${mission}${note ? ` · ${note}` : ""}`);
+    const safeNote = typeof note === "string" ? note.slice(0, TEAM_BOARD_NOTE_MAX_CHARS) : "";
+    this.logMission(`mission start: ${this.data.mission}${safeNote ? ` \u00b7 ${safeNote}` : ""}`);
     this.flush();
   }
 
   addCard(agent: string, task: string, model?: string, layer?: number): BoardCard {
-    const existing = this.data.cards.find((c) => c.agent === agent && c.status !== "completed");
+    const safeAgent = capId(agent);
+    if (!safeAgent) throw new UsageError("invalid card agent (fix: pass a non-empty agent id)");
+    const safeModel = capId(model);
+    const existing = this.data.cards.find((c) => !!c && typeof c === "object" && c.agent === safeAgent && c.status !== "completed");
     if (existing) {
       existing.status = "running";
-      existing.model = model ?? existing.model;
+      existing.model = safeModel ?? existing.model;
       existing.updatedAt = now();
       this.flush();
       return existing;
     }
-    const card: BoardCard = { agent, task, model, layer, status: "running", updatedAt: now() };
+    if (this.data.cards.length >= TEAM_BOARD_CARDS_MAX) {
+      throw new UsageError(`team board card cap reached (${TEAM_BOARD_CARDS_MAX} cards) — archive this board or start a new team`);
+    }
+    const card: BoardCard = {
+      agent: safeAgent,
+      task: typeof task === "string" ? capStored(task, TEAM_BOARD_TASK_MAX_CHARS, "task") : "",
+      ...(safeModel ? { model: safeModel } : {}),
+      ...(capNum(layer, TEAM_BOARD_LAYER_MAX) !== undefined ? { layer: capNum(layer, TEAM_BOARD_LAYER_MAX) } : {}),
+      status: "running", updatedAt: now(),
+    };
     this.data.cards.push(card);
     this.flush();
     return card;
@@ -179,13 +251,15 @@ export class TeamBoard {
     const card = this.latest(agent);
     if (!card) return;
     card.status = "completed";
-    card.model = result.model ?? card.model;
-    card.ms = result.ms ?? card.ms;
-    card.note = result.note ?? card.note;
-    card.tokensIn = result.tokensIn ?? card.tokensIn;
-    card.tokensOut = result.tokensOut ?? card.tokensOut;
-    card.tokensEstimated = result.tokensEstimated ?? card.tokensEstimated;
-    card.lane = result.lane ?? card.lane;
+    card.model = capId(safeGet(result, "model")) ?? card.model;
+    card.ms = capNum(safeGet(result, "ms"), TEAM_BOARD_MS_MAX) ?? card.ms;
+    const note = safeGet(result, "note");
+    if (typeof note === "string") card.note = capStored(note, TEAM_BOARD_NOTE_MAX_CHARS, "note");
+    card.tokensIn = capNum(safeGet(result, "tokensIn"), TEAM_BOARD_TOKENS_MAX) ?? card.tokensIn;
+    card.tokensOut = capNum(safeGet(result, "tokensOut"), TEAM_BOARD_TOKENS_MAX) ?? card.tokensOut;
+    const estimated = safeGet(result, "tokensEstimated");
+    if (typeof estimated === "boolean") card.tokensEstimated = estimated;
+    card.lane = capId(safeGet(result, "lane")) ?? card.lane;
     card.updatedAt = now();
     this.flush();
   }
@@ -194,29 +268,41 @@ export class TeamBoard {
     const card = this.latest(agent);
     if (!card) return;
     card.status = "failed";
-    card.note = error.slice(0, 300);
+    card.note = safeText(error, "unknown error").slice(0, 300);
     card.updatedAt = now();
     this.flush();
   }
 
   private latest(agent: string): BoardCard | undefined {
-    return [...this.data.cards].reverse().find((c) => c.agent === agent && c.status === "running");
+    const safeAgent = capId(agent);
+    if (!safeAgent) return undefined;
+    return [...this.data.cards].reverse().find((c) => !!c && typeof c === "object" && c.agent === safeAgent && c.status === "running");
   }
 
   finish(status: TeamBoardData["status"], note = ""): void {
+    if (typeof status !== "string" || !BOARD_STATUSES.has(status)) {
+      throw new UsageError(`invalid board status '${safeText(status, "").slice(0, 80)}' (fix: active, completed, partial, or failed)`);
+    }
     this.data.status = status;
-    this.logMission(`mission ${status}${note ? ` · ${note}` : ""}`);
+    const safeNote = typeof note === "string" ? note.slice(0, TEAM_BOARD_NOTE_MAX_CHARS) : "";
+    this.logMission(`mission ${status}${safeNote ? ` \u00b7 ${safeNote}` : ""}`);
     this.flush();
   }
 
   logMission(line: string): void {
     mkdirSync(this.dir, { recursive: true });
-    appendFileSync(join(this.dir, "mission.log"), `${now()} ${line}\n`);
+    const safeLine = safeText(line, "").replace(/[\r\n]+/g, " ").slice(0, TEAM_BOARD_NOTE_MAX_CHARS);
+    appendFileSync(join(this.dir, "mission.log"), `${now()} ${safeLine}\n`);
   }
 
   postMail(from: string, to: string, text: string): void {
     mkdirSync(this.dir, { recursive: true });
-    const msg: MailMessage = { ts: now(), from, to, text: text.slice(0, 4000) };
+    const msg: MailMessage = {
+      ts: now(),
+      from: capId(from) ?? "unknown",
+      to: capId(to) ?? "unknown",
+      text: typeof text === "string" ? text.slice(0, 4000) : "",
+    };
     appendFileSync(join(this.dir, "mailbox.jsonl"), `${JSON.stringify(msg)}\n`);
   }
 
@@ -226,22 +312,42 @@ export class TeamBoard {
     // the routing journal), never the whole history into memory.
     const tail = readTextFileTail(path, TEAM_MAILBOX_TAIL_BYTES);
     if (!tail.ok) return [];
-    const all = tail.text.split("\n").filter(Boolean)
-      .map((l) => { try { return JSON.parse(l) as MailMessage; } catch { return null; } })
-      .filter((m): m is MailMessage => !!m && typeof m.ts === "string" && typeof m.from === "string" && typeof m.to === "string" && typeof m.text === "string");
-    return (to ? all.filter((m) => m.to === to || m.to === "*") : all).slice(-limit);
+    const lines = tail.text.split("\n").filter(Boolean).slice(-TEAM_MAIL_LINES_MAX);
+    const all: MailMessage[] = [];
+    for (const l of lines) {
+      let m: unknown;
+      try { m = JSON.parse(l); } catch { continue; }
+      if (!m || typeof m !== "object") continue;
+      const rec = m as Record<string, unknown>;
+      if (typeof rec.ts !== "string" || typeof rec.from !== "string" || typeof rec.to !== "string" || typeof rec.text !== "string") continue;
+      all.push({
+        ts: rec.ts.slice(0, TEAM_BOARD_ID_MAX_CHARS),
+        from: rec.from.slice(0, TEAM_BOARD_ID_MAX_CHARS),
+        to: rec.to.slice(0, TEAM_BOARD_ID_MAX_CHARS),
+        text: rec.text.slice(0, 4000),
+      });
+    }
+    const safeLimit = typeof limit === "number" && Number.isFinite(limit)
+      ? Math.max(0, Math.min(TEAM_MAIL_LIMIT_MAX, Math.floor(limit))) : 50;
+    if (safeLimit === 0) return [];
+    const safeTo = typeof to === "string" && to ? to.slice(0, TEAM_BOARD_ID_MAX_CHARS) : undefined;
+    return (safeTo ? all.filter((m) => m.to === safeTo || m.to === "*") : all).slice(-safeLimit);
   }
 
   /** Cards worth re-running on resume. */
   pendingCards(): BoardCard[] {
-    return this.data.cards.filter((c) => c.status === "pending" || c.status === "failed" || c.status === "running");
+    return this.data.cards.filter((c) => !!c && typeof c === "object" && (c.status === "pending" || c.status === "failed" || c.status === "running"));
   }
 }
 
 export function listTeamBoards(rootOverride?: string, scanMax: number = TEAM_BOARDS_DIR_SCAN_MAX): Array<{ name: string; status: string; mission: string; cards: number; updatedAt: string }> {
   const root = teamsRoot(rootOverride);
   if (!existsSync(root)) return [];
-  return readDirEntriesOrRefuse(root, scanMax, () => new TeamBoardsDirTooLargeError(root, scanMax))
+  // Invalid cap fails closed (bounded-dir contract): NaN/Infinity/
+  // negative scan nothing and refuse by name, never unbounded.
+  const safeScanMax = typeof scanMax === "number" && Number.isFinite(scanMax)
+    ? Math.max(0, Math.min(TEAM_BOARDS_DIR_SCAN_MAX, Math.floor(scanMax))) : 0;
+  return readDirEntriesOrRefuse(root, safeScanMax, () => new TeamBoardsDirTooLargeError(root, safeScanMax))
     .filter((d) => d.isDirectory())
     .map((d) => {
       try {
@@ -249,11 +355,11 @@ export function listTeamBoards(rootOverride?: string, scanMax: number = TEAM_BOA
         if (!bounded.ok) throw new Error(bounded.reason);
         const b = bounded.value as TeamBoardData;
         return {
-          name: d.name,
-          status: typeof b.status === "string" ? b.status : "unknown",
-          mission: typeof b.mission === "string" ? b.mission : "",
+          name: d.name.slice(0, TEAM_BOARD_ID_MAX_CHARS),
+          status: capId(b.status) ?? "unknown",
+          mission: typeof b.mission === "string" ? capStored(b.mission, 2_048, "mission") : "",
           cards: Array.isArray(b.cards) ? b.cards.length : 0,
-          updatedAt: typeof b.updatedAt === "string" ? b.updatedAt : "",
+          updatedAt: capId(b.updatedAt) ?? "",
         };
       } catch {
         return { name: d.name, status: "unknown", mission: "", cards: 0, updatedAt: "" };
@@ -281,20 +387,28 @@ function boundBoardRenderCell(text: string, cap: number, label: string): string 
 /** Pure renderer for /board, `ra team status`, and the TUI overlay. */
 export function formatBoard(board: TeamBoardData, mailCount = 0): string {
   const icon: Record<CardStatus, string> = { pending: "·", running: "◐", completed: "✓", failed: "✗", cancelled: "–" };
-  const cards = Array.isArray(board.cards) ? board.cards : [];
+  const rawCards = safeGet(board, "cards");
+  const cards = (Array.isArray(rawCards) ? rawCards : []) as BoardCard[];
+  const name = safeGet(board, "name"); const status = safeGet(board, "status");
+  const mission = safeGet(board, "mission"); const updatedAt = safeGet(board, "updatedAt");
+  const safeMail = typeof mailCount === "number" && Number.isFinite(mailCount) && mailCount > 0 ? Math.floor(mailCount) : 0;
   const lines = [
-    `BOARD ${boundBoardRenderCell(board.name, BOARD_RENDER_ID_MAX_CHARS, "name")} · ${boundBoardRenderCell(board.status, BOARD_RENDER_ID_MAX_CHARS, "status")} · ${cards.length} cards${mailCount ? ` · ${mailCount} mail` : ""}`,
-    board.mission ? `mission: ${boundBoardRenderCell(board.mission, BOARD_RENDER_MISSION_MAX_CHARS, "mission")}` : "",
+    `BOARD ${boundBoardRenderCell(name as string, BOARD_RENDER_ID_MAX_CHARS, "name")} · ${boundBoardRenderCell(status as string, BOARD_RENDER_ID_MAX_CHARS, "status")} · ${cards.length} cards${safeMail ? ` · ${safeMail} mail` : ""}`,
+    typeof mission === "string" && mission ? `mission: ${boundBoardRenderCell(mission, BOARD_RENDER_MISSION_MAX_CHARS, "mission")}` : "",
     "",
   ];
   const shown = cards.slice(0, BOARD_RENDER_ROWS_MAX);
-  for (const c of shown) {
-    const meta = [c.layer ? `L${c.layer}` : "", c.model ? boundBoardRenderCell(c.model, BOARD_RENDER_ID_MAX_CHARS, "model") : "", c.ms && Number.isFinite(c.ms) ? `${(c.ms / 1000).toFixed(1)}s` : ""].filter(Boolean).join(" · ");
-    lines.push(`  ${icon[c.status] ?? "·"} ${boundBoardRenderCell(c.agent, BOARD_RENDER_ID_MAX_CHARS, "agent")}${meta ? ` [${meta}]` : ""}`);
-    if (c.note && typeof c.note === "string") lines.push(`      ${c.note.split("\n")[0].slice(0, 100)}`);
+  for (const raw of shown) {
+    const c = (raw && typeof raw === "object" ? raw : {}) as BoardCard;
+    const layer = capNum(safeGet(c, "layer"), TEAM_BOARD_LAYER_MAX);
+    const model = safeGet(c, "model"); const ms = safeGet(c, "ms");
+    const agent = safeGet(c, "agent"); const cardStatus = safeGet(c, "status"); const note = safeGet(c, "note");
+    const meta = [layer ? `L${layer}` : "", typeof model === "string" && model ? boundBoardRenderCell(model, BOARD_RENDER_ID_MAX_CHARS, "model") : "", typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? `${(Math.min(ms, TEAM_BOARD_MS_MAX) / 1000).toFixed(1)}s` : ""].filter(Boolean).join(" · ");
+    lines.push(`  ${icon[cardStatus as CardStatus] ?? "·"} ${boundBoardRenderCell(agent as string, BOARD_RENDER_ID_MAX_CHARS, "agent")}${meta ? ` [${meta}]` : ""}`);
+    if (typeof note === "string" && note) lines.push(`      ${note.split("\n")[0].slice(0, 100)}`);
   }
   if (!cards.length) lines.push("  (no cards)");
   if (cards.length > shown.length) lines.push(`  Showing ${shown.length} of ${cards.length} cards (${cards.length - shown.length} more omitted in board render: exceeds the ${BOARD_RENDER_ROWS_MAX}-row cap).`);
-  lines.push("", `updated ${boundBoardRenderCell(board.updatedAt, BOARD_RENDER_ID_MAX_CHARS, "updatedAt")}`);
+  lines.push("", `updated ${boundBoardRenderCell(updatedAt as string, BOARD_RENDER_ID_MAX_CHARS, "updatedAt")}`);
   return lines.filter((l) => l !== undefined).join("\n");
 }

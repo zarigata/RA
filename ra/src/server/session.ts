@@ -7,6 +7,7 @@ import { BRAND } from "../brand.ts";
 import { sanitizeModelAttribution } from "../model-attribution.ts";
 import { sanitizeToolCalls } from "../run-events.ts";
 import { readJsonFileBounded, readTextFileBounded, saneEpochMs } from "./bounded-json.ts";
+import { safeGet } from "../../../anubis/src/truncate.ts";
 import { scanDirBounded } from "./bounded-dir.ts";
 
 export { sanitizeToolCalls, SESSION_TOOL_CALLS_MAX, SESSION_TOOL_OBSERVATION_MAX, SESSION_TOOL_FILES_MAX } from "../run-events.ts";
@@ -32,12 +33,8 @@ export interface SessionToolCall {
 }
 
 function copyMessage(m: Message): Message {
-  return {
-    ...m,
-    ...(m.toolCalls?.length
-      ? { toolCalls: m.toolCalls.map((t) => ({ ...t, ...(t.files ? { files: [...t.files] } : {}) })) }
-      : {}),
-  };
+  const snap = snapshotMessage(m);
+  return snap ?? { role: "system", content: "", ts: 0 };
 }
 
 export interface Message {
@@ -95,6 +92,55 @@ export interface Session {
 
 const ROLES = new Set(["user", "assistant", "system"]);
 
+/** Core hostile-shape bounds (W1-m residual, 2026-12-23;
+ *  PROVISIONAL deny/default): session/replay delegate cores read
+ *  fields directly, so throwing getters/proxy arrays crashed
+ *  normalize/paginate/preview/summarize/fork/reattach/export raw,
+ *  exportSession threw RangeError on NaN created, a huge id made a
+ *  100k-char filename, normalize kept 100k+ messages unbounded
+ *  (all proven live). Unreadable fields read as absent, invalid
+ *  entries are dropped, scans are capped; normal sessions render/
+ *  persist byte-identically. */
+export const SESSION_CORE_SCAN_MAX = 4096;
+export const SESSION_CORE_MESSAGES_MAX = 100_000;
+function coreArr(v: unknown, cap = SESSION_CORE_SCAN_MAX): unknown[] {
+  try { return Array.isArray(v) ? v.slice(0, cap) : []; } catch { return []; }
+}
+function coreLen(v: unknown): number {
+  try {
+    const n = Array.isArray(v) ? v.length : 0;
+    return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch { return 0; }
+}
+function coreStr(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : fallback;
+}
+function coreText(v: unknown): string {
+  try { return String(v); } catch { return typeof v; }
+}
+/** Plain-copy one message via safeGet; null = invalid/hostile entry. */
+export function snapshotMessage(m: unknown): Message | null {
+  if (!m || typeof m !== "object") return null;
+  const role = safeGet(m, "role");
+  const content = safeGet(m, "content");
+  if (typeof content !== "string" || typeof role !== "string" || !ROLES.has(role)) return null;
+  const model = sanitizeModelAttribution(safeGet(m, "model"));
+  const toolCalls = sanitizeToolCalls(safeGet(m, "toolCalls"));
+  return {
+    role: role as Message["role"], content, ts: saneEpochMs(safeGet(m, "ts")) ?? 0,
+    ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}),
+  };
+}
+/** Snapshot a message list (invalid entries dropped, scan capped). */
+export function snapshotSessionMessages(v: unknown, cap = SESSION_CORE_MESSAGES_MAX): Message[] {
+  const out: Message[] = [];
+  for (const m of coreArr(v, cap)) {
+    const snap = snapshotMessage(m);
+    if (snap) out.push(snap);
+  }
+  return out;
+}
+
 /**
  * Normalize a parsed session file into a safe Session, or null when
  * the shape is unusable. A truncated/hand-mangled session file must
@@ -102,74 +148,57 @@ const ROLES = new Set(["user", "assistant", "system"]);
  */
 export function normalizeSession(raw: unknown, fallbackCwd: string): Session | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const s = raw as Record<string, unknown>;
-  const cwd = typeof s.cwd === "string" && s.cwd ? s.cwd : fallbackCwd;
-  const messages: Message[] = [];
-  if (Array.isArray(s.messages)) {
-    for (const m of s.messages) {
-      if (!m || typeof m !== "object") continue;
-      const mm = m as Record<string, unknown>;
-      if (typeof mm.content !== "string" || typeof mm.role !== "string" || !ROLES.has(mm.role)) continue;
-      const model = sanitizeModelAttribution(mm.model);
-      const toolCalls = sanitizeToolCalls(mm.toolCalls);
-      messages.push({
-        role: mm.role as Message["role"],
-        content: mm.content,
-        ts: saneEpochMs(mm.ts) ?? 0,
-        ...(model ? { model } : {}),
-        ...(toolCalls.length ? { toolCalls } : {}),
-      });
-    }
-  }
-  const created = saneEpochMs(s.created) || Date.now();
+  const cwdRaw = safeGet(raw, "cwd");
+  const cwd = typeof cwdRaw === "string" && cwdRaw ? cwdRaw : coreStr(fallbackCwd);
+  const messages = snapshotSessionMessages(safeGet(raw, "messages"));
+  const created = saneEpochMs(safeGet(raw, "created")) || Date.now();
   const checkpoints: SessionCheckpointMark[] = [];
-  if (Array.isArray(s.checkpoints)) {
-    for (const c of s.checkpoints) {
-      if (!c || typeof c !== "object") continue;
-      const cc = c as Record<string, unknown>;
-      if (typeof cc.checkpointId !== "string" || typeof cc.messageIndex !== "number") continue;
-      checkpoints.push({
-        checkpointId: cc.checkpointId,
-        messageIndex: cc.messageIndex,
-        ts: saneEpochMs(cc.ts) ?? 0,
-        ...(typeof cc.label === "string" ? { label: cc.label } : {}),
-      });
-    }
+  for (const c of coreArr(safeGet(raw, "checkpoints"))) {
+    if (!c || typeof c !== "object") continue;
+    const checkpointId = safeGet(c, "checkpointId");
+    const messageIndex = safeGet(c, "messageIndex");
+    if (typeof checkpointId !== "string" || typeof messageIndex !== "number" || !Number.isFinite(messageIndex)) continue;
+    const label = safeGet(c, "label");
+    checkpoints.push({
+      checkpointId, messageIndex, ts: saneEpochMs(safeGet(c, "ts")) ?? 0,
+      ...(typeof label === "string" ? { label } : {}),
+    });
   }
   const redoStack: SessionRedoEntry[] = [];
-  if (Array.isArray(s.redoStack)) {
-    for (const r of s.redoStack) {
-      if (!r || typeof r !== "object") continue;
-      const rr = r as Record<string, unknown>;
-      if (typeof rr.checkpointId !== "string" || !Array.isArray(rr.messages)) continue;
-      const msgs: Message[] = [];
-      for (const m of rr.messages) {
-        if (!m || typeof m !== "object") continue;
-        const mm = m as Record<string, unknown>;
-        if (typeof mm.content === "string" && typeof mm.role === "string" && ROLES.has(mm.role)) {
-          const model = sanitizeModelAttribution(mm.model);
-          const toolCalls = sanitizeToolCalls(mm.toolCalls);
-          msgs.push({ role: mm.role as Message["role"], content: mm.content, ts: saneEpochMs(mm.ts) ?? 0, ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}) });
-        }
-      }
-      redoStack.push({ messages: msgs, checkpointId: rr.checkpointId, ts: saneEpochMs(rr.ts) ?? 0 });
-    }
+  for (const r of coreArr(safeGet(raw, "redoStack"), 1024)) {
+    if (!r || typeof r !== "object") continue;
+    const checkpointId = safeGet(r, "checkpointId");
+    const rawMsgs = safeGet(r, "messages");
+    if (typeof checkpointId !== "string" || !Array.isArray(rawMsgs)) continue;
+    redoStack.push({
+      messages: snapshotSessionMessages(rawMsgs, SESSION_CORE_SCAN_MAX),
+      checkpointId, ts: saneEpochMs(safeGet(r, "ts")) ?? 0,
+    });
   }
-  const inProgress = s.inProgress && typeof s.inProgress === "object" && typeof (s.inProgress as Record<string, unknown>).task === "string"
-    ? { task: (s.inProgress as Record<string, unknown>).task as string, ts: saneEpochMs((s.inProgress as Record<string, unknown>).ts) ?? 0 }
+  const ip = safeGet(raw, "inProgress");
+  const ipTask = ip && typeof ip === "object" ? safeGet(ip, "task") : undefined;
+  const inProgress = typeof ipTask === "string"
+    ? { task: ipTask, ts: saneEpochMs(safeGet(ip, "ts")) ?? 0 }
     : undefined;
+  const idRaw = safeGet(raw, "id");
+  const modelOverride = safeGet(raw, "modelOverride");
+  const parentId = safeGet(raw, "parentId");
+  const effort = safeGet(raw, "effort");
+  const permissionMode = safeGet(raw, "permissionMode");
+  const editReview = safeGet(raw, "editReview");
+  const updated = saneEpochMs(safeGet(raw, "updated"));
   return {
-    id: typeof s.id === "string" && s.id ? s.id : cwd,
+    id: typeof idRaw === "string" && idRaw ? idRaw : cwd,
     cwd,
     messages,
-    simpleMode: s.simpleMode === true,
-    ...(typeof s.modelOverride === "string" ? { modelOverride: s.modelOverride } : {}),
+    simpleMode: safeGet(raw, "simpleMode") === true,
+    ...(typeof modelOverride === "string" ? { modelOverride } : {}),
     created,
-    ...(saneEpochMs(s.updated) !== undefined ? { updated: saneEpochMs(s.updated)! } : {}),
-    ...(typeof s.parentId === "string" ? { parentId: s.parentId } : {}),
-    ...(s.effort === "low" || s.effort === "standard" || s.effort === "high" ? { effort: s.effort } : {}),
-    ...(s.permissionMode === "ask" || s.permissionMode === "auto" || s.permissionMode === "read-only" || s.permissionMode === "plan" ? { permissionMode: s.permissionMode } : {}),
-    ...(s.editReview === "review" || s.editReview === "auto" ? { editReview: s.editReview } : {}),
+    ...(updated !== undefined ? { updated } : {}),
+    ...(typeof parentId === "string" ? { parentId } : {}),
+    ...(effort === "low" || effort === "standard" || effort === "high" ? { effort } : {}),
+    ...(permissionMode === "ask" || permissionMode === "auto" || permissionMode === "read-only" || permissionMode === "plan" ? { permissionMode } : {}),
+    ...(editReview === "review" || editReview === "auto" ? { editReview } : {}),
     ...(checkpoints.length ? { checkpoints } : {}),
     ...(redoStack.length ? { redoStack } : {}),
     ...(inProgress ? { inProgress } : {}),
@@ -191,8 +220,17 @@ export function newSessionId(): string {
  * one project never overwrite each other.
  */
 export function sessionFileFor(session: Pick<Session, "id" | "cwd">): string {
-  if (session.id === session.cwd) return sessionPath(session.cwd);
-  const safe = session.id.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const id = coreStr(safeGet(session, "id"));
+  const cwd = coreStr(safeGet(session, "cwd"));
+  if (id === cwd) return sessionPath(cwd);
+  let safe = id.replace(/[^a-zA-Z0-9._-]/g, "_") || "session";
+  if (safe.length > 200) {
+    // Bound the filename (hostile 100k-char id proven live) while
+    // keeping distinct long ids distinct via a stable hash suffix.
+    let h = 0;
+    for (let i = 0; i < safe.length; i++) h = (Math.imul(h, 31) + safe.charCodeAt(i)) >>> 0;
+    safe = `${safe.slice(0, 180)}-${h.toString(16).padStart(8, "0")}`;
+  }
   return join(RA_GLOBAL, "sessions", `${safe}.json`);
 }
 
@@ -259,10 +297,16 @@ export function saveSession(session: Session): void {
 }
 
 export function appendMessage(session: Session, role: Message["role"], content: string, opts?: { model?: string; toolCalls?: SessionToolCall[] }): void {
-  const model = sanitizeModelAttribution(opts?.model);
-  const toolCalls = sanitizeToolCalls(opts?.toolCalls);
-  session.messages.push({ role, content, ts: Date.now(), ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}) });
-  if (session.messages.length > 200) session.messages = session.messages.slice(-200);
+  if (!session || typeof session !== "object") return;
+  const model = sanitizeModelAttribution(safeGet(opts, "model"));
+  const toolCalls = sanitizeToolCalls(safeGet(opts, "toolCalls"));
+  const msgs = snapshotSessionMessages(safeGet(session, "messages"), SESSION_CORE_SCAN_MAX);
+  msgs.push({
+    role: typeof role === "string" && ROLES.has(role) ? role : "user",
+    content: coreStr(content), ts: Date.now(),
+    ...(model ? { model } : {}), ...(toolCalls.length ? { toolCalls } : {}),
+  });
+  try { session.messages = msgs.length > 200 ? msgs.slice(-200) : msgs; } catch { return; }
   saveSession(session);
 }
 
@@ -343,20 +387,26 @@ export interface SessionPage<T> {
 
 /** Cut one page from an already-ordered list; refuses hostile windows. */
 export function paginateSessions<T>(all: readonly T[], req: SessionPageRequest = {}): SessionPage<T> {
-  const offset = req.offset ?? 0;
-  if (!Number.isInteger(offset) || offset < 0 || offset > SESSION_PAGE_OFFSET_MAX) {
-    throw new RangeError(`session page offset must be an integer 0..${SESSION_PAGE_OFFSET_MAX} (got ${String(req.offset)})`);
+  const offsetRaw = safeGet(req, "offset");
+  const limitRaw = safeGet(req, "limit");
+  const offset = offsetRaw ?? 0;
+  if (!Number.isInteger(offset) || (offset as number) < 0 || (offset as number) > SESSION_PAGE_OFFSET_MAX) {
+    throw new RangeError(`session page offset must be an integer 0..${SESSION_PAGE_OFFSET_MAX} (got ${coreText(offsetRaw)})`);
   }
-  if (req.limit !== undefined && (!Number.isInteger(req.limit) || req.limit < 1 || req.limit > SESSION_PAGE_LIMIT_MAX)) {
-    throw new RangeError(`session page limit must be an integer 1..${SESSION_PAGE_LIMIT_MAX} (got ${String(req.limit)})`);
+  if (limitRaw !== undefined && (!Number.isInteger(limitRaw) || (limitRaw as number) < 1 || (limitRaw as number) > SESSION_PAGE_LIMIT_MAX)) {
+    throw new RangeError(`session page limit must be an integer 1..${SESSION_PAGE_LIMIT_MAX} (got ${coreText(limitRaw)})`);
   }
-  const items = req.limit === undefined ? all.slice(offset) : all.slice(offset, offset + req.limit);
+  const total = coreLen(all);
+  let items: T[] = [];
+  try {
+    items = Array.isArray(all)
+      ? (limitRaw === undefined ? all.slice(offset as number) : all.slice(offset as number, (offset as number) + (limitRaw as number)))
+      : [];
+  } catch { items = []; }
   return {
-    items,
-    total: all.length,
-    offset,
-    limit: req.limit ?? null,
-    truncated: offset + items.length < all.length,
+    items, total, offset: offset as number,
+    limit: (limitRaw as number | undefined) ?? null,
+    truncated: (offset as number) + items.length < total,
   };
 }
 
@@ -365,7 +415,15 @@ export const SESSION_PREVIEW_CHARS = 120;
 
 /** Redacted one-line preview: first user message, else first message. */
 export function previewFromMessages(messages: Message[]): string {
-  const first = messages.find((m) => m.role === "user") ?? messages[0];
+  // Lazy scan: preview needs only the first user message — snapshotting
+  // every message made listSessions over a large store time out.
+  let first: Message | null = null;
+  for (const raw of coreArr(messages, SESSION_CORE_SCAN_MAX)) {
+    const snap = snapshotMessage(raw);
+    if (!snap) continue;
+    if (!first) first = snap;
+    if (snap.role === "user") { first = snap; break; }
+  }
   if (!first) return "";
   const flat = redact(first.content).text.replace(/\s+/g, " ").trim();
   if (flat.length <= SESSION_PREVIEW_CHARS) return flat;
@@ -394,16 +452,21 @@ export interface SessionSummary {
 }
 
 export function summarizeSession(s: Session): SessionSummary {
+  const created = safeGet(s, "created");
+  const updated = safeGet(s, "updated");
+  const modelOverride = safeGet(s, "modelOverride");
+  const parentId = safeGet(s, "parentId");
+  const messages = safeGet(s, "messages");
   return {
-    id: s.id,
-    cwd: s.cwd,
-    created: s.created,
-    updated: s.updated ?? null,
-    modelOverride: s.modelOverride ?? null,
-    parentId: s.parentId ?? null,
-    messageCount: s.messages.length,
-    checkpointCount: (s.checkpoints ?? []).length,
-    preview: previewFromMessages(s.messages),
+    id: coreStr(safeGet(s, "id")),
+    cwd: coreStr(safeGet(s, "cwd")),
+    created: typeof created === "number" && Number.isFinite(created) ? created : 0,
+    updated: typeof updated === "number" && Number.isFinite(updated) ? updated : null,
+    modelOverride: typeof modelOverride === "string" ? modelOverride : null,
+    parentId: typeof parentId === "string" ? parentId : null,
+    messageCount: coreLen(messages),
+    checkpointCount: coreLen(safeGet(s, "checkpoints")),
+    preview: previewFromMessages(messages as Message[]),
   };
 }
 
@@ -690,19 +753,35 @@ export function latestSession(): Session | null {
  * on — edits in the fork never touch the source.
  */
 export function forkSession(source: Session, atMessage?: number): Session {
-  const cut = atMessage === undefined ? source.messages.length : Math.max(0, Math.min(atMessage, source.messages.length));
+  const allMsgs = snapshotSessionMessages(safeGet(source, "messages"));
+  const cut = typeof atMessage === "number" && Number.isFinite(atMessage)
+    ? Math.max(0, Math.min(Math.floor(atMessage), allMsgs.length))
+    : allMsgs.length;
+  const modelOverride = safeGet(source, "modelOverride");
+  const effort = safeGet(source, "effort");
+  const permissionMode = safeGet(source, "permissionMode");
+  const editReview = safeGet(source, "editReview");
+  const checkpoints: SessionCheckpointMark[] = [];
+  for (const c of coreArr(safeGet(source, "checkpoints"))) {
+    if (!c || typeof c !== "object") continue;
+    const checkpointId = safeGet(c, "checkpointId");
+    const messageIndex = safeGet(c, "messageIndex");
+    if (typeof checkpointId !== "string" || typeof messageIndex !== "number" || !Number.isFinite(messageIndex) || messageIndex > cut) continue;
+    const label = safeGet(c, "label");
+    checkpoints.push({ checkpointId, messageIndex, ts: saneEpochMs(safeGet(c, "ts")) ?? 0, ...(typeof label === "string" ? { label } : {}) });
+  }
   const fork: Session = {
     id: newSessionId(),
-    cwd: source.cwd,
-    messages: source.messages.slice(0, cut).map(copyMessage),
-    simpleMode: source.simpleMode,
-    ...(source.modelOverride ? { modelOverride: source.modelOverride } : {}),
-    ...(source.effort ? { effort: source.effort } : {}),
-    ...(source.permissionMode ? { permissionMode: source.permissionMode } : {}),
-    ...(source.editReview ? { editReview: source.editReview } : {}),
+    cwd: coreStr(safeGet(source, "cwd")),
+    messages: allMsgs.slice(0, cut),
+    simpleMode: safeGet(source, "simpleMode") === true,
+    ...(typeof modelOverride === "string" && modelOverride ? { modelOverride } : {}),
+    ...(effort === "low" || effort === "standard" || effort === "high" ? { effort } : {}),
+    ...(permissionMode === "ask" || permissionMode === "auto" || permissionMode === "read-only" || permissionMode === "plan" ? { permissionMode } : {}),
+    ...(editReview === "review" || editReview === "auto" ? { editReview } : {}),
     created: Date.now(),
-    parentId: source.id,
-    checkpoints: (source.checkpoints ?? []).filter((c) => c.messageIndex <= cut).map((c) => ({ ...c })),
+    parentId: coreStr(safeGet(source, "id")),
+    checkpoints,
   };
   saveSession(fork);
   return fork;
@@ -906,9 +985,12 @@ export function deleteSession(id: string, scanMax: number = SESSION_DIR_SCAN_MAX
 
 /** One-line reattach summary for a session with prior messages. */
 export function formatReattach(session: Session): string {
-  const count = session.messages.length;
+  const rawMsgs = safeGet(session, "messages");
+  const count = coreLen(rawMsgs);
   if (!count) return "Reattached to session (0 messages).";
-  const last = session.messages[count - 1]!;
+  let last: Message | null = null;
+  try { last = snapshotMessage((rawMsgs as unknown[])[count - 1]); } catch { last = null; }
+  if (!last) return `Reattached to session (${count} message${count === 1 ? "" : "s"}).`;
   const preview = last.content.slice(0, 120) + (last.content.length > 120 ? "…" : "");
   return `Reattached to session (${count} message${count === 1 ? "" : "s"}). Last: [${last.role}] ${preview}`;
 }
@@ -924,7 +1006,7 @@ export function formatSessions(
   sessions: Session[],
   page?: Pick<SessionPage<Session>, "total" | "offset" | "limit" | "truncated"> & { command: string },
 ): string {
-  return formatSessionSummaries(sessions.map(summarizeSession), page);
+  return formatSessionSummaries(coreArr(sessions, SESSION_CORE_MESSAGES_MAX).map((x) => summarizeSession(x as Session)), page);
 }
 
 /**
@@ -958,12 +1040,32 @@ export function formatSessionSummaries(
   sessions: SessionSummary[],
   page?: Pick<SessionPage<SessionSummary>, "total" | "offset" | "limit" | "truncated"> & { command: string },
 ): string {
-  const shown = sessions.slice(0, SESSION_RENDER_ROWS_MAX);
-  const omitted = sessions.length - shown.length;
+  const allRows = coreArr(sessions, SESSION_CORE_MESSAGES_MAX).map((raw) => {
+    const mc = safeGet(raw, "messageCount");
+    return {
+      id: coreStr(safeGet(raw, "id")), cwd: coreStr(safeGet(raw, "cwd")),
+      created: saneEpochMs(safeGet(raw, "created")) ?? 0,
+      updated: saneEpochMs(safeGet(raw, "updated")) ?? null,
+      messageCount: typeof mc === "number" && Number.isFinite(mc) && mc > 0 ? Math.floor(mc) : 0,
+    };
+  });
+  const totalRows = coreLen(sessions);
+  const pageTotal = safeGet(page, "total");
+  const pageOffset = safeGet(page, "offset");
+  const pageLimit = safeGet(page, "limit");
+  page = page && typeof page === "object" ? {
+    total: typeof pageTotal === "number" && Number.isFinite(pageTotal) && pageTotal > 0 ? Math.floor(pageTotal) : 0,
+    offset: typeof pageOffset === "number" && Number.isFinite(pageOffset) && pageOffset > 0 ? Math.floor(pageOffset) : 0,
+    limit: typeof pageLimit === "number" && Number.isFinite(pageLimit) ? pageLimit : null,
+    truncated: safeGet(page, "truncated") === true,
+    command: coreStr(safeGet(page, "command")),
+  } : undefined;
+  const shown = allRows.slice(0, SESSION_RENDER_ROWS_MAX);
+  const omitted = totalRows - shown.length;
   const footer = page && (page.truncated || page.offset > 0 || omitted > 0) && page.total > 0
     ? (() => {
         const limitPart = page.limit === null ? "" : ` --limit ${page.limit}`;
-        if (!sessions.length) {
+        if (!allRows.length) {
           return `\n  Showing 0 of ${page.total} sessions (offset ${page.offset} is past the end). Start over: ${page.command}${limitPart} --offset 0`;
         }
         const range = `${page.offset + 1}–${page.offset + shown.length} of ${page.total} sessions`;
@@ -972,9 +1074,9 @@ export function formatSessionSummaries(
           : `\n  Showing ${range}. Start over: ${page.command}${limitPart} --offset 0`;
       })()
     : omitted > 0
-      ? `\n  Showing ${shown.length} of ${sessions.length} sessions (${omitted} more omitted in session render: exceeds the ${SESSION_RENDER_ROWS_MAX}-row cap; page with ra sessions --limit/--offset).`
+      ? `\n  Showing ${shown.length} of ${totalRows} sessions (${omitted} more omitted in session render: exceeds the ${SESSION_RENDER_ROWS_MAX}-row cap; page with ra sessions --limit/--offset).`
       : "";
-  if (!sessions.length) {
+  if (!allRows.length) {
     return page && page.total > 0
       ? `${BRAND.proseName} sessions\n(no sessions in this window)${footer}`
       : `${BRAND.proseName} sessions\n(no sessions)`;
@@ -993,15 +1095,21 @@ export function formatSessionSummaries(
  * (vibeguard) so the transcript is safe to share.
  */
 export function exportSession(session: Session): string {
+  const rawMsgs = safeGet(session, "messages");
+  const total = coreLen(rawMsgs);
+  const msgs = snapshotSessionMessages(rawMsgs);
   const lines: string[] = [
     `# ${BRAND.proseName} Session Transcript`,
     "",
-    `- **cwd:** \`${session.cwd}\``,
-    `- **created:** ${new Date(session.created ?? 0).toISOString()}`,
-    `- **messages:** ${session.messages.length}`,
+    `- **cwd:** \`${coreStr(safeGet(session, "cwd"))}\``,
+    `- **created:** ${new Date(saneEpochMs(safeGet(session, "created")) ?? 0).toISOString()}`,
+    `- **messages:** ${total}`,
     "",
   ];
-  for (const m of session.messages) {
+  if (msgs.length < total) {
+    lines.push(`> [export shows ${msgs.length} of ${total} messages: invalid entries dropped or scan cap reached]`, "");
+  }
+  for (const m of msgs) {
     const safe = redact(m.content).text;
     lines.push(m.model ? `## ${m.role} (${m.model})` : `## ${m.role}`);
     lines.push("");

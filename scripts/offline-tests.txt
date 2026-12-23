@@ -511,3 +511,4 @@ ra/tests/agent-helper-core-bounds.test.ts
 ra/tests/ping-which-quota-profile-core-bounds.test.ts
 ra/tests/selfcheck-doctor-status-core-bounds.test.ts
 ra/tests/last-run-history-core-bounds.test.ts
+ra/tests/sessions-replay-core-bounds.test.ts

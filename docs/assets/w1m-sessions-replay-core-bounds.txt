@@ -1,0 +1,31 @@
+W1-m residual: sessions/replay delegate core null/hostile bounds
+Loop iteration 2026-12-23 0446Z, HEAD 25ea402 pre-fix. Measured probe
+(bun, hostile shapes) before/after:
+
+PRE-FIX (proven live):
+  replayTimeline/Transcript (null, getter messages/entry) THROW raw
+  replayUpTo(-2)                     sliced from end (nearly all)
+  findStep (non-function/throwing predicate) THROW raw
+  normalizeSession (getter cwd/entry, proxy messages) THROW raw
+  normalizeSession (150k messages)   kept unbounded
+  paginateSessions (null all/req, getter offset) THROW raw
+  previewFromMessages/summarizeSession (null, getters) THROW raw
+  formatReattach (null, getter last content) THROW raw
+  exportSession (created=NaN)        THROW RangeError Invalid Date
+  sessionFileFor (null, non-string id) THROW raw
+  sessionFileFor (100k-char id)      100,030-char filename
+
+POST-FIX:
+  all shapes above                   degrade absent/default, no throw
+  replay index negative/NaN/Infinity no steps (never from-the-end)
+  normalize messages                 scan cap 100,000 (PROVISIONAL)
+  sessionFileFor long id             <=200-char name, hash suffix
+  export header                      exact total, omission named
+  normal sessions/replay renders     byte-identical (neighbour suites)
+  note: preview scan kept lazy — snapshotting every message made
+  listSessions over the real store time out (caught, fixed in-slice)
+
+Fix (PROVISIONAL deny/default): snapshotMessage/snapshotSessionMessages
+via safeGet (truncate.ts) once per core, coreArr/coreLen scan caps,
+plain rebuilds in normalize/fork/append, sane dates in export/list.
+No visible surface changed, no screenshots.

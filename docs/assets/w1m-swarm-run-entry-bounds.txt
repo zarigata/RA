@@ -1,0 +1,43 @@
+W1-m swarm.ts startSwarm/runSwarm/validateTasks entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1816Z (logic-only, no UI change, no screenshots)
+No paid model runs; runAgent is a local stub in temp git repos.
+
+Pre-fix probe (live, HEAD 20eaab5):
+  null options / junk repo number         raw TypeError
+  getter options.repo                     raw getter throw (boom-getter)
+  5M-char repo                            ENAMETOOLONG raw fs error
+  5M-char task model / file path,
+    200k owned files                      accepted + stored whole
+  getter task entry                       raw getter throw
+  junk runAgent ("nope")                  failed only inside pool,
+                                          AFTER manifest + worktree
+                                          side effects
+  throwing onProgress                     task marked failed
+                                          (boom-progress), work lost
+  5M-char output + model                  stored whole in manifest
+  junk answer (null)                      raw TypeError as task error
+  5M-char agent error                     stored whole (5000007)
+  junk mergeBranch                        raw TypeError AFTER swarm ran
+  5M-char baseBranch                      E2BIG spawn failure
+  junk worktreeRoot (42)                  failed inside pool post-save
+
+Fix (PROVISIONAL named refusal / deny-to-default / caps mirroring
+prior W1-m): options read once getter-safe; repo/worktreeRoot
+paths <=4096, baseBranch <=512 no leading dash/whitespace,
+concurrency 1-16, runAgent/mergeBranch function-checked — all
+UsageError by name before any git/worktree side effect;
+validateTasks getter-safe, model <=512, owned files <=1024
+entries each <=4096, files copied not aliased; onProgress
+junk/throwing ignored; answer shape-checked (junk fails named,
+no commit), output capped 128Ki / model 512 / error redacted
+8Ki with named markers (at-cap byte-identical); changed files
+>4096 refuse named, worktree retained. Valid runs byte-identical
+(progress sequence, output, mergeBranch path pinned).
+
+Proof: +6 tests ra/tests/swarm-run-entry-bounds.test.ts
+registered offline (542 files); negative control pre-fix probe +
+suite 0 pass; scoped+neighbours 33/0 across 6 files,
+drift/brand 28/0 across 4 files, brand inventory regenerated.
+Full offline list NOT run (hard clock) — no full green claimed.
+Residual: createWorktree/removeWorktree + applySwarm entry
+audit; CONFIG_FILE_MAX_BYTES owner call (director-gated).

@@ -6173,6 +6173,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: swarm.ts startSwarm/runSwarm
     entry audit; CONFIG_FILE_MAX_BYTES owner
     call (director-gated).
+  - [x] **W1-m swarm.ts startSwarm/runSwarm/
+    validateTasks entry null/hostile bounds
+    (2026-12-23 loop 1816Z):** pre-fix proven
+    live at 20eaab5: null/junk options/repo
+    raw TypeError, getter options/task raw-
+    threw, 5M repo ENAMETOOLONG, 5M model/
+    file path + 200k owned files stored
+    whole, junk runAgent/worktreeRoot failed
+    only inside pool after manifest+worktree
+    side effects, throwing onProgress failed
+    the task, 5M output/model/error stored
+    whole, junk answer raw TypeError, junk
+    mergeBranch raw TypeError after the run,
+    5M baseBranch E2BIG. Fix (PROVISIONAL
+    named refusal / deny-to-default / caps
+    mirroring prior W1-m): options read once
+    getter-safe, paths <=4096, baseBranch
+    <=512 no leading dash, concurrency 1-16,
+    runAgent/mergeBranch function-checked,
+    all UsageError before any git work;
+    validateTasks getter-safe, model <=512,
+    owned files <=1024x4096 copied not
+    aliased; onProgress junk/throwing
+    ignored; answer shape-checked, output
+    128Ki/model 512/error 8Ki capped named
+    markers, changed files >4096 refuse
+    named. Proof: +6 tests
+    ra/tests/swarm-run-entry-bounds.test.ts
+    registered offline (542 files), negative
+    control pre-fix probe + suite 0 pass;
+    scoped+neighbours 33/0 across 6 files,
+    drift/brand 28/0 across 4 files, brand
+    inventory regenerated; measured proof
+    `docs/assets/w1m-swarm-run-entry-
+    bounds.txt`. Full offline list NOT run
+    (hard clock) — no full green claimed.
+    Logic-only, no UI change, no screenshots.
+    Residual: createWorktree/removeWorktree
+    + applySwarm entry audit;
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

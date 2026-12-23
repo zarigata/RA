@@ -9,6 +9,7 @@ import { settledPool, checkRun, runSignal } from "./execution.ts";
 import { redact } from "../../anubis/src/redact.ts";
 import { sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "./run-events.ts";
 import { BRAND } from "./brand.ts";
+import { UsageError } from "./exit-codes.ts";
 
 /** PROVISIONAL caps for swarm store/pointer reads (W1-m residual). */
 export const SWARM_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
@@ -55,6 +56,35 @@ export interface SwarmManifest {
   integrationBranch?: string;
   conflicts?: string[];
   error?: string;
+}
+/** PROVISIONAL entry bounds (W1-m swarm run, 2026-12-23): path
+ *  4096 / branch+model 512 / output 128Ki / error 8Ki mirror prior
+ *  W1-m caps; owned-files 1024 entries and changed-files 4096 keep
+ *  a manifest inside its 8MiB read cap. Junk refuses by name
+ *  before any git/worktree side effect, or deny-to-default
+ *  (progress); never raw-throws, never stores unbounded. */
+export const SWARM_PATH_MAX_CHARS = 4_096;
+export const SWARM_BRANCH_MAX_CHARS = 512;
+export const SWARM_MODEL_MAX_CHARS = 512;
+export const SWARM_OUTPUT_MAX_CHARS = 131_072;
+export const SWARM_ERROR_MAX_CHARS = 8_192;
+export const SWARM_OWNED_FILES_MAX = 1_024;
+export const SWARM_CHANGED_FILES_MAX = 4_096;
+const SWARM_THREW = Symbol("swarm-threw");
+function swarmRec(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function swarmGet(o: Record<string, unknown>, key: string): unknown {
+  try { return o[key]; } catch { return SWARM_THREW; }
+}
+function swarmCap(text: string, cap: number, label: string): string {
+  if (text.length <= cap) return text;
+  return `${text.slice(0, cap)}… [${label} truncated in swarm run: ${text.length} chars exceeds the ${cap}-char cap]`;
+}
+function swarmErrorText(reason: unknown): string {
+  let text: string;
+  try { text = String(reason); } catch { text = "unreadable error"; }
+  return swarmCap(redact(text).text, SWARM_ERROR_MAX_CHARS, "error");
 }
 export interface SwarmOptions {
   repo: string;
@@ -168,16 +198,36 @@ export function listSwarms(cwd: string, scanMax: number = SWARM_DIR_SCAN_MAX): S
   }).sort((a, b) => b.created - a.created);
 }
 export function validateTasks(value: unknown): SwarmTask[] {
-  if (!Array.isArray(value) || !value.length || value.length > 16) throw new Error("Swarm needs an array of 1–16 tasks");
+  if (!Array.isArray(value) || !value.length || value.length > 16) throw new UsageError("Swarm needs an array of 1–16 tasks");
   const ids = new Set<string>();
-  return value.map((task: SwarmTask) => {
-    if (!task || typeof task.id !== "string" || !validId(task.id) || ids.has(task.id)) throw new Error("Task IDs must be unique letters, numbers, underscores or hyphens (max 64)");
-    if (typeof task.prompt !== "string" || !task.prompt.trim() || task.prompt.length > 100_000) throw new Error(`Task ${task.id} needs a nonempty prompt (max 100000 characters)`);
-    if (task.model !== undefined && (typeof task.model !== "string" || !task.model.trim())) throw new Error(`Invalid model for ${task.id}`);
-    if (task.files !== undefined && (!Array.isArray(task.files) || !task.files.length || task.files.some(p => typeof p !== "string" || !p || isAbsolute(p) || p.split(/[\\/]/).some(x => x === ".." || x === ".git")))) throw new Error(`Invalid file ownership for ${task.id}`);
-    ids.add(task.id);
-    return { id: task.id, prompt: task.prompt, model: task.model, files: task.files };
-  });
+  const tasks: SwarmTask[] = [];
+  for (let i = 0; i < value.length; i++) {
+    let task: unknown;
+    try { task = value[i]; } catch { throw new UsageError("Swarm task entry is unreadable; run refused (fix: pass plain task objects)"); }
+    if (!swarmRec(task)) throw new UsageError("Task IDs must be unique letters, numbers, underscores or hyphens (max 64)");
+    const id = swarmGet(task, "id"), prompt = swarmGet(task, "prompt");
+    const model = swarmGet(task, "model"), files = swarmGet(task, "files");
+    if (id === SWARM_THREW || prompt === SWARM_THREW || model === SWARM_THREW || files === SWARM_THREW) {
+      throw new UsageError("Swarm task entry is unreadable; run refused (fix: pass plain task objects)");
+    }
+    if (typeof id !== "string" || !validId(id) || ids.has(id)) throw new UsageError("Task IDs must be unique letters, numbers, underscores or hyphens (max 64)");
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 100_000) throw new UsageError(`Task ${id} needs a nonempty prompt (max 100000 characters)`);
+    if (model !== undefined && (typeof model !== "string" || !model.trim() || model.length > SWARM_MODEL_MAX_CHARS)) throw new UsageError(`Invalid model for ${id}`);
+    let owned: string[] | undefined;
+    if (files !== undefined) {
+      if (!Array.isArray(files) || !files.length || files.length > SWARM_OWNED_FILES_MAX) throw new UsageError(`Invalid file ownership for ${id}`);
+      owned = [];
+      for (let j = 0; j < files.length; j++) {
+        let p: unknown;
+        try { p = files[j]; } catch { throw new UsageError(`Invalid file ownership for ${id}`); }
+        if (typeof p !== "string" || !p || p.length > SWARM_PATH_MAX_CHARS || isAbsolute(p) || p.split(/[\\/]/).some(x => x === ".." || x === ".git")) throw new UsageError(`Invalid file ownership for ${id}`);
+        owned.push(p);
+      }
+    }
+    ids.add(id);
+    tasks.push({ id, prompt, model: model as string | undefined, files: owned });
+  }
+  return tasks;
 }
 export function createWorktree(repo: string, branch: string, root: string, base = "HEAD"): string {
   const path = resolve(root, branch);
@@ -193,11 +243,37 @@ export function removeWorktree(repo: string, branch: string, path: string): void
 }
 
 export async function startSwarm(options: SwarmOptions, input: unknown): Promise<SwarmManifest> {
-  const tasks = validateTasks(input), repo = repository(options.repo);
+  const tasks = validateTasks(input);
+  if (!swarmRec(options)) throw new UsageError("Swarm needs an options object");
+  const optRepo = swarmGet(options, "repo"), optBase = swarmGet(options, "baseBranch");
+  const optRoot = swarmGet(options, "worktreeRoot"), optConcurrency = swarmGet(options, "concurrency");
+  const optRunAgent = swarmGet(options, "runAgent"), optProgress = swarmGet(options, "onProgress");
+  if ([optRepo, optBase, optRoot, optConcurrency, optRunAgent, optProgress].includes(SWARM_THREW)) {
+    throw new UsageError("Swarm options are unreadable; run refused before any git work (fix: pass a plain options object)");
+  }
+  if (typeof optRepo !== "string" || !optRepo.trim() || optRepo.length > SWARM_PATH_MAX_CHARS) {
+    throw new UsageError("Swarm needs a repo path (fix: pass options.repo as a directory path)");
+  }
+  if (optBase !== undefined && (typeof optBase !== "string" || !optBase.trim() || optBase.length > SWARM_BRANCH_MAX_CHARS || optBase.startsWith("-") || /[\s\x00-\x1f\x7f]/.test(optBase))) {
+    throw new UsageError("Swarm baseBranch must be a branch name (fix: pass options.baseBranch as a plain branch name, or omit it)");
+  }
+  if (optRoot !== undefined && (typeof optRoot !== "string" || !optRoot.trim() || optRoot.length > SWARM_PATH_MAX_CHARS)) {
+    throw new UsageError("Swarm worktreeRoot must be a directory path (fix: pass options.worktreeRoot as a path, or omit it)");
+  }
+  const concurrency = (optConcurrency ?? 4) as number;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new UsageError("concurrency must be an integer from 1 to 16");
+  if (typeof optRunAgent !== "function") {
+    throw new UsageError("Swarm needs a runAgent function; run refused before any git work (fix: pass options.runAgent)");
+  }
+  const runAgent = optRunAgent as SwarmOptions["runAgent"];
+  // Progress is observability: junk/throwing callbacks never kill
+  // or mask the run (mirrors team.ts W1-m handling).
+  const progress = typeof optProgress === "function"
+    ? (message: string) => { try { (optProgress as (m: string) => void)(message); } catch { /* observability only */ } }
+    : (_message: string) => {};
+  const repo = repository(optRepo);
   clean(repo);
-  const concurrency = options.concurrency ?? 4;
-  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("concurrency must be an integer from 1 to 16");
-  const base = mustGit(["rev-parse", "--verify", `${options.baseBranch ?? "HEAD"}^{commit}`], repo);
+  const base = mustGit(["rev-parse", "--verify", `${(optBase as string | undefined) ?? "HEAD"}^{commit}`], repo);
   const baseRef = mustGit(["symbolic-ref", "HEAD"], repo);
   if (base !== mustGit(["rev-parse", "HEAD"], repo)) throw new Error("Swarm base must match the checked-out commit");
   const id = `swarm-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
@@ -206,7 +282,7 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
     results: tasks.map(task => ({ taskId: task.id, branch: `codex/ra-${id}/${task.id}`, status: "queued", ok: false, output: "" })),
   };
   save(manifest);
-  const root = options.worktreeRoot ?? join(storeRoot(repo), id, "worktrees");
+  const root = (optRoot as string | undefined) ?? join(storeRoot(repo), id, "worktrees");
   const settled = await settledPool(tasks, concurrency, async (task, i) => {
     const result = manifest.results[i];
     try {
@@ -214,16 +290,26 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
       result.worktree = createWorktree(repo, result.branch, root, base);
       result.status = "running";
       save(manifest);
-      options.onProgress?.(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: started in ${boundSwarmRender(result.worktree, "worktree", SWARM_RENDER_ID_MAX_CHARS)}`);
-      const answer = await options.runAgent(result.worktree, task);
+      progress(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: started in ${boundSwarmRender(result.worktree, "worktree", SWARM_RENDER_ID_MAX_CHARS)}`);
+      const answer: unknown = await runAgent(result.worktree, task);
       checkRun();
-      result.output = typeof answer === "string" ? answer : answer.output;
-      result.model = typeof answer === "string" ? undefined : answer.model;
-      const answerCalls = typeof answer === "string" ? [] : sanitizeToolCalls(answer.toolCalls);
-      if (answerCalls.length) result.toolCalls = answerCalls;
+      if (typeof answer === "string") {
+        result.output = swarmCap(answer, SWARM_OUTPUT_MAX_CHARS, "output");
+      } else if (swarmRec(answer)) {
+        const out = swarmGet(answer, "output"), model = swarmGet(answer, "model"), calls = swarmGet(answer, "toolCalls");
+        if (out === SWARM_THREW || model === SWARM_THREW || calls === SWARM_THREW) throw new Error("Agent returned an unreadable result; task failed without a commit");
+        if (typeof out !== "string") throw new Error("Agent returned an invalid result (output must be a string); task failed without a commit");
+        result.output = swarmCap(out, SWARM_OUTPUT_MAX_CHARS, "output");
+        result.model = typeof model === "string" ? swarmCap(model, SWARM_MODEL_MAX_CHARS, "model") : undefined;
+        const answerCalls = sanitizeToolCalls(calls as CollectedToolCall[] | undefined);
+        if (answerCalls.length) result.toolCalls = answerCalls;
+      } else {
+        throw new Error("Agent returned an invalid result (expected a string or {output, model}); task failed without a commit");
+      }
       mustGit(["add", "--all"], result.worktree);
       const files = mustGit(["diff", "--cached", "--name-only", "-z"], result.worktree, true).split("\0").filter(Boolean);
       if (!files.length) throw new Error("Agent produced no changed files; no commit was created");
+      if (files.length > SWARM_CHANGED_FILES_MAX) throw new Error(`Agent changed ${files.length} files, over the ${SWARM_CHANGED_FILES_MAX}-file swarm cap; no commit was created (worktree retained)`);
       if (task.files) {
         const outside = files.filter(file => !task.files!.some(owned => owned.endsWith("/") ? file.startsWith(owned) : file === owned));
         if (outside.length) throw new Error(`Task changed files outside its ownership: ${outside.join(", ")}`);
@@ -233,19 +319,19 @@ export async function startSwarm(options: SwarmOptions, input: unknown): Promise
       result.files = files;
       result.status = "ready";
       result.ok = true;
-      options.onProgress?.(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: ready [${boundSwarmRender(result.model ?? "agent", "model", SWARM_RENDER_ID_MAX_CHARS)}] · ${files.length} files`);
+      progress(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: ready [${boundSwarmRender(result.model ?? "agent", "model", SWARM_RENDER_ID_MAX_CHARS)}] · ${files.length} files`);
     } catch (e) {
       result.status = runSignal()?.aborted ? "cancelled" : "failed";
-      result.error = redact(String(e)).text;
+      result.error = swarmErrorText(e);
       const salvaged = toolCallsFromError(e);
       if (salvaged && !result.toolCalls) result.toolCalls = salvaged;
-      options.onProgress?.(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: ${boundSwarmRender(result.status, "status", SWARM_RENDER_ID_MAX_CHARS)} · ${boundSwarmRender(result.error, "error", SWARM_RENDER_PROSE_MAX_CHARS)}`);
+      progress(`${boundSwarmRender(task.id, "task id", SWARM_RENDER_ID_MAX_CHARS)}: ${boundSwarmRender(result.status, "status", SWARM_RENDER_ID_MAX_CHARS)} · ${boundSwarmRender(result.error, "error", SWARM_RENDER_PROSE_MAX_CHARS)}`);
     }
     save(manifest);
     return result;
   });
   settled.forEach((result, i) => {
-    if (result.status === "rejected") Object.assign(manifest.results[i], { status: runSignal()?.aborted ? "cancelled" : "failed", error: redact(String(result.reason)).text });
+    if (result.status === "rejected") Object.assign(manifest.results[i], { status: runSignal()?.aborted ? "cancelled" : "failed", error: swarmErrorText(result.reason) });
   });
   const ready = manifest.results.filter(r => r.ok).length;
   manifest.status = runSignal()?.aborted ? "cancelled" : ready === tasks.length ? "ready" : ready ? "partial" : "failed";
@@ -321,7 +407,13 @@ export function formatSwarm(manifest: SwarmManifest): string {
 }
 /** Programmatic compatibility; callers opt into merge behavior explicitly. */
 export async function runSwarm(options: SwarmOptions, tasks: SwarmTask[]): Promise<SwarmResult[]> {
+  if (!swarmRec(options)) throw new UsageError("Swarm needs an options object");
+  const mergeBranch = swarmGet(options, "mergeBranch");
+  if (mergeBranch === SWARM_THREW) throw new UsageError("Swarm options are unreadable; run refused before any git work (fix: pass a plain options object)");
+  if (mergeBranch !== undefined && typeof mergeBranch !== "function") {
+    throw new UsageError("Swarm mergeBranch must be a function; run refused before any git work (fix: pass options.mergeBranch as a function, or omit it)");
+  }
   const result = await startSwarm(options, tasks);
-  if (options.mergeBranch) for (const task of result.results) if (task.ok) task.ok = options.mergeBranch(task.branch);
+  if (mergeBranch) for (const task of result.results) if (task.ok) task.ok = (mergeBranch as (branch: string) => boolean)(task.branch) === true;
   return result.results;
 }

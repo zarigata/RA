@@ -533,3 +533,4 @@ ra/tests/legion-scheduler-usage-entry-bounds.test.ts
 ra/tests/legion-cache-context-entry-bounds.test.ts
 ra/tests/legion-lead-pilot-toolworkers-entry-bounds.test.ts
 ra/tests/moa-layers-entry-bounds.test.ts
+ra/tests/packs-entry-bounds.test.ts

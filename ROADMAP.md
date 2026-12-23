@@ -5936,6 +5936,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     secret-scan, teams/board entries);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m packs/pack.ts entry null/hostile
+    bounds (2026-12-23 loop 1516Z):** pre-fix
+    proven live at 5c75ffb: expandHome/packRoot/
+    substituteArgs/packToLegionConfig/
+    readOnlyTaskErrors/runPackTool raw TypeError
+    on null/junk entries; bridge char-spread a
+    bare-string command into argv and passed
+    Infinity/NaN/negative/1e308 lead caps
+    through; read-only gate iterated a bare
+    string per character; validatePack accepted
+    maxLines NaN, 1e9 concurrencies, 1e308
+    budget, looped 100k declared tools, junk
+    section types silently defaulted, huge junk
+    echoed unbounded in errors; loadPacks echoed
+    non-string dir into failures[].file. Fix
+    (PROVISIONAL deny/default/clamp, named
+    refusal where path already throws named):
+    junk denies to defaults/named errors,
+    read-only gate never silently passes, junk
+    tools skipped at bridge, lead caps clamped
+    (subagents 1..128, llm 1..64, tool 1..256,
+    budget 1..1e9) + ceiling-checked at
+    validation, declared lists count-capped
+    (tools/scoped 512, inventory 1024, command
+    256x8192, args 64, pattern 2048), maxLines
+    finite, echoes truncated 128, outputCapLines
+    clamped 1..500. Proof: +16 tests
+    ra/tests/packs-entry-bounds.test.ts
+    registered offline (536 files), negative
+    control pre-fix 1 pass/15 fail; neighbours
+    76/0 (packs/pack-inventory/readdir/hook-
+    pack/plugin-pack/cli-bench-pack/brand-
+    inventory); brand inventory regenerated;
+    measured proof
+    `docs/assets/w1m-packs-pack-entry-bounds.txt`.
+    Full offline list NOT run (784s under load
+    last run vs hard clock) — no full green
+    claimed. Logic-only, no UI change, no
+    screenshots. Residual: next W1-m audit
+    surface beyond packs/pack.ts (packs/init +
+    packs/proof entries, agents/catalog,
+    security/secret-scan, teams/board entries);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

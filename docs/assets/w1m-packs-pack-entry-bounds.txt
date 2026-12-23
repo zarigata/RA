@@ -1,0 +1,54 @@
+W1-m packs/pack.ts entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1516Z (logic-only, no UI change, no screenshots)
+No paid model runs; local echo/seq spawns only.
+
+Pre-fix probe (live, HEAD 5c75ffb):
+  expandHome null/42          raw TypeError
+  packRoot null/{}/root=42    raw TypeError
+  substituteArgs null         raw TypeError
+  packToLegionConfig null     raw TypeError; null opts raw TypeError;
+                              tools="abc" raw TypeError; lead=null raw
+                              TypeError; command="echo hi" char-spread
+                              into argv; lead caps Infinity/NaN/-5/
+                              1e308 passed through verbatim
+  readOnlyTaskErrors null     raw TypeError; bare "grep" iterated per
+                              character; tools="x" raw TypeError
+  runPackTool null pack       raw TypeError (async rejection);
+                              outputCapLines Infinity/NaN unbound summary
+  loadPacks null/42           failures[].file echoed non-string raw
+  validatePack                maxLines NaN accepted; llm/tool
+                              concurrency 1e9 + budget 1e308 accepted;
+                              100k declared tools looped (230ms);
+                              lead/suites junk types silently defaulted;
+                              huge junk names echoed unbounded in errors
+
+Post-fix: junk entries deny to defaults or named refusal (pack root /
+unknown pack / unknown tool / read-only gate never silently passes);
+bare-string command/tools never char-spread, junk tools skipped at the
+bridge; lead caps clamped at bridge (subagents 1..128, llm 1..64,
+tool 1..256, budget 1..1e9, junk/non-positive -> default) and
+ceiling-checked by name at validation (maxSubagents wording kept);
+declared lists count-capped (tools/scoped 512, inventory 1024,
+languages 64, notes 512, command 256 parts x 8192 chars, args 64,
+pattern 2048 chars); maxLines finite-checked; junk section types
+named; error echoes truncated at 128 chars; outputCapLines clamped
+1..500. All PROVISIONAL, generous vs real packs. Valid behaviour
+pinned identical (valid pack, substitution, bridge keys/caps,
+read-only gate, echo run).
+
+Tests:
+  new ra/tests/packs-entry-bounds.test.ts  16 pass / 0 fail
+  negative control (pre-fix, tests first)   1 pass / 15 fail
+  neighbours packs 29/0, pack-inventory-workflow + pack-inventory-
+    entry-bounds + packs-workflows-readdir-refusal 14/0, hook-pack-
+    copy + plugin-pack-read + cli-bench-pack-hooks-skills 21/0,
+    brand-inventory 12/0                    76 pass / 0 fail
+  registered in scripts/offline-tests.txt (536 files)
+  brand inventory regenerated (--write)
+  full offline list NOT run this iteration (784s under load last
+  run; hard return clock) — no full green claimed.
+
+Residual: next W1-m audit surface beyond packs/pack.ts (packs/init +
+packs/proof entries, agents/catalog, security/secret-scan,
+teams/board entries); CONFIG_FILE_MAX_BYTES owner call
+(director-gated).

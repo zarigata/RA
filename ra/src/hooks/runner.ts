@@ -20,7 +20,7 @@
 import { isAbsolute, resolve, sep } from "node:path";
 import { redactHookValue } from "../redact-value.ts";
 import { CheckUnavailableError, guardCheckAsync, type CheckFailureOptions } from "../check-failure.ts";
-import { HOOK_OUTPUT_CAP_BYTES, type HookDef, type HookFiring, type HookPayload } from "./types.ts";
+import { BLOCKABLE_EVENTS, HOOK_EVENTS, HOOK_OUTPUT_CAP_BYTES, HOOK_TIMEOUT_MAX_MS, type HookDef, type HookFiring, type HookPayload } from "./types.ts";
 import { readProcOutputCapped } from "../proc-output.ts";
 
 /**
@@ -31,9 +31,16 @@ import { readProcOutputCapped } from "../proc-output.ts";
 export const HOOK_ENV_SECRET_RE = /(api[-_]?key|token|secret|password|passwd|credential|authorization|auth|key)/i;
 
 export function scrubHookEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  // W1-m: unreadable env = empty env; non-string values and throwing
+  // getters are dropped, never leaked into the hook process.
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
-    if (v === undefined) continue;
+  if (!env || typeof env !== "object" || Array.isArray(env)) return out;
+  let keys: string[];
+  try { keys = Object.keys(env); } catch { return out; }
+  for (const k of keys) {
+    let v: unknown;
+    try { v = env[k]; } catch { continue; }
+    if (typeof v !== "string") continue;
     if (HOOK_ENV_SECRET_RE.test(k)) continue;
     out[k] = v;
   }
@@ -63,6 +70,13 @@ function parseStdout(stdout: string): ParsedStdout | null {
   } catch (e) {
     return { unparseable: `stdout is not valid JSON (${e instanceof Error ? e.message : String(e)})` };
   }
+  // W1-m: a protocol field present with the wrong type is garbage
+  // verdict, not a silent allow (decision:123 used to pass).
+  for (const field of ["decision", "reason", "updatedInput", "annotation"] as const) {
+    if (j[field] !== undefined && typeof j[field] !== "string") {
+      return { unparseable: `'${field}' must be a string` };
+    }
+  }
   const decision = typeof j.decision === "string" ? j.decision : undefined;
   if (decision !== undefined && decision !== "allow" && decision !== "block") {
     return { unparseable: `unknown decision '${decision}' (expected allow|block)` };
@@ -91,6 +105,43 @@ export async function runHook(
   projectRoot: string,
   opts: { env?: Record<string, string | undefined>; checkFailure?: CheckFailureOptions } = {},
 ): Promise<HookRunResult> {
+  // W1-m: normalise hostile def/payload/root/opts before anything
+  // reads them. Unreadable def/event/root fails closed (a gate that
+  // cannot be read must not wave the call through); only exact-false
+  // blocking is an observer; only exact "shadow" withholds power.
+  const safeOpts = opts && typeof opts === "object" && !Array.isArray(opts) ? opts : {};
+  const d = (def && typeof def === "object" && !Array.isArray(def) ? def : {}) as HookDef;
+  const name = typeof d.name === "string" && d.name ? d.name : "(unreadable hook)";
+  const source = typeof d.source === "string" && d.source ? d.source : "(unreadable)";
+  const eventKnown = (HOOK_EVENTS as readonly string[]).includes(d.event as string);
+  const blocking = d.blocking === false ? false
+    : d.blocking === true ? true
+    : eventKnown ? BLOCKABLE_EVENTS.has(d.event) : true;
+  const closed = (why: string): HookRunResult => ({
+    firing: {
+      hook: name, source, event: eventKnown ? d.event : "PreToolUse",
+      action: blocking ? "failed-closed" : "failed-open",
+      reason: `hook failed: ${why}`, exitCode: null, ms: 0,
+    },
+  });
+  if (!eventKnown) return closed(`unknown hook event '${String(d.event)}'`);
+  if (typeof projectRoot !== "string" || !projectRoot) return closed("unreadable project root");
+  if (!Array.isArray(d.command) || !d.command.length ||
+      !d.command.every((c) => typeof c === "string" && c.length)) {
+    return closed("command must be a non-empty argv array of strings");
+  }
+  if (typeof d.timeoutMs !== "number" || !Number.isFinite(d.timeoutMs) || d.timeoutMs <= 0) {
+    return closed(`invalid timeoutMs '${String(d.timeoutMs)}'`);
+  }
+  const safeDef: HookDef = {
+    ...d, name, source, blocking,
+    command: [...d.command],
+    timeoutMs: Math.min(Math.floor(d.timeoutMs), HOOK_TIMEOUT_MAX_MS),
+    mode: d.mode === "shadow" ? "shadow" : "enforce",
+  };
+  const safePayload: HookPayload = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? payload : ({ event: d.event, sessionId: "", cwd: projectRoot, timestamp: "" } as HookPayload);
+  def = safeDef; payload = safePayload; opts = safeOpts;
   if (def.mode !== "shadow") return runHookEnforcing(def, payload, projectRoot, opts);
   // Shadow (P9 638): compute the blocking verdict exactly as enforce
   // would — including cannot-check, which must record a would-block
@@ -126,7 +177,7 @@ async function runHookEnforcing(
   });
 
   const root = resolve(projectRoot);
-  const cwd = resolve(payload.cwd || root);
+  const cwd = resolve(typeof payload.cwd === "string" && payload.cwd ? payload.cwd : root);
   if (cwd !== root && !cwd.startsWith(root + sep)) {
     return fail(`cwd '${payload.cwd}' escapes project root`, null);
   }
@@ -215,8 +266,10 @@ async function runHookEnforcing(
           record: (l) => { label = l; opts.checkFailure?.record?.(l); },
         });
       } catch (e) {
-        if (e instanceof CheckUnavailableError) return fail(detail, code);
-        throw e;
+        // W1-m: any cannot-check machinery failure fails closed —
+        // never a raw throw escaping the gate, never a silent allow.
+        void (e instanceof CheckUnavailableError);
+        return fail(detail, code);
       }
       return {
         firing: { ...base, action: "allow", reason: label, exitCode: code, ms },

@@ -36,6 +36,11 @@ export interface AgentScope {
 const scopes = new AsyncLocalStorage<AgentScope>();
 const activeRuns = new Set<RunState>();
 
+function readLimit(limits: AgentLimits, key: keyof AgentLimits, fallback: number): number {
+  let value: number | undefined;
+  try { value = limits[key]; } catch { throw new Error(`${key} must be a positive integer`); }
+  return limit(value, fallback, key);
+}
 function limit(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
@@ -85,22 +90,45 @@ export function scopedRenderer(): ((token: string) => void) | undefined {
 
 /** One controller and budget span the entire operation, including retries and tools. */
 export async function withAgentRun<T>(options: RunOptions, work: () => Promise<T>): Promise<T> {
+  // W1-m: unreadable options/limits/signal/work are named refusals,
+  // never raw throws and never silently-defaulted budgets.
+  if (typeof work !== "function") throw new Error("work must be a function");
   if (scopes.getStore()) { checkRun(); return work(); }
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw new Error("run options must be an object");
+  }
+  if (options.limits !== undefined &&
+      (!options.limits || typeof options.limits !== "object" || Array.isArray(options.limits))) {
+    throw new Error("limits must be an object");
+  }
+  const sig = options.signal as { aborted?: unknown; addEventListener?: unknown; removeEventListener?: unknown } | undefined;
+  if (sig !== undefined && (!sig || typeof sig !== "object" || typeof sig.aborted !== "boolean" ||
+      typeof sig.addEventListener !== "function" || typeof sig.removeEventListener !== "function")) {
+    throw new Error("signal must be an AbortSignal");
+  }
   const limits = options.limits ?? {};
-  const timeout = Math.min(limit(limits.timeout_ms, 180_000, "timeout_ms"), RUN_TIMEOUT_CEILING_MS);
+  const timeout = Math.min(readLimit(limits, "timeout_ms", 180_000), RUN_TIMEOUT_CEILING_MS);
   const run: RunState = {
     controller: new AbortController(),
-    maxCalls: limit(limits.max_calls, 64, "max_calls"),
-    maxAgents: limit(limits.max_agents, 32, "max_agents"),
-    maxDepth: limit(limits.max_depth, 3, "max_depth"),
+    maxCalls: readLimit(limits, "max_calls", 64),
+    maxAgents: readLimit(limits, "max_agents", 32),
+    maxDepth: readLimit(limits, "max_depth", 3),
     calls: 0, agents: 0, started: Date.now(),
-    tree: options.tree, renderer: options.renderer, parallel: options.parallel ?? false,
+    // W1-m: bogus tree/renderer are observability — ignored, never
+    // raw throws mid-run; parallel is exact-true only.
+    tree: options.tree && typeof options.tree === "object" &&
+      typeof options.tree.startRoot === "function" &&
+      typeof options.tree.beginNode === "function" &&
+      typeof options.tree.finishNode === "function" ? options.tree : undefined,
+    renderer: typeof options.renderer === "function" ? options.renderer : undefined,
+    parallel: options.parallel === true,
   };
   const abort = () => run.controller.abort(options.signal?.reason ?? "Turn cancelled");
   if (options.signal?.aborted) abort();
   else options.signal?.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(() => run.controller.abort(`Run deadline exceeded (${timeout}ms)`), timeout);
-  const node = options.label ? run.tree?.startRoot(options.label, options.task ?? "") : undefined;
+  const node = typeof options.label === "string" && options.label
+    ? run.tree?.startRoot(options.label, typeof options.task === "string" ? options.task : "") : undefined;
   activeRuns.add(run);
   try {
     return await scopes.run({ run, node, depth: -1 }, async () => {
@@ -120,6 +148,9 @@ export async function withAgentRun<T>(options: RunOptions, work: () => Promise<T
 }
 
 export async function withAgentScope<T>(role: string, task: string, work: (scope: AgentScope) => Promise<T>): Promise<T> {
+  if (typeof work !== "function") throw new Error("work must be a function");
+  if (typeof role !== "string" || !role) role = "agent";
+  if (typeof task !== "string") task = "";
   const parent = scopes.getStore();
   if (!parent) throw new Error("Agent has no execution scope");
   checkRun();
@@ -147,6 +178,9 @@ export async function withAgentScope<T>(role: string, task: string, work: (scope
 
 /** Preserve input order and every outcome; an early failure never abandons siblings. */
 export async function settledPool<T, R>(items: T[], concurrency: number, work: (item: T, index: number) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  // W1-m: string items must never char-split into pool work.
+  if (!Array.isArray(items)) throw new Error("items must be an array");
+  if (typeof work !== "function") throw new Error("work must be a function");
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("concurrency must be an integer from 1 to 16");
   const results: PromiseSettledResult<R>[] = new Array(items.length);
   let next = 0;

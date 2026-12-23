@@ -13,6 +13,7 @@ import { BRAND } from "../brand.ts";
 import { postTreeEvent } from "../tree-event.ts";
 import { runHook } from "./runner.ts";
 import {
+  HOOK_EVENTS,
   STOP_BLOCK_LIMIT,
   type HookDef,
   type HookEventName,
@@ -66,11 +67,19 @@ export function newHookSessionId(): string {
  */
 let firingListener: ((firing: HookFiring) => void) | undefined;
 export function setHookFiringListener(fn: ((firing: HookFiring) => void) | undefined): void {
-  firingListener = fn;
+  // W1-m: only a function sets, only undefined clears; bogus values
+  // are ignored rather than clobbering the registered observer.
+  if (fn === undefined || typeof fn === "function") firingListener = fn;
 }
 
 const SUMMARY_CAP = 200;
+/** W1-m: unreadable cap = default cap, never unbounded. */
+function safeCap(cap: number): number {
+  return typeof cap === "number" && Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : SUMMARY_CAP;
+}
 export function summarize(text: string, cap = SUMMARY_CAP): string {
+  if (typeof text !== "string") return "";
+  cap = safeCap(cap);
   // Bounded scan (W1-m): collapse whitespace / trim / cap without
   // materialising a rewritten copy of a huge input. Output is
   // identical to replace(/\s+/g, " ").trim() then slice+ellipsis.
@@ -109,6 +118,7 @@ const ARGS_SUMMARY_STRING_CAP = 256;
 const ARGS_SUMMARY_BIGINT_CAP = 10n ** 64n;
 
 export function summarizeToolArgs(args: unknown, cap = SUMMARY_CAP): string {
+  cap = safeCap(cap);
   let out = "";
   const seen = new Set<object>();
   // Internal sentinel: summary full, unwind without building more.
@@ -254,43 +264,56 @@ export class HookRuntime {
   readonly audit: HookFiring[] = [];
   private stopBlocks = 0;
   private firingSeq = 0;
+  /** W1-m: hooks list unreadable (non-array / poisoned entry) — the
+   *  gate set cannot be read, so fire() blocks rather than dropping
+   *  a blocking hook silently. PROVISIONAL deny. */
+  private readonly broken: boolean;
 
   constructor(
     readonly hooks: HookDef[],
     private opts: HookRuntimeOptions,
-  ) {}
+  ) {
+    this.opts = opts && typeof opts === "object" && !Array.isArray(opts)
+      ? opts : ({} as HookRuntimeOptions);
+    const list = Array.isArray(hooks) ? hooks : null;
+    this.broken = !list || list.some((h) => !h || typeof h !== "object" || Array.isArray(h));
+    if (!list) (this as { hooks: HookDef[] }).hooks = [];
+  }
 
   get sessionId(): string {
-    return this.opts.sessionId;
+    return typeof this.opts.sessionId === "string" ? this.opts.sessionId : "";
   }
 
   /** Fast path: does any hook listen to this event (optionally for this tool)? */
   hasHooks(event: HookEventName, toolName?: string): boolean {
+    if (this.broken) return true;
     return this.hooks.some((h) => h.event === event && (toolName === undefined || matcherMatches(h.matcher, toolName)));
   }
 
   private record(firing: HookFiring, parentNodeId?: string): void {
     this.audit.push(firing);
     try {
-      this.opts.onFiring?.(firing);
+      if (typeof this.opts.onFiring === "function") this.opts.onFiring(firing);
     } catch { /* observers never break a run */ }
     try {
       firingListener?.(firing);
     } catch { /* observers never break a run */ }
-    const auditPath = this.opts.auditPath === undefined ? join(homedir(), ".ra", "hooks-audit.jsonl") : this.opts.auditPath;
+    const auditPath = this.opts.auditPath === undefined
+      ? join(homedir(), ".ra", "hooks-audit.jsonl")
+      : typeof this.opts.auditPath === "string" && this.opts.auditPath ? this.opts.auditPath : null;
     if (auditPath) {
       try {
         mkdirSync(dirname(auditPath), { recursive: true });
         appendFileSync(
           auditPath,
-          `${JSON.stringify({ at: new Date().toISOString(), sessionId: this.opts.sessionId, ...firing })}\n`,
+          `${JSON.stringify({ at: new Date().toISOString(), sessionId: this.sessionId, ...firing })}\n`,
         );
       } catch { /* audit is visibility, never a single point of failure */ }
     }
-    if (this.opts.emitTree) {
+    if (typeof this.opts.emitTree === "function") {
       const blocked = firing.action === "block" || firing.action === "failed-closed";
       const event: HookTreeEvent = {
-        id: `hook-${this.opts.sessionId}-${++this.firingSeq}`,
+        id: `hook-${this.sessionId}-${++this.firingSeq}`,
         parentId: parentNodeId,
         role: `hook:${firing.hook}`,
         task: firing.event,
@@ -313,20 +336,32 @@ export class HookRuntime {
     event: HookEventName,
     partial: Partial<HookPayload> & { toolName?: string; nodeId?: string } = {},
   ): Promise<HookOutcome> {
-    const toolName = partial.toolName ?? partial.tool?.name;
+    // W1-m: unreadable event / broken gate set blocks; hostile
+    // partial shapes are normalised, never raw throws.
+    if (!(HOOK_EVENTS as readonly string[]).includes(event as string)) {
+      return { blocked: true, blockedBy: "(unreadable)", reason: `unknown hook event '${String(event)}'`, annotations: [], firings: [] };
+    }
+    if (this.broken) {
+      return { blocked: true, blockedBy: "(unreadable)", reason: "hooks configuration unreadable — failing closed", annotations: [], firings: [] };
+    }
+    if (!partial || typeof partial !== "object" || Array.isArray(partial)) partial = {};
+    const rawTool = partial.tool && typeof partial.tool === "object" && !Array.isArray(partial.tool)
+      && typeof partial.tool.name === "string" ? partial.tool : undefined;
+    const toolName = typeof partial.toolName === "string" ? partial.toolName : rawTool?.name;
     const matching = this.hooks.filter((h) => h.event === event && (toolName === undefined || matcherMatches(h.matcher, toolName)));
     const outcome: HookOutcome = { blocked: false, annotations: [], firings: [] };
     if (!matching.length) return outcome;
 
-    let currentInput = partial.tool?.input;
+    let currentInput = rawTool?.input;
     for (const def of matching) {
       const payload: HookPayload = {
         event,
-        sessionId: this.opts.sessionId,
-        cwd: partial.cwd ?? this.opts.projectRoot,
+        sessionId: this.sessionId,
+        cwd: typeof partial.cwd === "string" && partial.cwd ? partial.cwd
+          : typeof this.opts.projectRoot === "string" ? this.opts.projectRoot : "",
         timestamp: new Date().toISOString(),
-        ...(partial.tool
-          ? { tool: { ...partial.tool, ...(currentInput !== undefined ? { input: currentInput } : {}) } }
+        ...(rawTool
+          ? { tool: { ...rawTool, ...(currentInput !== undefined ? { input: currentInput } : {}) } }
           : toolName
             ? { tool: { name: toolName, inputSummary: "" } }
             : {}),
@@ -337,7 +372,8 @@ export class HookRuntime {
         ...(partial.budget ? { budget: partial.budget } : {}),
         ...(partial.result ? { result: partial.result } : {}),
       };
-      const { firing, updatedInput } = await runHook(def, payload, this.opts.projectRoot, {
+      const { firing, updatedInput } = await runHook(def, payload,
+        typeof this.opts.projectRoot === "string" ? this.opts.projectRoot : "", {
         env: this.opts.env,
         checkFailure: { onAsk: this.opts.onCheckAsk, onAskAsync: this.opts.onCheckAskAsync },
       });
@@ -404,13 +440,26 @@ export function buildHookRuntime(
   config: RaConfig,
   opts: HookRuntimeOptions & { packHooks?: unknown; packName?: string },
 ): HookRuntime {
-  const fromConfig = validateHooksConfig((config as RaConfig & { hooks?: unknown }).hooks, { source: "ra.json" });
+  // W1-m: unreadable config/opts is the named ConfigError, never raw.
+  if (!config || typeof config !== "object" || Array.isArray(config) ||
+      !opts || typeof opts !== "object" || Array.isArray(opts)) {
+    throw new ConfigError(`${BRAND.proseName} hooks configuration invalid: unreadable config/options (fix the hooks block; run \`ra hooks validate\`)`);
+  }
+  let rawHooks: unknown;
+  let packHooks: unknown;
+  try {
+    rawHooks = (config as RaConfig & { hooks?: unknown }).hooks;
+    packHooks = opts.packHooks;
+  } catch {
+    throw new ConfigError(`${BRAND.proseName} hooks configuration invalid: unreadable hooks value (fix the hooks block; run \`ra hooks validate\`)`);
+  }
+  const fromConfig = validateHooksConfig(rawHooks, { source: "ra.json" });
   const errors = [...fromConfig.errors];
   let hooks = fromConfig.hooks;
-  if (opts.packHooks !== undefined) {
-    const fromPack = validateHooksConfig(opts.packHooks, {
+  if (packHooks !== undefined) {
+    const fromPack = validateHooksConfig(packHooks, {
       path: "pack.hooks",
-      source: `pack:${opts.packName ?? "unknown"}`,
+      source: `pack:${typeof opts.packName === "string" && opts.packName ? opts.packName : "unknown"}`,
     });
     errors.push(...fromPack.errors);
     hooks = [...hooks, ...fromPack.hooks];

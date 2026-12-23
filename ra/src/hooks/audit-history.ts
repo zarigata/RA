@@ -37,13 +37,16 @@ export interface HookAuditHistory {
 }
 
 export function defaultHookAuditPath(home: string = homedir()): string {
-  return join(home, ".ra", "hooks-audit.jsonl");
+  // W1-m: unreadable home falls back to the real home, never raw throw.
+  return join(typeof home === "string" && home ? home : homedir(), ".ra", "hooks-audit.jsonl");
 }
 
 const COUNTED = new Set(["shadow-block", "shadow-modify", "block", "failed-closed"]);
 
 /** Pure aggregation over audit JSONL text (hostile-input safe). */
 export function aggregateHookAudit(text: string, truncated = false): HookAuditHistory {
+  if (typeof text !== "string") text = "";
+  truncated = truncated === true; // W1-m: exact-true only
   const byRule = new Map<string, HookRuleHistory>();
   let recordsRead = 0;
   let skipped = 0;
@@ -93,6 +96,7 @@ let cache: { path: string; mtimeMs: number; size: number; value: HookAuditHistor
 
 /** Read + aggregate the audit tail; missing/unreadable file = empty history. */
 export function loadHookAuditHistory(path: string = defaultHookAuditPath()): HookAuditHistory {
+  if (typeof path !== "string" || !path) return aggregateHookAudit("");
   let size: number;
   let mtimeMs: number;
   try {

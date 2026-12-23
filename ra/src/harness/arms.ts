@@ -39,10 +39,11 @@ export const ARM_MAX_STEPS = 24;
  * this exact set; bench/run.ts re-exports it as BENCH_TOOLS so there
  * is one source of truth.
  */
-export const GENERIC_ARM_TOOLS = [
+// W1-m: frozen — pushed poison must never widen an arm/preset.
+export const GENERIC_ARM_TOOLS = Object.freeze([
   "write", "edit", "multiedit", "read", "outline", "diagnose",
   "glob", "grep", "bash", "test", "done",
-] as const;
+] as const);
 
 /**
  * The minimal arm's tool allowlist: exactly read / search / edit /
@@ -51,7 +52,7 @@ export const GENERIC_ARM_TOOLS = [
  * covers mutation), no outline/diagnose/glob (read+grep cover
  * discovery), no task/mcp/web verbs (no delegation, no network).
  */
-export const MINIMAL_ARM_TOOLS = ["read", "grep", "edit", "bash", "test", "done"] as const;
+export const MINIMAL_ARM_TOOLS = Object.freeze(["read", "grep", "edit", "bash", "test", "done"] as const);
 
 /**
  * Bash-only tool-set preset (P11.3 Lens delta: mini-swe-agent's
@@ -62,7 +63,7 @@ export const MINIMAL_ARM_TOOLS = ["read", "grep", "edit", "bash", "test", "done"
  * runTaskAgent toolSet opt-in (ra/src/tool-set.ts); the bench
  * scaffold field is not wired yet (no live ablation runner).
  */
-export const BASH_ONLY_ARM_TOOLS = ["bash", "done"] as const;
+export const BASH_ONLY_ARM_TOOLS = Object.freeze(["bash", "done"] as const);
 
 /** Doc category per minimal verb (HARNESS-REGRESSION-P0 item 4). */
 export const MINIMAL_TOOL_CATEGORIES: Readonly<Record<string, string>> = {

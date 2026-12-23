@@ -21,6 +21,9 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 /** Tool-name glob → RegExp. `*` wildcard, `|` alternation, anchored, case-insensitive. */
 export function matcherToRegExp(matcher: string): RegExp {
+  // W1-m: unreadable matcher matches everything — a gate whose
+  // matcher cannot be read must fire, never silently skip.
+  if (typeof matcher !== "string") return /^.*$/s;
   const alts = matcher.split("|").map((part) => {
     const escaped = part.trim().replace(/[.+?^${}()[\]\\]/g, "\\$&").replace(/\*/g, ".*");
     return `(?:${escaped})`;
@@ -31,6 +34,8 @@ export function matcherToRegExp(matcher: string): RegExp {
 /** Does this hook's matcher accept the tool name? No matcher = every tool. */
 export function matcherMatches(matcher: string | undefined, toolName: string): boolean {
   if (!matcher) return true;
+  // W1-m: unreadable matcher/tool name fires the gate (see above).
+  if (typeof matcher !== "string" || typeof toolName !== "string") return true;
   // Linear glob per alternative (W1-m: many-star matchers backtracked
   // exponentially as RegExp); case-insensitive like the old `i` flag.
   const target = toolName.toLowerCase();
@@ -45,8 +50,10 @@ export function validateHooksConfig(
   raw: unknown,
   opts: { path?: string; source?: string } = {},
 ): { hooks: HookDef[]; errors: string[] } {
-  const path = opts.path ?? "hooks";
-  const source = opts.source ?? "ra.json";
+  // W1-m: hostile opts/entry shapes are named errors, never raw throws.
+  const safeOpts = opts && typeof opts === "object" && !Array.isArray(opts) ? opts : {};
+  const path = typeof safeOpts.path === "string" && safeOpts.path ? safeOpts.path : "hooks";
+  const source = typeof safeOpts.source === "string" && safeOpts.source ? safeOpts.source : "ra.json";
   const errors: string[] = [];
   if (raw === undefined) return { hooks: [], errors };
   if (!Array.isArray(raw)) {
@@ -56,6 +63,13 @@ export function validateHooksConfig(
   const seen = new Set<string>();
   raw.forEach((entry, i) => {
     const at = `${path}[${i}]`;
+    try { validateEntry(entry, at); } catch {
+      errors.push(`${at}: unreadable hook entry (throwing getter or hostile shape)`);
+    }
+  });
+  return { hooks, errors };
+
+  function validateEntry(entry: unknown, at: string): void {
     if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
       errors.push(`${at}: must be an object { name, event, command, matcher?, timeoutMs?, blocking?, mode? }`);
       return;
@@ -136,6 +150,5 @@ export function validateHooksConfig(
     if (knownEvent && NAME_RE.test(name)) {
       hooks.push({ name, event: ev, matcher, command: argv, timeoutMs, blocking, mode, source });
     }
-  });
-  return { hooks, errors };
+  }
 }

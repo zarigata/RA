@@ -12,7 +12,19 @@
 // Board node for every firing. RA does not sandbox hooks.
 
 /** The P4.8 event surface. Names follow Claude Code's lifecycle. */
-export const HOOK_EVENTS = [
+// W1-m: registries are frozen / mutator-proof — pushed poison must
+// never mint a hook event or make an observer event blockable.
+class FrozenSet<T> extends Set<T> {
+  constructor(values: Iterable<T>) {
+    super();
+    for (const v of values) super.add(v);
+  }
+  override add(): this { return this; }
+  override delete(): boolean { return false; }
+  override clear(): void { /* frozen */ }
+}
+
+export const HOOK_EVENTS = Object.freeze([
   "SessionStart",
   "UserPromptSubmit",
   "PreToolUse",
@@ -29,12 +41,12 @@ export const HOOK_EVENTS = [
   "PermissionRequest",
   // P8 W1-M11: observer event for turn-complete / approval notices.
   "Notification",
-] as const;
+] as const);
 
 export type HookEventName = (typeof HOOK_EVENTS)[number];
 
 /** Events whose matcher is matched against a tool name. */
-export const TOOL_MATCHER_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostToolUse", "PreEdit", "PermissionRequest"]);
+export const TOOL_MATCHER_EVENTS: ReadonlySet<HookEventName> = Object.freeze(new FrozenSet<HookEventName>(["PreToolUse", "PostToolUse", "PreEdit", "PermissionRequest"]));
 
 /**
  * Events that can block. PostToolUse/SubagentStop/TaskComplete fire
@@ -42,7 +54,7 @@ export const TOOL_MATCHER_EVENTS: ReadonlySet<HookEventName> = new Set(["PreTool
  * there is nothing left to stop. PreCompact blocks by skipping the
  * compaction; SessionStart blocks by aborting the run.
  */
-export const BLOCKABLE_EVENTS: ReadonlySet<HookEventName> = new Set([
+export const BLOCKABLE_EVENTS: ReadonlySet<HookEventName> = Object.freeze(new FrozenSet<HookEventName>([
   "SessionStart",
   "UserPromptSubmit",
   "PreToolUse",
@@ -51,10 +63,13 @@ export const BLOCKABLE_EVENTS: ReadonlySet<HookEventName> = new Set([
   "SubagentStart",
   "PreCompact",
   "PermissionRequest",
-]);
+]));
 
 /** Default `blocking` when the config omits it: gates block, observers watch. */
 export function defaultBlocking(event: HookEventName): boolean {
+  // W1-m: an unknown/unreadable event defaults to gate (fail closed);
+  // known observer events keep their exact defaults.
+  if (!(HOOK_EVENTS as readonly string[]).includes(event as string)) return true;
   return event === "UserPromptSubmit" || event === "PreToolUse" || event === "PreEdit" || event === "Stop" || event === "SubagentStart" || event === "PermissionRequest";
 }
 

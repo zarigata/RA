@@ -1,0 +1,23 @@
+W1-m hooks/tool-execution core bounds — measured proof 2026-12-22T23:53Z
+Probe: hostile shapes against hooks/types+config+runner+runtime+audit-history, execution.ts (withAgentRun/settledPool), tool-set.ts, tool-subsets.ts, harness/arms.ts verb lists (recorded/local only, /bin hooks, no model calls)
+
+Pre-fix throws/misbehaviour (probe 23:49Z):
+- HOOK_EVENTS push / BLOCKABLE_EVENTS add PostToolUse / TOOL_MATCHER_EVENTS delete accepted poison; TOOL_SET_PRESETS push, TOOL_SET_VERBS.generic push, ROLE_TOOL_SUBSETS.critic push "bash" all granted
+- runHook blocking:0 exit-2 => annotate (block ignored, grant); string command char-split spawn '/'; empty command / null def/payload/root => raw throw; NaN timeout collapsed to 1ms; decision:123 => silent allow; updatedInput:123 => allow
+- matcherMatches null tool / numeric matcher, matcherToRegExp null, validateHooksConfig null opts / throwing-getter entry, scrubHookEnv null, summarize null, HookRuntime null/string hooks, fire null partial, buildHookRuntime null config, aggregateHookAudit null => raw throw; scrubHookEnv passed non-string values through
+- withAgentRun null options / bogus signal / null work, settledPool null items => raw throw; settledPool string items "ab" char-split into pool work; limits getter raw throw
+- intersectToolSet string whitelist / bogus preset / non-string entry => raw throw, null preset returned whitelist un-narrowed; toolSubsetForRole("constructor"/"__proto__") raw throw, null role => full tool set; subsetAllows null subset/verb raw throw
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- hooks: registries frozen/mutator-proof (HOOK_EVENTS, TOOL_MATCHER/BLOCKABLE FrozenSet), unknown event defaultBlocking=true; unreadable matcher/tool fires the gate (match-all); validate hostile opts/entries = named errors; scrub unreadable env = empty, string values only, throwing getters dropped
+- runner: unreadable def/event/root/command/timeout fails closed (observer exact-false fails open), only exact-false blocking is observer, only exact "shadow" withholds power, timeout clamped to 60s max, garbage protocol field types = cannot-check failed-closed, cannot-check machinery failure fails closed, never raw throw
+- runtime: unreadable hooks list/entry or unknown event blocks, hostile partial/opts normalised, summarize/summarizeToolArgs unreadable text = empty and cap invalid = default 200 (never unbounded), bogus firing listener ignored, buildHookRuntime unreadable = named ConfigError; audit-history unreadable = empty, truncated exact-true only
+- execution: unreadable options/limits/signal/work = named refusal, limit getters named, bogus tree/renderer ignored (observability), parallel exact-true; settledPool non-array items (no char-split) / bogus work = named refusal
+- tool-set/subsets: presets + arm verb lists + role subsets frozen (identity with arms.ts constants preserved), present-but-unreadable whitelist/preset narrows to empty, resolveToolSet throwing-toString still named; unreadable role = deny-all subset, prototype roles = unknown-string full-set labelled, unreadable subset/verb denies, refusal never throws
+- normal behaviour byte-identical (neighbour suites green)
+
+Tests: ra/tests/hooks-tool-execution-core-bounds.test.ts 13 pass/0 fail (139 expects); negative control pre-fix 0 pass/13 fail; registered offline
+Neighbours: hooks+hooks-shadow+hook-matrix+tool-set-preset+tool-subsets+harness-arms+board-hook-history+board-hook-summary+tui-hooks+new 191 pass/0 fail; brand-inventory regen'd 12/0
+full ra offline (combined tree e1d4241 + this slice; satisfies prev iteration's incomplete 1,314/0 re-verify): 5,740 pass/6 fail (456 files) — all 6 timing/version-drift flakes under fleet load (session x2, brand/version x3, cli-bounds timeout), scoped re-runs on settled tree 40/0 + 5/0
+anubis full: 524 pass/5 skip/0 fail (53 files); anubis offline subset 515 pass/2 skip/0 (51 files)
+No visible surface changed, no screenshots.

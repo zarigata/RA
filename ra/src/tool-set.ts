@@ -42,14 +42,16 @@ import {
 
 /** Tool-set presets a run can enforce (P11.3). */
 export type ToolSetPreset = "generic" | "minimal" | "bash-only";
-export const TOOL_SET_PRESETS: readonly ToolSetPreset[] = ["generic", "minimal", "bash-only"];
+// W1-m: frozen registries — pushed poison must never mint a preset
+// or widen a preset's verb list.
+export const TOOL_SET_PRESETS: readonly ToolSetPreset[] = Object.freeze(["generic", "minimal", "bash-only"]);
 
 /** Preset verb lists — the arms.ts constants themselves, never copies. */
-export const TOOL_SET_VERBS: Readonly<Record<ToolSetPreset, readonly string[]>> = {
+export const TOOL_SET_VERBS: Readonly<Record<ToolSetPreset, readonly string[]>> = Object.freeze({
   generic: GENERIC_ARM_TOOLS,
   minimal: MINIMAL_ARM_TOOLS,
   "bash-only": BASH_ONLY_ARM_TOOLS,
-};
+});
 
 /**
  * Validate an opt-in tool-set preset by name. Unset stays unset
@@ -61,8 +63,10 @@ export const TOOL_SET_VERBS: Readonly<Record<ToolSetPreset, readonly string[]>> 
 export function resolveToolSet(value: unknown): ToolSetPreset | undefined {
   if (value === undefined) return undefined;
   if (value === "generic" || value === "minimal" || value === "bash-only") return value;
+  let shown: string;
+  try { shown = JSON.stringify(String(value)).slice(0, 80); } catch { shown = `(${typeof value})`; }
   throw new Error(
-    `Invalid toolSet: ${JSON.stringify(String(value)).slice(0, 80)} (expected "generic" | "minimal" | "bash-only")`,
+    `Invalid toolSet: ${shown} (expected "generic" | "minimal" | "bash-only")`,
   );
 }
 
@@ -79,9 +83,19 @@ export function intersectToolSet(
   whitelist: readonly string[] | undefined,
   preset: ToolSetPreset | undefined,
 ): string[] | undefined {
-  if (!preset) return whitelist ? [...whitelist] : undefined;
+  // W1-m: present-but-unreadable whitelist/preset narrows to empty
+  // (deny-all) — a string whitelist must never char-split, a bogus
+  // preset must never fall back to the un-narrowed whitelist.
+  if (preset === undefined) {
+    if (whitelist === undefined) return undefined;
+    return Array.isArray(whitelist) ? whitelist.filter((t) => typeof t === "string") : [];
+  }
+  if (preset !== "generic" && preset !== "minimal" && preset !== "bash-only") return [];
   const verbs = TOOL_SET_VERBS[preset];
-  if (!whitelist) return [...verbs];
-  const allowed = new Set(whitelist.map((t) => t.toLowerCase()));
+  if (whitelist === undefined) return [...verbs];
+  if (!Array.isArray(whitelist)) return [];
+  const allowed = new Set(
+    whitelist.filter((t) => typeof t === "string").map((t) => t.toLowerCase()),
+  );
   return verbs.filter((v) => allowed.has(v));
 }

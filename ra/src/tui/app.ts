@@ -1258,7 +1258,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       scheduleRender();
       try {
         const { toolBash } = await import("../tools/index.ts");
-        const out = await toolBash(cmd, ctx, 30_000);
+        const out = await toolBash(ctx, cmd, 30_000);
         push("activity", out.slice(0, 4000));
         appendMessage(session, "user", `[shell output of: ${cmd}]\n${out.slice(0, 4000)}`);
       } catch (e) {

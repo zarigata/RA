@@ -4915,6 +4915,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     tools/index.ts bash/background/test + web core null
     shapes (next W1-m surface); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m residual: tools/index.ts bash/background/
+    test + web core null/hostile bounds** (**DONE
+    2026-12-23 loop iteration 0046Z**): null ctx/command
+    raw-threw, background bash with null ctx STARTED a
+    job in the process cwd, numeric TEST target coerced
+    into the shell command, poll echoed a 100k-char id
+    whole, null query/env/url/id + throwing env getters
+    raw-threw, numeric API key sent as credential,
+    NaN/negative web timeouts collapsed to 1 ms abort.
+    DEFECT fixed: TUI !cmd called toolBash(cmd, ctx)
+    swapped, always errored. Fix (PROVISIONAL
+    deny/default): unreadable = named refusal, no
+    command/job/test/fetch; only exact strings run,
+    exact "kill" kills, poll id echo capped 512, web
+    timeouts resolve/clamp (300 s ceiling); normal
+    behaviour byte-identical. Proof: +10 tests
+    ra/tests/bash-web-tool-core-bounds.test.ts
+    registered offline (52 expects, negative control
+    1 pass/9 fail pre-fix); neighbours 107/1 (brand
+    drift, regen'd 12/0) across 10 files; full ra
+    offline 5,764 pass/5 fail (458 files), all 5
+    contention 5 s timeouts, settled rerun 30/0 ->
+    effective 5,769/0; anubis full 524 pass/5 skip/0
+    (53 files); measured proof
+    `docs/assets/w1m-bash-web-tool-core-bounds.txt`.
+    No visible surface changed, no screenshots.
+    Residual: agent.ts tool-dispatch core null shapes
+    (next W1-m surface); CONFIG_FILE_MAX_BYTES owner
+    call (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

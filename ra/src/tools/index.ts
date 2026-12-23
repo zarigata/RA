@@ -64,6 +64,18 @@ function validOps(ops: unknown): ops is EditOp[] {
   return Array.isArray(ops) && ops.every((op) =>
     !!op && typeof op === "object" && isStr(safeGet(op, "old")) && isStr(safeGet(op, "new")));
 }
+/** W1-m bash/test/web core bounds (PROVISIONAL deny/default):
+ *  hostile shapes raw-threw (null ctx/command/query/url/id/env,
+ *  throwing env getters), background bash with a null ctx STARTED
+ *  a job in the process cwd, a numeric TEST target was coerced
+ *  into the shell command, poll echoed a 100k-char id whole, and
+ *  NaN/negative web timeouts collapsed setTimeout to 1 ms.
+ *  Unreadable = named refusal / no fetch / no job; only exact
+ *  strings run; normal behaviour byte-identical. */
+function boundWebTimeoutMs(v: unknown, fallback = 15000): number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0
+    ? Math.min(Math.floor(v), 300_000) : fallback;
+}
 function safeSignal(ctx: unknown): AbortSignal | undefined {
   const sig = safeGet(ctx, "signal") as AbortSignal | undefined;
   return sig && typeof sig.throwIfAborted === "function" ? sig : undefined;
@@ -717,6 +729,8 @@ export async function toolGrep(ctx: ToolContext, pattern: string, globPat = "**/
 const BASH = process.platform === "win32" ? "bash" : "/bin/bash";
 
 export async function toolBash(ctx: ToolContext, command: string, timeoutMs = 60000): Promise<string> {
+  if (!ctxCwd(ctx)) return UNREADABLE_CTX;
+  if (!isStr(command)) return "Error: unreadable BASH command (expected text); no command run";
   const safe = redact(command).text;
   const result = await runCommand(ctx, [BASH, "-c", safe], { timeoutMs });
   const notes = commandTruncationNotes(result);
@@ -776,6 +790,8 @@ export function listBgJobs(): BgJob[] {
 }
 
 export async function toolBashBackground(ctx: ToolContext, command: string): Promise<string> {
+  if (!ctxCwd(ctx)) return UNREADABLE_CTX;
+  if (!isStr(command)) return "Error: unreadable BASH_BG command (expected text); no job started";
   if ([...bgJobs.values()].filter((j) => !j.done).length >= BG_MAX_JOBS) {
     return `Error: too many background jobs running (${BG_MAX_JOBS}); poll or kill one with BASH_POLL <id> kill`;
   }
@@ -807,12 +823,13 @@ export async function toolBashBackground(ctx: ToolContext, command: string): Pro
 }
 
 export function toolBashPoll(id: string, action?: string): string {
+  if (!isStr(id)) return "Error: unreadable background job id (expected text like bg-1). Start one with BASH_BG <command>.";
   const job = bgJobs.get(id.trim());
   if (!job) {
     const known = [...bgJobs.keys()];
     const shown = known.slice(-BG_MAX_DONE_JOBS);
     const more = known.length > shown.length ? `, +${known.length - shown.length} more` : "";
-    return `Error: unknown background job '${id}' (known: ${shown.join(", ") || "none"}${more}; only the newest ${BG_MAX_DONE_JOBS} finished jobs are retained — older results are evicted). Start one with BASH_BG <command>.`;
+    return `Error: unknown background job '${id.length > 512 ? `${id.slice(0, 512)}… [id truncated at 512 chars]` : id}' (known: ${shown.join(", ") || "none"}${more}; only the newest ${BG_MAX_DONE_JOBS} finished jobs are retained — older results are evicted). Start one with BASH_BG <command>.`;
   }
   if (action === "kill") {
     // runCommand owns the child; marking done + dropping is the
@@ -844,6 +861,8 @@ export function resetBgJobs(): void {
  * optionally narrows the run (a file or filter the runner understands).
  */
 export async function toolTest(ctx: ToolContext, target?: string, timeoutMs = 180000): Promise<string> {
+  if (!ctxCwd(ctx)) return UNREADABLE_CTX;
+  if (target !== undefined && !isStr(target)) return "Error: unreadable TEST target (expected text); no test run";
   let cmd = "";
   const pkgPath = safePathOrNull(ctx.cwd, "package.json");
   if (pkgPath) {
@@ -938,12 +957,17 @@ function parseSearchHits(json: unknown, key: "web" | "results", snippetKey: "des
 export type WebSearchFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export async function toolWebSearch(query: string, env: Record<string, string | undefined> = process.env, airgap = false, timeoutMs = 15000, fetchImpl: WebSearchFetch = fetch): Promise<string> {
+  if (!isStr(query)) return "Error: WEBSEARCH needs a query";
   const raw = query.trim();
   if (!raw) return "Error: WEBSEARCH needs a query";
   const q = raw.slice(0, WEBSEARCH_QUERY_CAP);
   if (airgap) return "Error: websearch blocked in air-gapped mode";
-  const brave = env.BRAVE_SEARCH_API_KEY;
-  const tavily = env.TAVILY_API_KEY;
+  if (!env || typeof env !== "object" || typeof fetchImpl !== "function") return "Error: unreadable websearch configuration; no search run";
+  timeoutMs = boundWebTimeoutMs(timeoutMs);
+  const braveRaw = safeGet(env, "BRAVE_SEARCH_API_KEY");
+  const tavilyRaw = safeGet(env, "TAVILY_API_KEY");
+  const brave = isStr(braveRaw) && braveRaw ? braveRaw : undefined;
+  const tavily = isStr(tavilyRaw) && tavilyRaw ? tavilyRaw : undefined;
   if (!brave && !tavily) {
     // P8 W1-M10: keyless path (DuckDuckGo lite) so search works with
     // no key; keyed providers above stay the quality path. A keyless
@@ -991,6 +1015,7 @@ export async function toolWebSearch(query: string, env: Record<string, string | 
 
 /** Parse DuckDuckGo-lite result HTML into title/url/snippet rows (pure, test-pinned). */
 export function parseDuckDuckGoLite(html: string): Array<{ title: string; url: string; snippet: string }> {
+  if (!isStr(html)) return [];
   const out: Array<{ title: string; url: string; snippet: string }> = [];
   const strip = (s: string) => s.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
   const linkRe = /<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>|<a[^>]*class=['"]result-link['"][^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
@@ -1009,6 +1034,7 @@ export function parseDuckDuckGoLite(html: string): Array<{ title: string; url: s
 }
 
 async function keylessWebSearch(q: string, timeoutMs: number, fetchImpl: WebSearchFetch): Promise<string> {
+  timeoutMs = boundWebTimeoutMs(timeoutMs);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -1036,6 +1062,10 @@ export const WEBFETCH_BODY_CAP = 262144;
 export const WEBFETCH_TEXT_CAP = 4000;
 
 export async function toolWebFetch(url: string, timeoutMs = 15000, airgap = false, signal?: AbortSignal, fetchImpl: WebSearchFetch = fetch): Promise<string> {
+  if (!isStr(url)) return "Error: invalid URL: (unreadable). Next: pass a full http(s) URL, or WEBSEARCH the topic.";
+  if (typeof fetchImpl !== "function") return "Error: unreadable webfetch configuration; no fetch run";
+  if (signal !== undefined && !(signal instanceof AbortSignal)) return "Error: unreadable webfetch cancellation signal; no fetch run";
+  timeoutMs = boundWebTimeoutMs(timeoutMs);
   const raw = url.trim();
   if (raw.length > WEBFETCH_URL_CAP) {
     return `Error: URL too long (${raw.length} chars, cap ${WEBFETCH_URL_CAP}): ${raw.slice(0, 80)}… Next: shorten the URL or WEBSEARCH the topic.`;

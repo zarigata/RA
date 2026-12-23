@@ -1,0 +1,22 @@
+W1-m bash/test/web tool core bounds — measured proof 2026-12-23T00:52Z
+Probe: hostile shapes against ra/src/tools/index.ts bash/background/poll/test + websearch/webfetch/parseDuckDuckGoLite (local temp dirs + fake fetch only, no model/network calls)
+
+Pre-fix throws/misbehaviour (probe 00:48Z, negative control 1 pass/9 fail):
+- toolBash null ctx/command, numeric/throwing command raw TypeError; toolBashBackground null ctx STARTED a job (process-cwd grant), null command raw throw
+- toolBashPoll null/numeric id raw throw; 100k-char id echoed whole in unknown-job error
+- toolTest null ctx raw throw; numeric target coerced into shell command (bun test 123); throwing target raw throw
+- toolWebSearch null query/env raw throw, throwing env-key getter raw throw, numeric API key sent as credential; toolWebFetch null url raw throw, fake signal object raw TypeError in AbortSignal.any; parseDuckDuckGoLite null raw throw
+- NaN/negative/Infinity web timeouts collapsed setTimeout to 1 ms (immediate abort)
+- DEFECT: TUI !cmd called toolBash(cmd, ctx, 30_000) with swapped arguments (ra/src/tui/app.ts) — redact(object) threw, !cmd always errored
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- unreadable ctx/command/target/id/query/url/env/fetch/signal = named refusal, no command/job/test/fetch run; only exact strings run, only exact "kill" kills, airgap truthy still blocks (deny-safe)
+- poll unknown-id echo capped at 512 chars with truncation named; non-string/throwing search keys treated as absent (keyless path, never sent)
+- web timeouts resolve finite-positive clamped to 300s ceiling, else 15s default; hostile fetch responses stay named errors
+- TUI !cmd fixed to toolBash(ctx, cmd, 30_000), wiring pinned
+- normal behaviour byte-identical (neighbour suites green)
+
+Tests: ra/tests/bash-web-tool-core-bounds.test.ts 10 pass/0 fail (52 expects); negative control pre-fix 1 pass/9 fail; registered offline
+Neighbours: new+file-tool/bg-jobs/command-truncation/front-door/tools-ra76/websearch-bounds/webfetch-offline/startup-read/brand-inventory = 107 pass/1 fail (brand inventory drift, regen'd, solo 12/0) across 10 files
+full ra offline: 5,764 pass/5 fail (458 files) — all 5 fails 5s contention timeouts (session/observability/sessions-v2/tui-overlays/cli-mcp-harness bounds), settled rerun of those 5 files 30 pass/0 fail -> effective 5,769/0; anubis full 524 pass/5 skip/0 fail (53 files)
+No visible surface changed (TUI !cmd is a behaviour fix, no layout change), no screenshots.

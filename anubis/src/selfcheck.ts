@@ -6,15 +6,19 @@ import { formatRaModels } from "./models-list.ts";
 import { formatRaWhich } from "./which.ts";
 import { loadLastRun, formatLaneLine, formatPreferLine } from "./last-run.ts";
 import { BRAND } from "../../ra/src/brand.ts";
+import { safeGet, safeKeys } from "./truncate.ts";
 
 export async function formatSelfcheck(
   cfgIn: { model?: string; small_model?: string; provider?: Record<string, { models?: Record<string, unknown> }> },
   envIn: Record<string, string | undefined>,
 ): Promise<{ ok: boolean; text: string }> {
-  // W1-m: hostile cfg/env shapes threw (cfg null / env null proven);
-  // delegates already bound field echoes, so normalize shape only.
-  const cfg = cfgIn && typeof cfgIn === "object" ? cfgIn : {};
-  const env = envIn && typeof envIn === "object" ? envIn : {};
+  // W1-m: hostile cfg/env shapes threw (cfg null / env null, then
+  // throwing small_model getter proven 2026-12-23); rebuild plain
+  // cfg/env via safeGet before delegates read fields directly.
+  const plain = (o: unknown): Record<string, unknown> =>
+    Object.fromEntries(safeKeys(o).map((k) => [k, safeGet(o, k)]));
+  const cfg = plain(cfgIn) as typeof cfgIn;
+  const env = plain(envIn) as typeof envIn;
   const pings = await pingAll(env, cfg);
   const parts = [
     renderSplash(),

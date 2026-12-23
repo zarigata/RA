@@ -1,0 +1,31 @@
+W1-m residual: selfcheck/doctor/status delegate core null/hostile bounds
+Loop iteration 2026-12-23 0346Z, HEAD 85bdcce pre-fix. Measured probe
+(bun, hostile shapes) before/after:
+
+PRE-FIX (proven live):
+  doctorExitCode(null / [null] / id:42 / getter)   THROW raw
+  classifyDoctorEndpointError(getter/hostile
+    toString/Error message getter)                 THROW raw
+  providerHealthDoctorChecks(null/[null]/getter)   THROW raw
+  userThemeDoctorChecks(getter themes/name,
+    hostile file toString)                         THROW raw
+  categoryForCheck(null)                           THROW raw
+  summarizeDoctor(getter category)                 THROW raw
+  summarizeDoctor(category "__proto__", pass)      Object.prototype.pass = NaN (pollution)
+  formatDoctorSummary(report/check getters)        THROW raw
+  formatRaStatus(opts/last/messages getters)       THROW raw
+  formatSelfcheck(cfg small_model getter)          THROW raw
+
+POST-FIX:
+  all shapes above                                 degrade absent/default, no throw
+  "__proto__" category                             counted in pass total, prototype clean
+  doctor precedence config>provider>runtime        kept (test-pinned)
+  theme/health counts                              exact totals beyond 4096 scan cap
+  summarizeDoctor counts                           exact (uncapped scan, failures capped)
+  normal doctor/status/selfcheck renders           byte-identical (neighbour suites)
+
+Fix (PROVISIONAL deny/default): safeGet (truncate.ts) normalization
+once per core (doctor checks/rows/themes, status opts+last+timings,
+selfcheck plain cfg/env rebuild), category whitelist, finite-status
+guard in endpoint classify, scan cap 4096 for renders. No visible
+surface changed, no screenshots.

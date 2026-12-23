@@ -14,14 +14,42 @@ import {
 import type { ProviderHealthRow } from "./provider-health.ts";
 import type { UserThemesResult } from "../../anubis/src/ui.ts";
 import { mutedAdaptation } from "./tui/theme.ts";
+import { safeGet, safeErrText } from "../../anubis/src/truncate.ts";
 
 /**
  * Doctor exit code = worst check severity (P4.5 contract): a config
  * failure (3) outranks a provider/auth failure (4), which outranks a
  * plain runtime failure (1) — fix in that order.
  */
+/* W1-m core bounds (2026-12-23; PROVISIONAL deny/default): doctor
+ * delegate cores read check/row/result fields directly, so null
+ * entries, non-string ids and throwing getters crashed raw
+ * (proven live). Rows normalize once via safeGet (unreadable =
+ * absent), scans cap at 4096, normal checks byte-identical. */
+const DOCTOR_CORE_SCAN_MAX = 4096;
+function coreArr(v: unknown, cap = DOCTOR_CORE_SCAN_MAX): unknown[] {
+  try { return Array.isArray(v) ? v.slice(0, cap) : []; } catch { return []; }
+}
+function coreLen(v: unknown): number {
+  try { return Array.isArray(v) ? v.length : 0; } catch { return 0; }
+}
+function coreStr(v: unknown, fallback = ""): string {
+  if (typeof v === "string") return v;
+  if (v == null) return fallback;
+  try { return String(v); } catch { return fallback; }
+}
+type CoreCheck = { id: string; category: unknown; name: unknown; status: unknown; detail: unknown; fix: unknown; endpointClass: unknown };
+function normChecks(checks: unknown, cap = DOCTOR_CORE_SCAN_MAX): CoreCheck[] {
+  return coreArr(checks, cap).map((c) => ({
+    id: coreStr(safeGet(c, "id")), category: safeGet(c, "category"),
+    name: safeGet(c, "name"), status: safeGet(c, "status"),
+    detail: safeGet(c, "detail"), fix: safeGet(c, "fix"),
+    endpointClass: safeGet(c, "endpointClass"),
+  }));
+}
+
 export function doctorExitCode(checks: DoctorCheck[]): number {
-  const failed = checks.filter((c) => c.status === "fail");
+  const failed = normChecks(checks).filter((c) => c.status === "fail");
   if (!failed.length) return EXIT.OK;
   if (failed.some((c) => c.id.startsWith("config."))) return EXIT.CONFIG;
   if (failed.some((c) => /^(network|models|auth)\./.test(c.id))) return EXIT.PROVIDER;
@@ -64,15 +92,16 @@ export function knownEndpointClass(value: unknown): EndpointFailureClass | undef
  * classifier — raw error text never reaches doctor output.
  */
 export function classifyDoctorEndpointError(e: unknown): EndpointFailure {
-  const rec = (e && typeof e === "object" ? e : {}) as Record<string, unknown>;
-  const known = knownEndpointClass(rec.endpointClass) ?? knownEndpointClass(rec.kind);
+  const known = knownEndpointClass(safeGet(e, "endpointClass")) ?? knownEndpointClass(safeGet(e, "kind"));
   if (known) return { class: known, ...classInfoFor(known) };
-  const cause = (rec.cause && typeof rec.cause === "object" ? rec.cause : {}) as Record<string, unknown>;
+  const status = safeGet(e, "status"), code = safeGet(e, "code"), causeCode = safeGet(safeGet(e, "cause"), "code");
+  const name = e instanceof Error ? safeGet(e, "name") : undefined;
+  const msg = e instanceof Error ? safeGet(e, "message") : undefined;
   return classifyEndpointFailure({
-    status: typeof rec.status === "number" ? rec.status : undefined,
-    errorName: e instanceof Error ? e.name : undefined,
-    errorCode: typeof rec.code === "string" ? rec.code : typeof cause.code === "string" ? cause.code : undefined,
-    message: e instanceof Error ? e.message : String(e ?? ""),
+    status: typeof status === "number" && Number.isFinite(status) ? status : undefined,
+    errorName: typeof name === "string" ? name : undefined,
+    errorCode: typeof code === "string" ? code : typeof causeCode === "string" ? causeCode : undefined,
+    message: typeof msg === "string" ? msg : e == null ? "" : typeof e === "string" ? e : safeErrText(e),
   });
 }
 
@@ -105,14 +134,14 @@ function classInfoFor(cls: EndpointFailureClass): Pick<EndpointFailure, "message
 
 const HEALTH_ROW_CAP = 20;
 
-function healthLabel(row: ProviderHealthRow): string {
+function healthLabel(row: { provider: unknown; model: unknown }): string {
   const clean = (v: unknown) => scrubEndpointText(typeof v === "string" ? v : "", 80);
   const provider = clean(row.provider) || "(unnamed provider)";
   const model = clean(row.model);
   return model ? `${provider}/${model}` : provider;
 }
 
-function healthSlug(row: ProviderHealthRow, seen: Map<string, number>): string {
+function healthSlug(row: { provider: unknown; model: unknown }, seen: Map<string, number>): string {
   const base = healthLabel(row).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "provider";
   const n = (seen.get(base) ?? 0) + 1;
   seen.set(base, n);
@@ -137,7 +166,13 @@ function ageLabel(ageMs: number): string {
  * provider/model/detail pass the endpoint scrubber. Absent health
  * is a named absence, not a fake OK.
  */
-export function providerHealthDoctorChecks(rows: ProviderHealthRow[], now: number = Date.now()): DoctorCheck[] {
+export function providerHealthDoctorChecks(rowsIn: ProviderHealthRow[], now: number = Date.now()): DoctorCheck[] {
+  const rows = coreArr(rowsIn).map((r) => ({
+    provider: safeGet(r, "provider"), model: safeGet(r, "model"), at: safeGet(r, "at"),
+    ageMs: safeGet(r, "ageMs"), stale: safeGet(r, "stale"), source: safeGet(r, "source"),
+    detail: safeGet(r, "detail"), ok: safeGet(r, "ok"), errorKind: safeGet(r, "errorKind"),
+  }));
+  const totalRows = coreLen(rowsIn);
   if (!rows.length) {
     return [{
       id: "network.provider-health",
@@ -150,9 +185,9 @@ export function providerHealthDoctorChecks(rows: ProviderHealthRow[], now: numbe
   const seen = new Map<string, number>();
   const checks: DoctorCheck[] = rows.slice(0, HEALTH_ROW_CAP).map((row) => {
     const label = healthLabel(row);
-    const at = Date.parse(row.at);
+    const at = Date.parse(typeof row.at === "string" ? row.at : "");
     const future = Number.isFinite(at) && at > now + 60_000;
-    const when = future ? "timestamp in the future — treat as unverified" : `${ageLabel(row.ageMs)}${row.stale ? " · STALE (older than 24h, not current)" : ""}`;
+    const when = future ? "timestamp in the future — treat as unverified" : `${ageLabel(typeof row.ageMs === "number" ? row.ageMs : NaN)}${row.stale ? " · STALE (older than 24h, not current)" : ""}`;
     const source = row.source === "probe" || row.source === "bench" || row.source === "manual" ? row.source : "unknown source";
     const detailText = typeof row.detail === "string" ? scrubEndpointText(row.detail) : "";
     if (row.ok === true) {
@@ -175,13 +210,13 @@ export function providerHealthDoctorChecks(rows: ProviderHealthRow[], now: numbe
       detail: `last recorded probe DOWN [${cls}] ${info.message} Action: ${info.action} · ${when} · via ${source}${detailText ? ` Detail: ${detailText}` : ""}`,
     };
   });
-  if (rows.length > HEALTH_ROW_CAP) {
+  if (totalRows > HEALTH_ROW_CAP) {
     checks.push({
       id: "network.provider-health.truncated",
       category: "providers",
       name: "provider health (recorded)",
       status: "info",
-      detail: `${rows.length - HEALTH_ROW_CAP} more recorded provider/model rows not shown (cap ${HEALTH_ROW_CAP})`,
+      detail: `${totalRows - HEALTH_ROW_CAP} more recorded provider/model rows not shown (cap ${HEALTH_ROW_CAP})`,
     });
   }
   return checks;
@@ -202,20 +237,24 @@ const USER_THEME_PROBLEM_CAP = 8;
  * paste-safe by contract. Detail is capped; the count never lies.
  */
 export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
-  const themes = Array.isArray(result?.themes) ? result.themes : [];
-  const problems = Array.isArray(result?.problems) ? result.problems : [];
-  const allNames = themes.map((t) => scrubEndpointText(String(t?.name ?? ""), 40)).filter(Boolean);
+  const themesRaw = safeGet(result, "themes"), problemsRaw = safeGet(result, "problems");
+  const themes = coreArr(themesRaw);
+  const problems = coreArr(problemsRaw);
+  const totalThemes = coreLen(themesRaw), totalProblems = coreLen(problemsRaw);
+  const allNames = themes.map((t) => scrubEndpointText(coreStr(safeGet(t, "name")), 40)).filter(Boolean);
   // W1-m: 5,000 loaded themes joined whole into the check name (33,915 chars).
   const names = allNames.slice(0, USER_THEME_PROBLEM_CAP);
-  const namesText = names.join(", ") + (allNames.length > names.length ? `, +${allNames.length - names.length} more not shown (cap ${USER_THEME_PROBLEM_CAP})` : "");
+  const omittedNames = Math.max(allNames.length, totalThemes) - names.length;
+  const namesText = names.join(", ") + (omittedNames > 0 ? `, +${omittedNames} more not shown (cap ${USER_THEME_PROBLEM_CAP})` : "");
   // W1-m residual: muted below the 4.5:1 floor is adapted (recolored)
   // at TUI paint time by readablePalette — name it here instead of a
   // plain pass, so authored-vs-painted muted is never a mystery.
   // Status unchanged: adaptation is the designed behaviour, and
   // refusing would be stricter for user themes than builtins.
   const adapted = themes.flatMap((t) => {
-    const a = mutedAdaptation(t);
-    return a?.adapted ? [`${scrubEndpointText(String(t?.name ?? ""), 40) || "(unnamed theme)"} ${a.ratio.toFixed(2)}:1`] : [];
+    let a: ReturnType<typeof mutedAdaptation> = null;
+    try { a = mutedAdaptation(t as never); } catch { a = null; }
+    return a?.adapted && Number.isFinite(a.ratio) ? [`${scrubEndpointText(coreStr(safeGet(t, "name")), 40) || "(unnamed theme)"} ${a.ratio.toFixed(2)}:1`] : [];
   });
   const adaptedNote = adapted.length
     ? `muted adapted for readability in the TUI (authored muted/background below 4.5:1): ${adapted.slice(0, USER_THEME_PROBLEM_CAP).join(", ")}${adapted.length > USER_THEME_PROBLEM_CAP ? `; +${adapted.length - USER_THEME_PROBLEM_CAP} more adapted theme(s) not shown (cap ${USER_THEME_PROBLEM_CAP})` : ""}`
@@ -233,19 +272,19 @@ export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
     return [{
       id: "config.user-themes",
       category: "config",
-      name: `user themes (${themes.length} loaded: ${namesText})`,
+      name: `user themes (${totalThemes} loaded: ${namesText})`,
       status: "pass",
       detail: adaptedNote ? `all ~/.ra/themes/*.json files accepted; ${adaptedNote}` : "all ~/.ra/themes/*.json files accepted",
     }];
   }
   const shown = problems.slice(0, USER_THEME_PROBLEM_CAP).map((p) =>
-    `${scrubEndpointText(String(p?.file ?? "(unnamed file)"), 80) || "(unnamed file)"}: ${scrubEndpointText(String(p?.reason ?? "refused"), 160) || "refused"}`,
+    `${scrubEndpointText(coreStr(safeGet(p, "file"), "(unnamed file)"), 80) || "(unnamed file)"}: ${scrubEndpointText(coreStr(safeGet(p, "reason"), "refused"), 160) || "refused"}`,
   );
-  const more = problems.length - shown.length;
+  const more = totalProblems - shown.length;
   return [{
     id: "config.user-themes",
     category: "config",
-    name: `user themes (${themes.length} loaded, ${problems.length} refused)`,
+    name: `user themes (${totalThemes} loaded, ${totalProblems} refused)`,
     status: "fail",
     detail: `${shown.join("; ")}${more > 0 ? `; +${more} more refused file(s) not shown (cap ${USER_THEME_PROBLEM_CAP})` : ""}${adaptedNote ? `; ${adaptedNote}` : ""}`,
     fix: "fix or remove the refused file(s) in ~/.ra/themes — refused themes are skipped, builtin themes are unaffected (schema: docs/THEMES.md)",
@@ -253,7 +292,8 @@ export function userThemeDoctorChecks(result: UserThemesResult): DoctorCheck[] {
 }
 
 /** Category for a check id — one mapping so ids and categories never drift. */
-export function categoryForCheck(id: string): DoctorCategory {
+export function categoryForCheck(idIn: string): DoctorCategory {
+  const id = typeof idIn === "string" ? idIn : "";
   if (id.startsWith("config.")) return "config";
   if (/^(network|models|auth|context)\./.test(id)) return "providers";
   if (id.startsWith("harness.")) return "harness";
@@ -275,22 +315,22 @@ export function summarizeDoctor(checks: DoctorCheck[]): DoctorSummary {
   const byCategory = Object.fromEntries(
     DOCTOR_CATEGORIES.map((c) => [c, { pass: 0, fail: 0, info: 0 }]),
   ) as DoctorSummary["byCategory"];
-  const list = Array.isArray(checks) ? checks : [];
+  const list = normChecks(checks, Number.POSITIVE_INFINITY);
   for (const c of list) {
     // W1-m: hostile category/status threw; unknown values never counted.
-    if (c && byCategory[c.category] && (c.status === "pass" || c.status === "fail" || c.status === "info")) byCategory[c.category][c.status]++;
+    if (typeof c.category === "string" && (DOCTOR_CATEGORIES as readonly string[]).includes(c.category) && (c.status === "pass" || c.status === "fail" || c.status === "info")) byCategory[c.category as DoctorCategory][c.status]++;
   }
-  const rank = (c: DoctorCheck) => (String(c?.id ?? "").startsWith("config.") ? 0 : /^(network|models|auth)\./.test(String(c?.id ?? "")) ? 1 : 2);
+  const rank = (c: CoreCheck) => (c.id.startsWith("config.") ? 0 : /^(network|models|auth)\./.test(c.id) ? 1 : 2);
   const allFailures = list
-    .filter((c) => c?.status === "fail")
-    .sort((a, b) => rank(a) - rank(b) || String(a?.id ?? "").localeCompare(String(b?.id ?? "")));
+    .filter((c) => c.status === "fail")
+    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
   return {
-    pass: list.filter((c) => c?.status === "pass").length,
+    pass: list.filter((c) => c.status === "pass").length,
     fail: allFailures.length,
-    info: list.filter((c) => c?.status === "info").length,
+    info: list.filter((c) => c.status === "info").length,
     byCategory,
     // W1-m: failures list capped (count above stays exact).
-    failures: allFailures.slice(0, DOCTOR_RENDER_LIST_MAX),
+    failures: allFailures.slice(0, DOCTOR_RENDER_LIST_MAX) as unknown as DoctorCheck[],
   };
 }
 
@@ -342,7 +382,7 @@ export const DOCTOR_RENDER_ROWS_MAX = 50;
 export const DOCTOR_RENDER_LIST_MAX = 100;
 const DOCTOR_RENDER_TRUNCATED_RE = /… \[[^\]]* truncated in render: \d+ chars exceeds the \d+-char cap\]$/;
 function boundDoctorRender(text: unknown, label: string, cap: number): string {
-  const s = typeof text === "string" ? text : text == null ? "" : String(text);
+  const s = typeof text === "string" ? text : coreStr(text);
   if (s.length <= cap || DOCTOR_RENDER_TRUNCATED_RE.test(s)) return s;
   return `${s.slice(0, cap)}… [${label} truncated in render: ${s.length} chars exceeds the ${cap}-char cap]`;
 }
@@ -350,15 +390,15 @@ function doctorRenderArr(v: unknown): any[] { return Array.isArray(v) ? v : []; 
 
 /** --summary text: counts by severity, failures worst-first, grouped by category. */
 export function formatDoctorSummary(report: DoctorReport, checks: DoctorCheck[], category?: DoctorCategory): string {
-  const r: any = report ?? {};
+  const r = { version: safeGet(report, "version"), exitCode: safeGet(report, "exitCode") };
   const id = (t: unknown, l: string) => boundDoctorRender(t, l, DOCTOR_RENDER_ID_MAX_CHARS);
   const prose = (t: unknown, l: string) => boundDoctorRender(t, l, DOCTOR_RENDER_PROSE_MAX_CHARS);
-  const safe: DoctorCheck[] = doctorRenderArr(checks).map((c: any) => ({
-    id: typeof c?.id === "string" ? c.id : String(c?.id ?? ""),
-    category: (DOCTOR_CATEGORIES as readonly string[]).includes(c?.category) ? c.category : "runtime",
-    name: c?.name, status: ["pass", "fail", "info"].includes(c?.status) ? c.status : "info",
-    detail: c?.detail, fix: c?.fix, endpointClass: c?.endpointClass,
-  })) as DoctorCheck[];
+  const safe: DoctorCheck[] = normChecks(checks).map((c) => ({
+    id: c.id,
+    category: (DOCTOR_CATEGORIES as readonly string[]).includes(c.category as string) ? c.category : "runtime",
+    name: c.name, status: ["pass", "fail", "info"].includes(c.status as string) ? c.status : "info",
+    detail: c.detail, fix: c.fix, endpointClass: c.endpointClass,
+  })) as unknown as DoctorCheck[];
   const s = summarizeDoctor(safe);
   const cat = category ? id(category, "category") : "";
   const lines: string[] = [`${BRAND.proseName} doctor v${id(r.version, "version")} — summary${category ? ` (category: ${cat})` : ""}`];

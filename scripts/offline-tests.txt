@@ -506,3 +506,4 @@ ra/tests/file-tool-core-bounds.test.ts
 ra/tests/bash-web-tool-core-bounds.test.ts
 ra/tests/agent-dispatch-core-bounds.test.ts
 ra/tests/agent-run-core-bounds.test.ts
+ra/tests/agent-helper-core-bounds.test.ts

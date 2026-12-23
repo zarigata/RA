@@ -5011,6 +5011,41 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     core null shapes (next W1-m surface);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m residual: agent.ts helper core
+    null/hostile bounds** (**DONE 2026-12-23 loop
+    iteration 0216Z**): executeTaskAgent/runAdaptive
+    are internal-only via the bounded runTaskAgent
+    entry, so this bounds the remaining exported
+    helpers — withRetry Infinity retries = unbounded
+    storm, 1e12 delay collapsed to 1 ms, resolveBash
+    Level returned bogus levels verbatim, string
+    allowed substring-matched the tool hint, null
+    role coerced to "null.md" with permissions
+    defaulting instead of fail-closed, planCompaction
+    NaN threshold compacted tiny conversations, null
+    config/ctx/cwd/messages raw-threw, renderer/
+    tracker setters stored poison. Fix (PROVISIONAL
+    deny/default): retries clamped [0,10] unreadable
+    =0, delay default/clamp 120 s, bogus level/
+    fallback = deny, unreadable allowed advertises
+    nothing, unreadable role refused (deny-all),
+    unreadable shapes degrade by name; normal
+    behaviour identical (TOOL_HINT byte-identical).
+    Proof: +14 tests
+    ra/tests/agent-helper-core-bounds.test.ts
+    registered offline (58 expects, negative control
+    pre-fix 0 pass/1 fail import-absent + live probe);
+    neighbours 125/0 across 10 files; full ra
+    offline list 5,786/8 (461 files: 7 contention
+    timeouts settled 44/0 + 25/0, brand drift
+    regen'd) -> effective 5,794/0; anubis full 524
+    pass/5 skip/0 (53 files); measured proof
+    `docs/assets/w1m-agent-helper-core-bounds.txt`.
+    No visible surface changed, no screenshots.
+    Residual: env/lanes/providers/models delegate
+    core null shapes (next W1-m surface);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W2 RELIABILITY SWEEP (LANDED 2026-12-09: ra 1563/0, CLI fuzz 298 cases 47→0, 12 store-corruption + 8 provider-chaos classes pinned, stress bounds, Board narrow fixes; test.sh E2E unproven in VM — needs live Ollama/keys): ("ALL TESTS"): full suites ra+anubis+smoke+cli-smoke+test.sh; CLI fuzz (every command --help, bad flags, missing args, malformed config, corrupt stores); chaos (provider 500s/timeouts/malformed streams/empty replies mid-task); TUI/Board screenshot QA narrow+wide. Every defect fixed + pinned by a test that fails on old behaviour. Zero known crash paths at close.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).

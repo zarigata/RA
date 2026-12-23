@@ -1,0 +1,61 @@
+W1-m agent.ts helper core bounds — measured proof 2026-12-23T02:20Z
+Probe: hostile shapes against the remaining exported agent.ts helpers
+(local only, no model/network calls). executeTaskAgent/runAdaptive are
+internal and reachable only via the now-bounded runTaskAgent entry, so
+this slice bounds the exported helper surface around them.
+
+Pre-fix throws/grants (probe 02:19Z):
+- withRetry(fn, Infinity) = unbounded retry storm on transient errors;
+  delayMs 1e12 collapsed to a 1 ms timer (TimeoutOverflowWarning),
+  NaN delay likewise; null fn raw TypeError; throwing onWait broke retry
+- resolveBashLevel returned bogus levels verbatim ("bogus" rule and
+  fallback); null command/patterns/rule raw-threw at the gate
+- buildToolHint("bash") string allowed substring-matched the tool
+  whitelist; null MCP entry / string skills raw-threw; partial profile
+  raw-threw in harnessHintLines
+- fallbackHintNote(null profile) raw-threw mid-failover
+- readAgentFile(null role) coerced to a "null.md" lookup (missing);
+  loadAgentPrompt(null) = "You are null."; loadAgentPermissions(null)
+  = null (defaults, not fail-closed)
+- bashPatternMatches(null) / loadProjectMemory(null) /
+  getMcpRuntime(null config|ctx) / planCompaction(null) raw-threw;
+  planCompaction NaN threshold compacted a tiny conversation
+- setActiveStreamRenderer("x") / setActiveSubagentTracker("x") stored
+  poison for the token/tree paths; onGlobalHook stored null handlers
+
+Post-fix (tests pin each; PROVISIONAL deny/default):
+- withRetry: fn must be a function (named TypeError); retries finite
+  clamped [0, WITH_RETRY_MAX=10], unreadable = 0; delay unreadable =
+  600 ms default, oversized clamps to the 120 s pacing ceiling; hostile
+  retry-after hint ignored; onWait observer errors swallowed
+- resolveBashLevel: unreadable command/patterns = deny; matching rule
+  with unreadable level = deny; bogus fallback = deny; undefined
+  fallback stays undefined (caller policy unchanged)
+- buildToolHint: undefined allowed = unrestricted (legacy), any other
+  unreadable shape advertises nothing; MCP/skill entries filtered to
+  shaped records; partial profile yields no hint lines
+- fallbackHintNote: unreadable ids named (unknown), no fabricated lines
+- readAgentFile: unreadable role = refused (permissions fail closed
+  deny-all, prompt "You are an agent.", meta {})
+- bashPatternMatches unreadable = false; loadProjectMemory unreadable
+  cwd = ""; getMcpRuntime unreadable config/context = empty runtime,
+  call refuses unknown server by name; setters store only shaped
+  values; onGlobalHook registers only string event + function handler,
+  emit payload coerced to a record
+- planCompaction: unreadable messages/entries/threshold = null
+- normal behaviour identical (TOOL_HINT byte-identical, levels,
+  retry/compaction plans pinned; neighbour + full suites below)
+
+Tests: ra/tests/agent-helper-core-bounds.test.ts 14 pass/0 fail
+(58 expects); negative control pre-fix src 0 pass/1 fail (import-absent
+WITH_RETRY_MAX) + live probe above; registered offline
+Neighbours: 125 pass/0 fail across 10 files (helper/run/dispatch/
+file-bounded/compaction-contract/compaction-policy/skill-catalog/
+tool-catalog/permission-matrix/agent-catalog-economy)
+Full ra offline list (bun test $(grep '^ra/tests/' scripts/offline-tests.txt),
+461 files): 5,786 pass/8 fail — 7 daemon/session/board contention
+timeouts (5.2-21.7 s under parallel crews; settled reruns daemon+
+sessions-v2+driveby+brand 44/0, session+stress-w2 25/0) + 1 brand
+drift (regen'd) -> effective 5,794 pass/0 fail; anubis full
+524 pass/5 skip/0 fail (53 files), offline list 515/2skip/0 (51 files)
+No visible surface changed, no screenshots.

@@ -140,19 +140,24 @@ type GlobalHookFn = (input: Record<string, unknown>) => void;
 const globalHooks = new Map<string, GlobalHookFn[]>();
 
 export function onGlobalHook(event: string, fn: GlobalHookFn): void {
+  // W1-m: an unreadable event/handler registers nothing — a poisoned
+  // entry would otherwise sit in the registry for the process life.
+  if (typeof event !== "string" || !event || typeof fn !== "function") return;
   if (!globalHooks.has(event)) globalHooks.set(event, []);
   globalHooks.get(event)!.push(fn);
 }
 
 export function emitGlobalHook(event: string, input: Record<string, unknown>): void {
-  for (const fn of globalHooks.get(event) ?? []) {
-    try { fn(input); } catch { /* ignore hook errors */ }
+  if (typeof event !== "string" || !event) return;
+  const payload = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  for (const fn of [...(globalHooks.get(event) ?? [])]) {
+    try { fn(payload); } catch { /* ignore hook errors */ }
   }
   // Imported Claude-Stop handlers ride agent.turn.end (Wave B). Fire-and-
   // forget: the turn already ended, decisions are non-blocking by design.
   // ponytail: cwd = process.cwd() — emitGlobalHook call sites don't carry one.
   if (event === "agent.turn.end") {
-    void runImportedHooksFor(event, input, process.cwd());
+    void runImportedHooksFor(event, payload, process.cwd());
   }
 }
 
@@ -259,6 +264,16 @@ export interface FallbackEvent {
   switchJustification?: string;
 }
 
+/** W1-m: hint lines for a shaped profile only — a partial/hostile
+ * profile yields no lines instead of a raw throw mid-prompt. */
+function safeHarnessHintLines(profile: unknown, opts: { editTools?: boolean }): string[] {
+  if (!profile || typeof profile !== "object") return [];
+  try {
+    const lines = harnessHintLines(profile as HarnessProfile, opts);
+    return Array.isArray(lines) ? lines.filter((l) => typeof l === "string") : [];
+  } catch { return []; }
+}
+
 /**
  * Build the tool-grammar hint appended to every agent system prompt.
  * - `allowed`: frontmatter `tools:` whitelist (lowercase tool names); verbs
@@ -275,8 +290,13 @@ export function buildToolHint(
 ): string {
   // P6.4: the hint only advertises verbs the role's task-fit subset
   // allows (intersected with the agent frontmatter whitelist).
+  // W1-m: undefined allowed = unrestricted (legacy); any other
+  // unreadable shape (a bare string substring-matched the whitelist)
+  // advertises nothing. Non-string entries never match a verb.
+  const allowedSet = allowed === undefined ? null
+    : new Set(Array.isArray(allowed) ? allowed.filter((a) => typeof a === "string").map((a) => a.toLowerCase()) : []);
   const want = (verb: string) =>
-    (!allowed || allowed.includes(verb.toLowerCase())) && (!subset || subsetAllows(subset, verb));
+    (!allowedSet || allowedSet.has(verb.toLowerCase())) && (!subset || subsetAllows(subset, verb));
   const sections: string[] = [];
   if (want("WRITE")) {
     sections.push(`WRITE path/to/file
@@ -336,7 +356,10 @@ new text 2
     // ROADMAP 516 residual: bounded skill catalog in the hint so
     // skills are discoverable without a guessed SKILL list turn;
     // no catalog supplied (bench/legacy callers) keeps the old line.
-    const catalog = opts?.skills ? renderSkillCatalog(opts.skills) : null;
+    const skillList = opts && typeof opts === "object" && Array.isArray(opts.skills)
+      ? opts.skills.filter((sk) => sk && typeof sk === "object" && typeof sk.name === "string" && typeof sk.description === "string")
+      : null;
+    const catalog = skillList?.length ? renderSkillCatalog(skillList) : null;
     sections.push(catalog ?? "Or: SKILL name|list   (load a skill's instructions)");
   }
   if (want("REPOMAP")) sections.push("Or: REPOMAP   (ranked repo overview: files + symbols)");
@@ -344,10 +367,13 @@ new text 2
   if (want("TODO")) sections.push("Or: TODO add <text> / TODO done <id> / TODO list");
   if (want("TASK")) sections.push(`Or: TASK <role> <task>   (spawn a subagent)
 Agents: ${taskCatalogHint()}`);
-  if (mcpTools && mcpTools.length) {
+  const mcpList = Array.isArray(mcpTools)
+    ? mcpTools.filter((t) => t && typeof t === "object" && typeof t.server === "string" && typeof t.name === "string")
+    : [];
+  if (mcpList.length) {
     // ROADMAP 516: large catalogs pin a head + MCPSEARCH discovery
     // instead of silently truncating at 20 (small = legacy verbatim).
-    const catalog = renderMcpCatalog(mcpTools);
+    const catalog = renderMcpCatalog(mcpList);
     if (catalog) sections.push(catalog);
   }
   if (want("DONE")) sections.push("Or: DONE — when finished, with a short summary.");
@@ -355,7 +381,7 @@ Agents: ${taskCatalogHint()}`);
     ...(want("WRITE") || want("EDIT") ? ["Use WRITE for new files and EDIT for changes, so edits are tracked and undoable. Do not create or edit files with BASH."] : []),
     // P11.3: a tool-set preset run offered no edit verb must not be
     // told how EDIT works; unset runs keep the legacy hint verbatim.
-    ...(profile ? harnessHintLines(profile, { editTools: opts?.editTools }) : []),
+    ...safeHarnessHintLines(profile, { editTools: opts && typeof opts === "object" && typeof opts.editTools === "boolean" ? opts.editTools : undefined }),
     "Return exactly one tool call, then stop and wait for the real result. Never simulate tool results or claim a file was written before the tool confirms it.",
     "Always produce real content.",
   ].join(" ");
@@ -374,10 +400,15 @@ ${footer}
  * the fallback model so prompt guidance and P4.4 enforcement agree.
  */
 export function fallbackHintNote(fromProfileId: string, toProfile: HarnessProfile, candidate: string, opts: { editTools?: boolean } = {}): string {
+  // W1-m: unreadable ids name themselves unknown, never coerce or
+  // raw-throw mid-failover; an unreadable profile carries no hint
+  // lines rather than fabricated guidance.
+  const named = (v: unknown) => (typeof v === "string" && v ? v : "(unknown)");
+  const profile = toProfile && typeof toProfile === "object" ? toProfile : null;
   return [
-    `[RA harness update: the previous model became unavailable; this turn now runs on ${candidate} under harness profile ${toProfile.id} (was ${fromProfileId}).`,
+    `[RA harness update: the previous model became unavailable; this turn now runs on ${named(candidate)} under harness profile ${named(profile?.id)} (was ${named(fromProfileId)}).`,
     `The tool/edit-format guidance below supersedes the earlier hint for the rest of this run:`,
-    ...harnessHintLines(toProfile, opts),
+    ...safeHarnessHintLines(profile, opts && typeof opts === "object" ? opts : {}),
     `]`,
   ].join("\n");
 }
@@ -401,7 +432,12 @@ export type AgentFileRead =
   | { kind: "refused"; reason: string };
 
 export function readAgentFile(role: string, cwd = process.cwd()): AgentFileRead {
-  const p = resolveAgentFile(role, cwd) ?? join(AGENTS_DIR, `${role}.md`);
+  // W1-m: an unreadable role is refused (permission callers fail
+  // closed on refused), never coerced into a "null.md" lookup; an
+  // unreadable cwd falls back to the process cwd.
+  if (typeof role !== "string" || !role) return { kind: "refused", reason: "agent role is unreadable (a non-empty string is required)" };
+  const dir = typeof cwd === "string" && cwd ? cwd : process.cwd();
+  const p = resolveAgentFile(role, dir) ?? join(AGENTS_DIR, `${role}.md`);
   const bounded = readTextFileBounded(p, AGENT_FILE_MAX_BYTES);
   if (bounded.ok) return { kind: "ok", raw: bounded.text };
   if (bounded.reason === "missing") return { kind: "missing" };
@@ -413,10 +449,11 @@ export function readAgentFile(role: string, cwd = process.cwd()): AgentFileRead 
 }
 
 export function loadAgentPrompt(role: string, cwd = process.cwd()): string {
+  const fallback = typeof role === "string" && role ? `You are ${role}.` : "You are an agent.";
   const read = readAgentFile(role, cwd);
-  if (read.kind !== "ok") return `You are ${role}.`;
+  if (read.kind !== "ok") return fallback;
   const body = read.raw.split("---").slice(2).join("---").trim();
-  return body || `You are ${role}.`;
+  return body || fallback;
 }
 
 export interface BashPatternRule {
@@ -501,6 +538,9 @@ export function loadAgentPermissionDetail(role: string, cwd = process.cwd()): {
 
 /** Shell-style glob match (`*` wildcard) for bash permission patterns. */
 export function bashPatternMatches(pattern: string, command: string): boolean {
+  // W1-m: unreadable pattern/command never matches (never raw-throws
+  // at the permission gate).
+  if (typeof pattern !== "string" || typeof command !== "string") return false;
   return globMatch(pattern, command.trim());
 }
 
@@ -515,12 +555,19 @@ export function resolveBashLevel(
   patterns: BashPatternRule[],
   fallback?: "allow" | "ask" | "deny" | undefined,
 ): "allow" | "ask" | "deny" | undefined {
+  // W1-m: unreadable command/patterns cannot be checked — deny,
+  // never raw-throw and never return a bogus level to the gate. A
+  // matching rule with an unreadable level denies (fail closed).
+  if (typeof command !== "string" || !Array.isArray(patterns)) return "deny";
+  const LEVELS = new Set(["allow", "ask", "deny"]);
+  const safeFallback = fallback !== undefined && LEVELS.has(fallback) ? fallback : fallback === undefined ? undefined : "deny";
   const resolveOne = (cmd: string): "allow" | "ask" | "deny" | undefined => {
     for (const r of patterns) {
+      if (!r || typeof r !== "object" || typeof r.pattern !== "string") continue;
       if (r.pattern === "*") continue;
-      if (bashPatternMatches(r.pattern, cmd)) return r.level;
+      if (bashPatternMatches(r.pattern, cmd)) return LEVELS.has(r.level) ? r.level : "deny";
     }
-    return fallback;
+    return safeFallback;
   };
   const segments = splitShellSegments(command);
   if (segments === null) {
@@ -577,6 +624,8 @@ export function loadAgentMeta(role: string, cwd = process.cwd()): AgentMeta {
  * layer — tools that know the touched-file set can filter via loadRules().
  */
 export function loadProjectMemory(cwd: string): string {
+  // W1-m: unreadable cwd injects no memory, never raw-throws.
+  if (typeof cwd !== "string" || !cwd) return "";
   // P8 W1-B4 --bare: minimal predictable start — no project memory,
   // no rules injection. The flag travels via env so every layer
   // (runner, agent, assistant lane) honours it identically.
@@ -1335,22 +1384,29 @@ let mcpRuntimeKey: string | null = null;
 
 /** Connect configured MCP servers once and cache the tool list + caller. */
 export async function getMcpRuntime(config: RaConfig, context: ToolContext = { cwd: process.cwd() }): Promise<McpRuntime> {
-  const servers = (config.mcp ?? {}) as Record<string, McpServerEntry>;
+  // W1-m: unreadable config/context = no servers configured (the
+  // call path still refuses by name), never a raw throw at startup.
+  const cfg = config && typeof config === "object" && !Array.isArray(config) ? config : ({} as RaConfig);
+  const ctx = context && typeof context === "object" && typeof context.cwd === "string" && context.cwd
+    ? context : { cwd: process.cwd() } as ToolContext;
+  const servers = (cfg.mcp && typeof cfg.mcp === "object" && !Array.isArray(cfg.mcp) ? cfg.mcp : {}) as Record<string, McpServerEntry>;
   // Hash-only runtime key: raw server config (env/headers/secrets) is never retained as a plaintext key.
-  const key = mcpConfigFingerprint(servers, context);
+  const key = mcpConfigFingerprint(servers, ctx);
   // Saved tool lists: session start serves the persisted list without
   // waiting on slow/dead servers (background + on-call refresh keep it
   // current); cachePath null (RA_MCP_TOOL_CACHE_PATH=off) = live load.
-  const list = mcpRuntime && mcpRuntimeKey === key ? mcpRuntime.tools : Object.keys(servers).length ? await loadMcpTools(servers, context, { cachePath: mcpToolCachePath() }) : [];
+  const list = mcpRuntime && mcpRuntimeKey === key ? mcpRuntime.tools : Object.keys(servers).length ? await loadMcpTools(servers, ctx, { cachePath: mcpToolCachePath() }) : [];
   mcpRuntime = {
     tools: list,
     call: async (name, args) => {
+      if (typeof name !== "string" || !name) throw new Error("unknown MCP server: (unreadable tool name)");
+      const callArgs = args && typeof args === "object" && !Array.isArray(args) ? args : {};
       const dot = name.indexOf(".");
       const server = dot === -1 ? name : name.slice(0, dot);
       const tool = dot === -1 ? "" : name.slice(dot + 1);
       const cfg = servers[server];
       if (!cfg) throw new Error(`unknown MCP server: ${server}`);
-      assertTool(context.capabilities, "mcp");
+      assertTool(ctx.capabilities, "mcp");
       // Per-server allowlist (Cline autoApprove / Codex enabled_tools): a
       // denied tool errors exactly like any other permission denial.
       if (!toolAllowed(toolFilterOf(cfg), tool)) {
@@ -1362,10 +1418,10 @@ export async function getMcpRuntime(config: RaConfig, context: ToolContext = { c
       // context.signal is per-call only inside the pool — it cannot poison
       // the shared client. A failed call is never silently re-executed;
       // the next call reconnects (see McpConnectionPool in mcp.ts).
-      const result = await callMcpPooled(server, cfg, tool, args, context);
+      const result = await callMcpPooled(server, cfg, tool, callArgs, ctx);
       // Reconnect-on-call refreshes the saved list (throttled, background):
       // swap this server's in-session tools when the fresh list lands.
-      void refreshMcpToolsOnCall(server, cfg, context).then((fresh) => {
+      void refreshMcpToolsOnCall(server, cfg, ctx).then((fresh) => {
         if (!fresh) return;
         const filter = toolFilterOf(cfg);
         const kept = list.filter((t) => t.server !== server);
@@ -1385,7 +1441,9 @@ let activeStreamRenderer: ((token: string) => void) | null = null;
 
 /** Install a token renderer (the TUI prints tokens as they arrive). */
 export function setActiveStreamRenderer(fn: ((token: string) => void) | null): void {
-  activeStreamRenderer = fn;
+  // W1-m: only a function (or explicit null) is stored — poison
+  // would crash the token path mid-stream.
+  activeStreamRenderer = typeof fn === "function" ? fn : null;
 }
 
 export function getActiveStreamRenderer(): ((token: string) => void) | null { return activeStreamRenderer; }
@@ -1474,23 +1532,32 @@ function quotaResetUntil(e: unknown): number | undefined {
 }
 
 /** One retry with backoff on transient errors; permanent errors pass through. */
+/** W1-m retry ceiling PROVISIONAL: no caller needs more; an
+ * unreadable/Infinity count must never become a retry storm. */
+export const WITH_RETRY_MAX = 10;
 export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 600, opts?: { onWait?: (ms: number) => void }): Promise<T> {
+  if (typeof fn !== "function") throw new TypeError("withRetry: fn is unreadable (a function is required)");
+  const tries = Number.isFinite(retries) ? Math.min(WITH_RETRY_MAX, Math.max(0, Math.floor(retries))) : 0;
+  // Unreadable delay = the 600 ms default; oversized clamps to the
+  // 120 s pacing ceiling instead of collapsing to a 1 ms timer.
+  const delay = Number.isFinite(delayMs) && delayMs >= 0 ? Math.min(delayMs, 120_000) : 600;
   try {
     return await fn();
   } catch (e) {
     // P7: policy/budget denials are decisions, not transients — never retry.
     if (isPolicyDenial(e)) throw e;
-    if (retries > 0 && isTransientError(e)) {
+    if (tries > 0 && isTransientError(e)) {
       // Rate-limit pacing hint (P5.6 lane policy): never retry sooner
       // than the provider's retry-after; capped so a far reset fails
       // over to the next lane instead of stalling the run.
-      const hint = providerKindOf(e) === "rate-limit" ? (e as { retryAfterMs?: number }).retryAfterMs : undefined;
-      const wait = hint != null ? Math.min(Math.max(delayMs, hint), 120_000) : delayMs;
+      const rawHint = providerKindOf(e) === "rate-limit" ? (e as { retryAfterMs?: number }).retryAfterMs : undefined;
+      const hint = Number.isFinite(rawHint) && (rawHint as number) >= 0 ? rawHint : undefined;
+      const wait = hint != null ? Math.min(Math.max(delay, hint), 120_000) : delay;
       // P10.3: the retry stage is the backoff wait itself, measured.
       const waitStart = Date.now();
       await new Promise((r) => setTimeout(r, wait));
-      opts?.onWait?.(Date.now() - waitStart);
-      return withRetry(fn, retries - 1, delayMs * 2, opts);
+      try { if (typeof opts?.onWait === "function") opts.onWait(Date.now() - waitStart); } catch { /* observer never breaks retry */ }
+      return withRetry(fn, tries - 1, delay * 2, opts);
     }
     throw e;
   }
@@ -1501,7 +1568,7 @@ export async function withRetry<T>(fn: () => Promise<T>, retries = 1, delayMs = 
 let activeTracker: SubagentTree | null = null;
 
 export function setActiveSubagentTracker(tree: SubagentTree | null): void {
-  activeTracker = tree;
+  activeTracker = tree && typeof tree === "object" ? tree : null;
 }
 
 export function getActiveSubagentTracker(): SubagentTree | null {
@@ -1527,8 +1594,13 @@ export function planCompaction(
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
   thresholdChars = COMPACTION_THRESHOLD_CHARS,
 ): CompactionPlan | null {
+  // W1-m: unreadable messages/threshold never compact (a NaN
+  // threshold previously compacted under-threshold conversations).
+  if (!Array.isArray(messages)) return null;
+  if (messages.some((m) => !m || typeof m !== "object" || typeof m.content !== "string")) return null;
+  const threshold = Number.isFinite(thresholdChars) && thresholdChars >= 0 ? thresholdChars : COMPACTION_THRESHOLD_CHARS;
   const total = messages.reduce((n, m) => n + m.content.length, 0);
-  if (total <= thresholdChars || messages.length < 5) return null;
+  if (total <= threshold || messages.length < 5) return null;
   const keep = [messages[0], messages[messages.length - 2], messages[messages.length - 1]].filter(Boolean);
   const keepSet = new Set(keep);
   const summarize = messages.slice(1, -2).filter((m) => !keepSet.has(m));

@@ -6523,6 +6523,41 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     renders unbounded);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m list-imported/verify manifest-row
+    render bounds (2026-12-23 loop 2216Z):**
+    pre-fix proven live at dfbbcc8 (temp-HOME
+    manifests): null row raw TypeError on
+    list-imported (r.id) and verify
+    (r.hookDefs), 100K id/path/note/source
+    rendered whole (300,086 chars list,
+    200,143 verify), 5,000 rows whole
+    (152,826 / 368,941), junk hooksEnabled
+    "yes" rendered [hooks RUNNABLE]. Fix
+    mirroring listStoresText: fields 512
+    named truncation, rows 100 named
+    omission, junk rows named in list /
+    mismatch refusal in verify (exit 1),
+    hooks-runnable only === true, junk field
+    types never crash, normal listing
+    byte-identical pinned. Proof: +5 tests
+    ra/tests/commands-plugins-manifest-row-
+    bounds.test.ts registered offline (549
+    files), scoped+neighbours 59/0 across 6
+    files; measured proof
+    `docs/assets/w1m-plugins-manifest-row-
+    bounds.txt`; brand inventory
+    regenerated. Full ra offline temp-HOME
+    2 chunks: 6,098 pass / 2 fail (498 list
+    files; both pack-inventory temp-HOME
+    env, scoped real-HOME re-run 7/0 — clean
+    full-list green NOT claimed); anubis
+    full 524/5skip/0 across 53 files.
+    Logic-only, no UI change, no
+    screenshots. Residual: next W1-m
+    delegate entry-bounds audit surface
+    (commands/* siblings beyond teams/
+    plugins/sandbox); CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

@@ -67,8 +67,18 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
 
   if (action === "list-imported") {
     const { imports } = loadManifest(home);
+    /* W1-m manifest-row render bounds (PROVISIONAL, 2026-12-23):
+     * hostile ~/.ra/imports.json rows raw-crashed on null (TypeError
+     * r.id), rendered 100K fields whole (300,086 chars) and 5,000
+     * rows whole. Fields 512 / rows 100 mirror listStoresText;
+     * junk rows named, never crash; normal listing byte-identical. */
+    const shown = imports.slice(0, PLUGINS_RENDER_ROWS_MAX);
     const text = imports.length
-      ? [`${BRAND.proseName} imported plugins (~/.ra/imports.json)`, ...imports.map((r) => `  ${r.id} → ${r.targetPath ?? `(no files — ${r.note ?? "snippet only"})`}${r.hooksEnabled ? " [hooks RUNNABLE]" : ""}${r.targetDigest ? ` [pin ${shortDigest(r.targetDigest)}]` : " [unpinned]"}${r.installSource ? ` [src ${r.installSource}]` : ""}`)]
+      ? [`${BRAND.proseName} imported plugins (~/.ra/imports.json)`, ...shown.map((r) => {
+          if (!r || typeof r !== "object" || Array.isArray(r)) return "  (junk manifest row — not an import record; fix or remove it in ~/.ra/imports.json)";
+          const target = typeof r.targetPath === "string" && r.targetPath ? boundPluginsRender(r.targetPath, "target path") : `(no files — ${typeof r.note === "string" && r.note ? boundPluginsRender(r.note, "note") : "snippet only"})`;
+          return `  ${boundPluginsRender(r.id, "id")} → ${target}${r.hooksEnabled === true ? " [hooks RUNNABLE]" : ""}${typeof r.targetDigest === "string" && r.targetDigest ? ` [pin ${shortDigest(r.targetDigest)}]` : " [unpinned]"}${typeof r.installSource === "string" && r.installSource ? ` [src ${boundPluginsRender(r.installSource, "install source")}]` : ""}`;
+        }), ...(imports.length > shown.length ? [`  Showing ${shown.length} of ${imports.length} imports (${imports.length - shown.length} more omitted in plugins render: exceeds the ${PLUGINS_RENDER_ROWS_MAX}-row cap).`] : [])]
       : ["No imports yet. Run: ra plugins"];
     return { code: 0, data: imports, text: text.join("\n") };
   }
@@ -77,8 +87,9 @@ export function pluginsCommand(args: string[], opts: { json?: boolean; home?: st
     const results = verifyImported(home, name && !name.startsWith("--") ? name : undefined);
     if (name && !results.length) return { code: 1, data: { ok: false, error: `not imported: ${boundPluginsRender(name, "name")}` }, text: `Not imported: ${boundPluginsRender(name, "name")}. Try: ra plugins list-imported` };
     const bad = results.filter((r) => r.state === "mismatch" || r.state === "missing");
+    const shown = results.slice(0, PLUGINS_RENDER_ROWS_MAX);
     const text = results.length
-      ? [`${BRAND.proseName} plugins verify — ${results.length} import(s), ${bad.length} refused`, ...results.map((r) => `  ${r.state === "ok" ? "✓" : r.state === "mismatch" || r.state === "missing" ? "✗" : "○"} ${r.id} [${r.state}] ${r.detail}`)]
+      ? [`${BRAND.proseName} plugins verify — ${results.length} import(s), ${bad.length} refused`, ...shown.map((r) => `  ${r.state === "ok" ? "✓" : r.state === "mismatch" || r.state === "missing" ? "✗" : "○"} ${boundPluginsRender(r.id, "id")} [${boundPluginsRender(r.state, "state")}] ${boundPluginsRender(r.detail, "detail")}`), ...(results.length > shown.length ? [`  Showing ${shown.length} of ${results.length} imports (${results.length - shown.length} more omitted in plugins render: exceeds the ${PLUGINS_RENDER_ROWS_MAX}-row cap).`] : [])]
       : ["No imports yet. Run: ra plugins"];
     return { code: bad.length ? 1 : 0, data: results, text: text.join("\n") };
   }

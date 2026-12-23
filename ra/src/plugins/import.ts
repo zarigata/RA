@@ -588,17 +588,24 @@ export interface ImportVerify {
 export function verifyImported(home = homedir(), name?: string): ImportVerify[] {
   const { imports } = loadManifest(home);
   return imports
-    .filter((r) => !name || r.id === name || r.name === name)
+    /* W1-m manifest-row bounds (PROVISIONAL, 2026-12-23): a null/
+     * junk row in ~/.ra/imports.json raw-crashed verify (TypeError
+     * r.hookDefs). Junk rows refuse by name as mismatch, never
+     * crash or silently pass; normal rows unchanged. */
+    .filter((r) => !name || (r && typeof r === "object" && (r.id === name || r.name === name)))
     .map((r): ImportVerify => {
-      if (r.hookDefs?.length && r.hookDigest && hookDefsDigest(r.hookDefs) !== r.hookDigest) {
+      if (!r || typeof r !== "object" || Array.isArray(r)) {
+        return { id: "(junk manifest row)", name: "(junk manifest row)", state: "mismatch", detail: "manifest row is not an import record — fix or remove it in ~/.ra/imports.json, then re-run verify" };
+      }
+      if (Array.isArray(r.hookDefs) && r.hookDefs.length && typeof r.hookDigest === "string" && r.hookDigest && hookDefsDigest(r.hookDefs) !== r.hookDigest) {
         return { id: r.id, name: r.name, state: "mismatch", detail: "runnable hook definitions changed since import (hook pin mismatch) — hooks refused at runtime; re-import from a trusted source to re-pin" };
       }
-      if (!r.targetPath) {
-        return r.originDigest
+      if (typeof r.targetPath !== "string" || !r.targetPath) {
+        return typeof r.originDigest === "string" && r.originDigest
           ? { id: r.id, name: r.name, state: "no-files", detail: `no installed files; origin pinned ${shortDigest(r.originDigest)}` }
           : { id: r.id, name: r.name, state: "unpinned", detail: "no installed files and no digest pin (legacy record)" };
       }
-      if (!r.targetDigest) return { id: r.id, name: r.name, state: "unpinned", detail: `installed at ${r.targetPath} without a digest pin (legacy record — remove + re-import to pin)` };
+      if (typeof r.targetDigest !== "string" || !r.targetDigest) return { id: r.id, name: r.name, state: "unpinned", detail: `installed at ${r.targetPath} without a digest pin (legacy record — remove + re-import to pin)` };
       if (!existsSync(r.targetPath)) return { id: r.id, name: r.name, state: "missing", detail: `installed target vanished: ${r.targetPath} (pinned ${shortDigest(r.targetDigest)})` };
       try {
         const now = treeDigest(r.targetPath).digest;

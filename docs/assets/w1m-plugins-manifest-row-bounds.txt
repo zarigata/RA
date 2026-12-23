@@ -1,0 +1,21 @@
+W1-m list-imported/verify manifest-row render bounds
+2026-12-23 loop 2216Z, negative control at dfbbcc8 (probe, temp HOME manifests)
+
+Pre-fix proven live:
+- null manifest row: list-imported raw TypeError (r.id), verify raw TypeError (r.hookDefs)
+- 100K id/targetPath/note/installSource: list render 300,086 chars whole
+- 100K id/targetPath: verify render 200,143 chars whole
+- 5,000 rows: list 152,826 chars, verify 368,941 chars, all rows whole
+- junk hooksEnabled "yes" rendered [hooks RUNNABLE]
+
+Fix (PROVISIONAL caps mirroring listStoresText): fields 512 chars
+named truncation, rows 100 with named omission, junk rows named
+(list) / mismatch refusal (verify, exit 1), hooks-runnable only
+on === true, junk field types never crash. Normal listing
+byte-identical (pinned).
+
+Post-fix probe: null row list 131 chars code 0, verify 181 chars
+code 1; huge fields list 1,862 / verify 1,239 chars; 5,000 rows
+list 2,820 / verify 7,335 chars. Tests +5
+ra/tests/commands-plugins-manifest-row-bounds.test.ts (offline
+list 549 files). Logic-only, no UI change, no screenshots.

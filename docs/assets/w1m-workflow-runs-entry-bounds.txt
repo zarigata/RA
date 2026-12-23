@@ -1,0 +1,39 @@
+W1-m workflows/runs.ts entry bounds — measured proof (2026-12-23 loop 1116Z)
+Run records come off disk; only id+workflow were proven strings
+before the startedAt sort. Pre-fix live probe:
+- listWorkflowRuns THROW TypeError on missing/null/number/bool/
+  object startedAt (position-dependent: junk in last filename
+  slot or all-junk dir crashes b.startedAt.localeCompare)
+- junk startedAt "zzzz" sorted newest, ahead of real ISO records
+- 1 MB id and 1 MB workflow listed whole; runsDir-as-file THROW
+  ENOTDIR despite "corrupt files skipped, never fatal"
+- saveRunRecord(null) THROW TypeError; missing id wrote
+  "undefined.json"; id "../escape" wrote OUTSIDE the runs dir;
+  slash id ENOENT, 100k id ENAMETOOLONG with the id echoed in the
+  error; cyclic record THROW raw JSON TypeError; null runsDir
+  THROW raw TypeError
+- empty RA_WORKFLOWS_RUNS_DIR became the empty path
+Post-fix same probe: clean.
+- saneStartedAt: bounded (64) parseable ISO-date string keeps its
+  newest-first place; junk normalises to "" (record still lists,
+  sorts oldest, no non-string timestamp reaches consumers)
+- identity cap WORKFLOW_RUN_IDENTITY_MAX=512 PROVISIONAL; over-cap
+  or unsafe-id records skipped like corrupt files; junk/file
+  runsDir lists []
+- save: safe single-segment id required (separators/dot-segments/
+  NUL refused), named WorkflowRunsError refusals never echo the
+  id, serialised size cap = read cap (8 MiB) so save never writes
+  a record listing would skip; empty env override = unset
+- normal records identical (runner ids wf-<base36>-<slug>,
+  ISO startedAt; round-trip test-pinned byte-identical)
+Tests: +8 ra/tests/workflow-runs-entry-bounds.test.ts registered
+offline (527 files); neighbours 53/0 (6 files; workflows.test.ts
+e2e timeout flake under load, 19/0 solo); anubis 524 pass/5
+skip/0 (53 files). full ra offline list completed 6432 pass/2 skip/8 fail (530 files, 630s):
+4 timeout-class under load (daemon/session/sessions-v2/checkpoint,
+untouched surface), tmp-leak (this slice's test file pre-cleanup-fix,
+fixed + re-proven 13/0 with tmp-leak), brand-inventory (regen in
+close-out, 12/0), SSE-cap (green solo in 34/2 batch), surface-wiring
+pin pre-existing drift on HEAD (toolCalls: opts.toolCalls absent in
+remote.ts, untouched surface) — no full-list green claimed. No visible surface changed,
+no screenshots.

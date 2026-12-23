@@ -5600,6 +5600,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     audit surface (workflows/runs.ts startedAt sort
     on junk records); CONFIG_FILE_MAX_BYTES owner
     call (director-gated).
+  - [x] **W1-m residual: workflows/runs.ts entry
+    null/hostile bounds** (**DONE 2026-12-23 loop
+    iteration 1116Z**): run records off disk, only
+    id+workflow proven strings before the startedAt
+    sort — missing/null/number/bool/object startedAt
+    crashed listWorkflowRuns (position-dependent),
+    junk "zzzz" sorted newest, 1 MB id/workflow
+    listed whole, runsDir-as-file threw ENOTDIR;
+    saveRunRecord crashed on null, missing id wrote
+    "undefined.json", id "../escape" wrote outside
+    the runs dir, slash/huge ids raw ENOENT/
+    ENAMETOOLONG (id echoed), cyclic raw TypeError;
+    empty RA_WORKFLOWS_RUNS_DIR became "" (all
+    proven live). Fix (PROVISIONAL deny/default):
+    saneStartedAt (bounded parseable ISO or "",
+    junk sorts oldest, record still lists), identity
+    cap 512, safe single-segment id on save+list,
+    named WorkflowRunsError refusals never echoing
+    the id, save size cap = read cap, junk dir = [],
+    empty env = unset; normal records identical.
+    Proof: +8 tests ra/tests/workflow-runs-entry-
+    bounds.test.ts registered offline (527 files);
+    neighbours 53/0 (6 files, workflows e2e timeout
+    flake under load, 19/0 solo); anubis 524 pass/5
+    skip/0 (53 files); full ra offline list completed 6432 pass/2 skip/8
+    fail (530 files): 4 timeout-class under load +
+    tmp-leak (this slice's test pre-cleanup-fix,
+    fixed, re-proven) + brand-inventory (regen,
+    12/0) + SSE-cap (green solo) + surface-wiring
+    pin pre-existing drift on HEAD (remote.ts,
+    untouched), no full-list green claimed; measured
+    proof `docs/assets/w1m-workflow-runs-entry-
+    bounds.txt`. No visible surface changed, no
+    screenshots. Residual: next W1-m audit surface
+    (workflows/load.ts + validate.ts entry on junk
+    defs); CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).
 - [ ] W5 V1.0 GATE (IN PROGRESS 2026-12-11: fresh-clone proof 1635/0, CHANGELOG.md written; NVIDIA wave complete 8/8 with 0/5 tuned earned — iteration-2 repairs landed 2026-12-11 (TOOL:/bold-verb dialects, completion-repair bound, kimi retry raise, minimax search-replace pacing, laguna token discipline, nemotron aggressive repair; ra 1653/0, anubis 394/5skip/0, smoke 5672/5672); remaining = captain re-gates per benchmarks/ITERATION2_FIRE_LIST.md (≥4 tuned families) + hybrid 900s, then version 1.0.0): release criteria — all suites green; audit blockers zero; live tuned cells for ≥4 families; hybrid 900s re-fire evidence; docs complete; install path clean (`ra` runs from fresh clone); CHANGELOG. Version 1.0.0 only when the gate passes. Repairs landed ≠ tuned earned.

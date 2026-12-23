@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4422 tracked text files (plus filename matches);
-53101 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4424 tracked text files (plus filename matches);
+53107 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,9 +19,9 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9361 |
-| internal-id | 7412 |
-| historical | 36292 |
+| brand-label | 9364 |
+| internal-id | 7414 |
+| historical | 36293 |
 | gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
@@ -49,13 +49,13 @@ single count.
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2434 | 2577 | 377 | 0 | 5388 |
+| social-release-assets | 2437 | 2578 | 378 | 0 | 5393 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
 | tests | 3615 | 1697 | 0 | 11 | 5323 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1178 | 1071 | 0 | 2 | 2251 |
-| other | 92 | 555 | 0 | 0 | 647 |
+| other | 92 | 556 | 0 | 0 | 648 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,13 +66,13 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34428 |
-| anubis | 4841 |
+| ra | 34432 |
+| anubis | 4842 |
 | legacyPath | 4460 |
 | raEnv | 4137 |
 | egyptian | 3113 |
 | anubisEnv | 1341 |
-| filename | 506 |
+| filename | 507 |
 | relicAgent | 145 |
 | relic | 130 |
 
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 479 |
+| `scripts/offline-tests.txt` | 480 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

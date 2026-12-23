@@ -1,0 +1,13 @@
+W1-m pack-inventory entry bounds — measured 2026-12-23 (logic-only, no UI change)
+Pre-fix live probe (expandPackInventory):
+  null def/pack, junk items, null item -> raw TypeError
+  junk kind -> silently expanded as read step; missing pattern -> expanded
+  regex-hostile id "a(b" -> recorded handler SyntaxError
+  5,000,000-char label -> expanded (title 5,000,009 chars)
+  junk budgetTokens/recordedHandlers -> silently accepted
+  throwing pack getter -> leaked "boom-secret"
+Post-fix: every case above refuses by name (WorkflowConfigError,
+"pack-inventory: ..."), getter value never echoed; caps PROVISIONAL
+(items 256, label 512, strings 1024, slug ids/groups, dup ids refused,
+handler prompts bounded to 1 MiB, non-string prompt = empty).
+Normal zaryville/mmorpg expansion unchanged (existing suite green).

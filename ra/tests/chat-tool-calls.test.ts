@@ -132,7 +132,7 @@ describe("surface wiring pins", () => {
     expect(read("src/tui/app.ts")).toContain("reply(out, turnToolCalls)");
     expect(read("src/tui/app.ts")).toContain("reply(result.output, turnToolCalls)");
     expect(read("src/tui/legacy.ts")).toContain("reply(out, turnToolCalls)");
-    expect(read("src/server/remote.ts")).toContain("toolCalls: opts.toolCalls");
+    expect(read("src/server/remote.ts")).toContain("safeGet(opts, \"toolCalls\")"); // W1-m remote bounds: snapshot, not direct opts read
     expect(read("src/server/daemon.ts")).toContain("toolCalls: body.toolCalls");
   });
 });

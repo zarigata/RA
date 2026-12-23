@@ -527,3 +527,4 @@ ra/tests/plain-words-entry-bounds.test.ts
 ra/tests/workflow-runs-entry-bounds.test.ts
 ra/tests/workflow-load-validate-entry-bounds.test.ts
 ra/tests/workflow-runner-entry-bounds.test.ts
+ra/tests/pack-inventory-entry-bounds.test.ts

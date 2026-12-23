@@ -5705,6 +5705,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     change). Residual: next
     W1-m audit surface; CONFIG_FILE_MAX_BYTES owner
     call (director-gated).
+  - [x] **W1-m residual: workflows/pack-inventory.ts
+    entry null/hostile bounds** (**DONE 2026-12-23
+    loop**): junk def/pack/items raw TypeErrors, junk
+    kind silently became a read step, missing pattern
+    expanded, regex-hostile id crashed recorded
+    handlers (SyntaxError), 5 MB label expanded, junk
+    budget/handlers accepted, throwing getter leaked
+    its value (all proven live). Fix (PROVISIONAL
+    caps): named WorkflowConfigError refusals,
+    sanitized item copies (items 256, label 512,
+    strings 1024, slug ids/groups, dup ids, bounded
+    args/maxLines), handler prompts bounded 1 MiB;
+    normal zaryville/mmorpg expansion identical.
+    Also fixed stale chat-tool-calls surface pin
+    (remote.ts safeGet stamp). Proof: +3 tests
+    ra/tests/pack-inventory-entry-bounds.test.ts
+    registered offline (530 files); scoped trio
+    17/0; full ra offline 5,938 pass/5 fail (482
+    files) — 3 contention timeouts solo-green,
+    brand-inventory regen green, stale pin fixed
+    green -> effective 5,943/0 across passes;
+    anubis 524 pass/5 skip/0 (53 files); measured
+    proof `docs/assets/w1m-pack-inventory-entry-
+    bounds.txt`. Logic-only, no UI change, no
+    screenshots. Residual: next W1-m audit surface;
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

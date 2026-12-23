@@ -1,0 +1,47 @@
+W1-m team.ts runMoaTeam entry null/hostile bounds — measured proof
+2026-12-23 loop iteration 1746Z (logic-only, no UI change, no screenshots)
+No paid model runs; synthetic values, unreadable-ctx dispatch refusal only.
+
+Pre-fix probe (live, HEAD 99c6207):
+  null/num task, null config/ctx/options  raw TypeError
+  getter options.roles / config.moa /
+    config.agent / config.permission      raw getter throw (boom-*)
+  roles string / junk entries /
+    config.moa.roles string               raw TypeError (.map / name.trim)
+  config.moa = 42                         silently defaulted roles and
+                                          attempted provider dispatch
+  200k roles                              mapped+Set-scanned whole (312ms)
+                                          before length refusal
+  5M-char role                            trim/lowercase-copied whole
+  concurrency NaN/1e9/"2"                 refused only inside settledPool,
+                                          after progress already emitted
+  onProgress junk / throwing              raw TypeError / boom killed run
+  5M-char task                            stored + returned whole
+                                          (taskLen 5000000)
+  100k-entry config.agent                 Object.keys scanned per role,
+                                          proceeded to provider attempt
+
+Fix (PROVISIONAL named refusal / deny-to-default / caps):
+  junk task/config/ctx/options UsageError by name; throwing getters
+  (options, config moa/agent/permission/agent_limits, ctx.signal,
+  readonly spread) named unreadable refusal before any model call;
+  junk config.moa refuses (never silently defaults into dispatch),
+  junk permission/tool deny-to-default with readonly denies forced;
+  roles array checked before mapping (1-16, entries strings <=512,
+  alias-dup planner+thoth still refused, exact known-role casing
+  still wins); agent table >4096 refuses by name; concurrency
+  integer 1-16 validated before progress/dispatch; onProgress
+  junk/throwing ignored (observability only); task capped 128Ki
+  with named truncation marker in prompt/label/synthesis/return
+  (at-cap byte-identical); failure model getter-safe capped 512,
+  failure/synthesis errors redacted + capped 8Ki with marker.
+  Valid-shape behaviour identical (alias roles, unreadable-ctx
+  structured failure, junk-signal named refusal preserved).
+
+Proof: +6 tests ra/tests/team-run-entry-bounds.test.ts
+(registered offline, 541 files); negative control: pre-fix probe
+above + new suite 0 pass pre-fix; scoped + neighbours + drift +
+brand numbers in ROADMAP entry (brand inventory regenerated).
+Full offline list NOT run (hard clock) — no full green claimed.
+Residual: swarm.ts startSwarm/runSwarm entry audit;
+CONFIG_FILE_MAX_BYTES director-gated.

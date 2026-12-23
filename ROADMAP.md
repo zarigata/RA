@@ -6130,6 +6130,49 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: team.ts runMoaTeam entry;
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m team.ts runMoaTeam entry
+    null/hostile bounds (2026-12-23 loop
+    1746Z):** pre-fix proven live at 99c6207:
+    null/junk task/config/ctx/options and
+    roles string/junk entries raw TypeError,
+    getter options/config raw-threw, junk
+    config.moa silently defaulted into a
+    provider attempt, 200k roles mapped whole
+    before refusal, 5M role copied whole,
+    concurrency junk refused only inside the
+    pool after progress, junk/throwing
+    onProgress killed the run, 5M task stored
+    + returned whole, 100k agent table scanned
+    per role into dispatch. Fix (PROVISIONAL
+    named refusal / deny-to-default / caps
+    mirroring prior W1-m): junk shapes and
+    throwing getters UsageError by name before
+    any model call, junk moa refuses, junk
+    permission deny-to-default with readonly
+    denies forced, roles checked before mapping
+    (1-16, entry <=512, alias-dup refused,
+    known-role casing wins), agent table
+    >4096 refuses, concurrency 1-16 validated
+    pre-progress, onProgress junk/throwing
+    ignored, task capped 128Ki with named
+    marker (at-cap byte-identical), failure
+    model getter-safe capped 512, errors
+    redacted capped 8Ki. Proof: +6 tests
+    ra/tests/team-run-entry-bounds.test.ts
+    registered offline (541 files), negative
+    control pre-fix probe + suite 0 pass;
+    scoped+neighbours+drift+brand 91/0 across
+    8 files (board suite needed --timeout
+    30000 under box load 2.47; 5s default
+    timed out twice, passes 6/0 raised),
+    brand inventory regenerated; measured
+    proof `docs/assets/w1m-team-run-entry-
+    bounds.txt`. Full offline list NOT run
+    (hard clock) — no full green claimed.
+    Logic-only, no UI change, no screenshots.
+    Residual: swarm.ts startSwarm/runSwarm
+    entry audit; CONFIG_FILE_MAX_BYTES owner
+    call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

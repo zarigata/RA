@@ -31,6 +31,27 @@ export type StationarityBound = number | "off";
  * unchanged); a present-but-hostile value is REFUSED (throws,
  * naming it) — never clamped/coerced, which would mislabel the run.
  */
+// W1-m entry bounds (PROVISIONAL, 2026-12-24): the refusal label
+// never invokes hostile code (throwing toString/Symbol.toPrimitive/
+// proxy traps escaped as raw foreign errors) and never materialises
+// an unbounded string before the 80-char cap (huge toString/array
+// join). Primitive labels stay byte-identical; non-primitives are
+// named by type only. stationarityThreshold likewise never passes a
+// hostile bound through verbatim (NaN would silently disable the
+// trigger, 0/negative stall instantly, non-numbers leak into the
+// tracker): invalid direct entry falls back to the default bound,
+// mirroring stall-detector threshold handling. Only "off" opts out.
+function refusalLabel(value: unknown): string {
+  if (typeof value === "string") {
+    return JSON.stringify(value.slice(0, 80)).slice(0, 80);
+  }
+  if (value === null || typeof value === "number"
+    || typeof value === "boolean" || typeof value === "bigint") {
+    return JSON.stringify(String(value)).slice(0, 80);
+  }
+  return JSON.stringify(`<${typeof value}>`);
+}
+
 export function resolveStationarity(value: unknown): StationarityBound | undefined {
   if (value === undefined) return undefined;
   if (value === "off") return "off";
@@ -39,11 +60,15 @@ export function resolveStationarity(value: unknown): StationarityBound | undefin
     return value;
   }
   throw new Error(
-    `Invalid stationarity: ${JSON.stringify(String(value)).slice(0, 80)} (expected an integer identical-step bound in ${STATIONARITY_MIN}..${STATIONARITY_MAX} or "off")`,
+    `Invalid stationarity: ${refusalLabel(value)} (expected an integer identical-step bound in ${STATIONARITY_MIN}..${STATIONARITY_MAX} or "off")`,
   );
 }
 
 /** StallTracker threshold for a bound: "off" = never fires. */
 export function stationarityThreshold(bound: StationarityBound): number {
-  return bound === "off" ? Number.POSITIVE_INFINITY : bound;
+  if (bound === "off") return Number.POSITIVE_INFINITY;
+  return typeof bound === "number" && Number.isInteger(bound)
+    && bound >= STATIONARITY_MIN && bound <= STATIONARITY_MAX
+    ? bound
+    : STATIONARITY_DEFAULT;
 }

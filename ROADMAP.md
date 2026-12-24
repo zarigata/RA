@@ -7865,6 +7865,40 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate beyond stall-detector.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m stationarity.ts
+    direct entry bounds (2026-12-24 loop
+    1816Z):** next delegate beyond
+    stall-detector.ts (its threshold
+    sibling). Pre-fix probe at 47c8cfb:
+    throwing toString/Symbol.toPrimitive/
+    proxy escaped resolveStationarity as
+    raw foreign errors, huge toString
+    (5MB) / array join materialised
+    unbounded before the 80-char label
+    slice, stationarityThreshold passed
+    hostile bounds verbatim (NaN silently
+    disables, 0/negative instant-stall,
+    non-numbers leak into tracker). Fix
+    (PROVISIONAL): refusal label never
+    invokes foreign code — primitives
+    byte-identical (huge string capped
+    pre-stringify, same bytes),
+    non-primitives named by type;
+    invalid threshold falls back to
+    default bound 8, only "off" opts out
+    (+Infinity bound refused as before).
+    Proof: +4 tests (registered offline
+    list); scoped+neighbours 30/0 (5
+    files); brand+module-prose 21/0,
+    brand inventory regen (counts only).
+    Full ra+anubis offline NOT run —
+    cannot fit 18:34Z cutoff; owed full
+    verification banked in claim
+    ra-loop-2026-12-24-1816.md for next
+    loop. Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    stationarity.ts; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

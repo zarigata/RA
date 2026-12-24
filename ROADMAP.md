@@ -7958,6 +7958,17 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m delegate beyond
     tier.ts; CONFIG_FILE_MAX_BYTES
     director-gated.
+    Owed verification CLOSED 2026-12-24
+    loop 2016Z at 2e2d8be (sharded
+    offline temp-HOME, fixed shard-list
+    script, logs verify-2016/):
+    ra-shard-00 4304/2 (pack temp-HOME
+    known-env x2, solo real-HOME 7/0),
+    ra-shard-01 1939/1 (5s contention
+    timeout, solo 5/0), anubis
+    589/2skip/0; effective green
+    6246 ra tests, single-run clean
+    NOT claimed.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

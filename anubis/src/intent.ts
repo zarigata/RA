@@ -19,8 +19,18 @@ const RULES: Array<{ intent: Intent; re: RegExp }> = [
   { intent: "question", re: /\b(what|why|how|when|where|is|are|does|can|should)\b/i },
 ];
 
+// W1-m entry bounds: junk (non-string) is absent, never a throw;
+// detection scans only a bounded head window (PROVISIONAL cap —
+// intent keywords are prompt-head signals; a keyword buried past
+// the cap does not steer classification, and hostile huge input
+// cannot force an unbounded regex scan).
+export const INTENT_SCAN_MAX_CHARS = 8192;
+
+const scanHead = (text: unknown): string =>
+  typeof text === "string" ? text.slice(0, INTENT_SCAN_MAX_CHARS) : "";
+
 export function detectIntent(text: string): Intent {
-  const t = text.trim();
+  const t = scanHead(text).trim();
   if (!t) return "unknown";
   for (const { intent, re } of RULES) {
     if (re.test(t)) return intent;
@@ -28,7 +38,7 @@ export function detectIntent(text: string): Intent {
   return "unknown";
 }
 
-export const ENHANCEMENTS: Record<Intent, string> = {
+export const ENHANCEMENTS: Readonly<Record<Intent, string>> = Object.freeze({
   code: `
 [horus enhancement]
 - State target language/framework if known.
@@ -66,9 +76,10 @@ export const ENHANCEMENTS: Record<Intent, string> = {
 - If this is a coding task, state the language/framework and acceptance criteria.
 - If a plan, break into steps with verification.
 - If a review, use the review format.`,
-};
+});
 
 export function enhancePrompt(text: string): string {
+  if (typeof text !== "string") return "";
   if (!text.trim()) return text;
   const intent = detectIntent(text);
   return text + ENHANCEMENTS[intent];
@@ -78,7 +89,7 @@ export function isAmbiguousCode(text: string): boolean {
   return (
     detectIntent(text) === "code" &&
     !/\b(python|javascript|typescript|ts|js|rust|go|java|c\+\+|ruby|php|horus|kotlin|react|node|django|flask|bun|deno)\b/i.test(
-      text,
+      scanHead(text),
     )
   );
 }

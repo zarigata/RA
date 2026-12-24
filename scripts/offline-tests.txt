@@ -564,3 +564,4 @@ ra/tests/router-entry-bounds.test.ts
 ra/tests/validation-entry-bounds.test.ts
 ra/tests/lan-entry-bounds.test.ts
 ra/tests/setup-entry-bounds.test.ts
+ra/tests/intent-entry-bounds.test.ts

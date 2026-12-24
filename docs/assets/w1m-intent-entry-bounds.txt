@@ -1,0 +1,14 @@
+W1-m intent entry bounds proof (2026-12-24 loop 0716Z, HEAD pre-fix 771def5)
+Pre-fix live probe (fake inputs only):
+  detectIntent(null) THREW "null is not an object (evaluating 'text.trim')"
+  detectIntent(42) THREW "text.trim is not a function"
+  enhancePrompt(null) THREW; isAmbiguousCode(null) THREW
+  keyword at end of 20MB prompt -> "review" (unbounded regex scan)
+  ENHANCEMENTS.code = "POISONED" -> enhancePrompt("build x") ended "POISONED"
+Post-fix same probe:
+  junk -> "unknown" / "" / false, no throws (incl. hostile toString, String object)
+  buried keyword past 8192-char scan cap -> "unknown"; head keyword still wins
+  ENHANCEMENTS frozen; poison assignment refused, enhancement intact
+  normal classification/enhancement byte-identical
+Tests: ra/tests/intent-entry-bounds.test.ts +6, registered offline;
+negative control pre-fix 1 pass / 5 fail, post-fix 6/0.

@@ -7237,6 +7237,41 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (intent/languages/thinking-budget/
     tool-call);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m intent entry bounds
+    (2026-12-24 loop 0716Z):** next delegate
+    beyond setup; anubis intent.ts pure
+    classifier under tier/PromptUp.
+    Pre-fix live at 771def5: detectIntent/
+    enhancePrompt/isAmbiguousCode threw on
+    null/number/object junk; keyword at end
+    of 20MB prompt steered classification
+    (unbounded regex scan); exported
+    ENHANCEMENTS mutable — caller poison
+    reached every later enhancePrompt.
+    Fix (scan cap PROVISIONAL 8192 chars,
+    prompt-head signal): non-string absent
+    (unknown/""/false, hostile toString and
+    String objects included), detection +
+    language check scan bounded head only,
+    ENHANCEMENTS frozen Readonly; normal
+    classification/enhancement identical,
+    user prompt never truncated.
+    Proof: +6 tests intent-entry-bounds
+    registered offline, negative control
+    pre-fix 1 pass / 5 fail; proof
+    `docs/assets/w1m-intent-entry-
+    bounds.txt`; anubis full 524 pass /
+    5 skip / 0 fail, 53 files.
+    Full ra offline temp-HOME 2 chunks
+    6,203 pass / 4 fail, 519 files — pack-
+    inventory temp-HOME x2 + brand drift
+    (regen) + workflow timeout flake, solo
+    reruns real-HOME green -> effective
+    6,207/0 (setup slice 6,201 + 6 new).
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond intent
+    (languages/thinking-budget/tool-call);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

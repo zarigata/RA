@@ -1060,6 +1060,11 @@ async function keylessWebSearch(q: string, timeoutMs: number, fetchImpl: WebSear
 export const WEBFETCH_URL_CAP = 2048;
 export const WEBFETCH_BODY_CAP = 262144;
 export const WEBFETCH_TEXT_CAP = 4000;
+/** PROVISIONAL redirect cap: hops are followed manually so every
+ *  Location is re-checked (protocol + airgap locality) BEFORE it is
+ *  fetched — redirect:"follow" checked only the first host, so a
+ *  local URL could 302 an air-gapped fetch to the cloud. */
+export const WEBFETCH_REDIRECT_CAP = 5;
 
 export async function toolWebFetch(url: string, timeoutMs = 15000, airgap = false, signal?: AbortSignal, fetchImpl: WebSearchFetch = fetch): Promise<string> {
   if (!isStr(url)) return "Error: invalid URL: (unreadable). Next: pass a full http(s) URL, or WEBSEARCH the topic.";
@@ -1084,8 +1089,33 @@ export async function toolWebFetch(url: string, timeoutMs = 15000, airgap = fals
   }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let hops = 0;
   try {
-    const res = await fetchImpl(u.toString(), { signal: signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal, redirect: "follow" });
+    let res: Response;
+    for (;;) {
+      res = await fetchImpl(u.toString(), { signal: signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal, redirect: "manual" });
+      const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get("location") : null;
+      if (!location) break;
+      await cancelUnread(res);
+      if (hops >= WEBFETCH_REDIRECT_CAP) {
+        return `Error: webfetch stopped after ${WEBFETCH_REDIRECT_CAP} redirects (${u.host}). Next: fetch the final URL directly, or WEBSEARCH the topic.`;
+      }
+      if (location.length > WEBFETCH_URL_CAP) {
+        return `Error: webfetch redirect target too long (${location.length} chars, cap ${WEBFETCH_URL_CAP}) from ${u.host}; not followed. Next: fetch a shorter URL directly.`;
+      }
+      let next: URL;
+      try { next = new URL(location, u); } catch {
+        return `Error: webfetch redirect from ${u.host} has an invalid Location; not followed. Next: fetch the target URL directly.`;
+      }
+      if (next.protocol !== "http:" && next.protocol !== "https:") {
+        return `Error: webfetch redirect to unsupported protocol: ${next.protocol} (from ${u.host}); not followed. Next: use an http(s) URL.`;
+      }
+      if (airgap && !isLocalUrl(next.host)) {
+        return `Error: webfetch blocked in air-gapped mode: redirect from ${u.host} to non-local ${next.host}; not followed. Next: fetch a local URL, or leave air-gapped mode.`;
+      }
+      u = next;
+      hops++;
+    }
     const { text, truncated } = await readBodyCapped(res, WEBFETCH_BODY_CAP, signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal);
     // Strip <script>/<style> to keep the payload lean for the model.
     const stripped = text
@@ -1095,6 +1125,7 @@ export async function toolWebFetch(url: string, timeoutMs = 15000, airgap = fals
       .replace(/\s+/g, " ")
       .trim();
     const notes: string[] = [];
+    if (hops) notes.push(`followed ${hops} redirect(s)`);
     if (truncated) notes.push(`body truncated at ${WEBFETCH_BODY_CAP} bytes`);
     if (stripped.length > WEBFETCH_TEXT_CAP) notes.push(`text truncated at ${WEBFETCH_TEXT_CAP} chars of ${stripped.length}`);
     return `HTTP ${res.status} ${u.host}\n${stripped.slice(0, WEBFETCH_TEXT_CAP)}${notes.length ? `\n[${notes.join("; ")}]` : ""}`;

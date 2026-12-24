@@ -1,0 +1,31 @@
+W1-m airgap webfetch redirect re-check
+2026-12-24 loop 0216Z, pre-fix probe at 6fab5d1
+
+Pre-fix proven live (ra/src/tools/index.ts toolWebFetch, the named
+residual of the 0146 airgap slice): fetch used redirect:"follow"
+and only the FIRST host was checked against isLocalUrl. A fake
+fetch honouring follow semantics returned a cloud body for
+http://localhost:8791/x in air-gapped mode (302 to
+https://evil.example/secret) — airgap fail OPEN via redirect.
+
+Fix (cap PROVISIONAL 5 hops; normal no-redirect behaviour
+byte-identical): redirect:"manual", each Location resolved
+relative to current URL and re-checked BEFORE fetching —
+length cap (WEBFETCH_URL_CAP), http(s) only, airgap locality
+per hop; redirect bodies cancelled unread; loop/invalid/huge/
+non-http/non-local targets refused by name, never fetched;
+final header names final host, hops noted.
+
+Proof: +7 tests ra/tests/webfetch-redirect-airgap.test.ts
+registered offline (557 lines); scoped+neighbours 38/0 across
+5 files; negative control pre-fix src 0/1/1 error + live probe.
+Full offline temp-HOME run stopped for the loop clock at
+~1,286 pass / 2 known pack-inventory temp-HOME fails — full
+ra/+anubis verification OWED next iteration, clean green NOT
+claimed. Brand-inventory + offline-list-drift + new file 22/0
+after inventory regen.
+Logic-only, no UI change, no screenshots.
+Residual: next W1-m delegate entry-bounds surface beyond airgap;
+websearch provider redirects not re-checked (airgap blocks
+websearch outright; keyed endpoints fixed hosts);
+CONFIG_FILE_MAX_BYTES owner call (director-gated).

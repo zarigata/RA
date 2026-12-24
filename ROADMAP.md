@@ -6853,6 +6853,40 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     re-checked (named candidate);
     CONFIG_FILE_MAX_BYTES owner call
     (director-gated).
+  - [x] **W1-m airgap webfetch redirect
+    re-check (2026-12-24 loop 0216Z):**
+    named residual of airgap slice.
+    Pre-fix proven live at 6fab5d1:
+    redirect:"follow" checked only first
+    host — localhost URL 302 to cloud
+    returned cloud body in air-gapped
+    mode (fail OPEN). Fix (cap PROVISIONAL
+    5 hops): redirect:"manual", each
+    Location re-checked before fetching
+    (length cap, http(s) only, airgap
+    locality per hop); loop/invalid/huge/
+    non-http/non-local refused by name,
+    never fetched; final host + hops
+    noted; no-redirect behaviour
+    byte-identical. Proof: +7 tests
+    ra/tests/webfetch-redirect-airgap.
+    test.ts registered offline (557
+    lines), scoped+neighbours 38/0
+    across 5 files, negative control
+    pre-fix 0/1/1 error + live probe,
+    brand-inventory/drift/new 22/0 after
+    regen; measured proof `docs/assets/
+    w1m-webfetch-redirect-airgap.txt`.
+    Full offline temp-HOME stopped for
+    clock ~1,286 pass / 2 known pack-
+    inventory temp-HOME fails — full
+    ra/+anubis OWED next iteration,
+    clean green NOT claimed. Logic-only,
+    no screenshots. Residual: next W1-m
+    delegate beyond airgap; websearch
+    provider redirects (airgap blocks
+    outright); CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

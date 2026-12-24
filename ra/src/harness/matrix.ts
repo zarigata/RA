@@ -1205,6 +1205,17 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 4, builder: 5, critic: 4, scout: 4 },
     notes: "Matrix-refresh 2026-12-22 (daily meta-watch): default Sonnet in Claude Code 2.1.354 (Dec 21), 1M ctx, $2/$10 per Mtok [secondary digest, not run]. No independent benchmark row found Dec 22 — Sonnet 5.5 evidence does NOT transfer to this checkpoint. Dated aliases only: bare 'sonnet'/'claude-sonnet' claim no checkpoint. Smoke-passed only — not tuned until live evals land.",
   }),
+  // ---- Matrix-refresh candidate 2026-12-24 (daily meta-watch,
+  // queued 2026-12-23). Gemini Helium public Dec 18, adapted from
+  // Gemini 4 Hydrogen, $1.50/$7.50 per Mtok, 1M ctx [vendor via
+  // secondary]. Smoke-passed only — not tuned until live evals
+  // land; Hydrogen evidence must never describe Helium.
+  profile("gemini-helium", "Gemini Helium", "google", "mid-cloud", ["gemini-helium"], {
+    contextWindow: 1_000_000,
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "Matrix-refresh 2026-12-24 (daily meta-watch, queued 2026-12-23): public Dec 18, adapted from Gemini 4 Hydrogen, $1.50/$7.50 per Mtok, 1M ctx (1,048,576 shared input/thinking/output) [vendor via secondary, not run]. Positioned for coding/subagents/high-volume work — Neon planner, Helium executor [vendor positioning]; AA Index v5.1 55 at xhigh and SWE-sweep 18.9% with Antigravity parallel subagents are harness-paired/vendor-via-secondary, never bare-model scores. Hydrogen evidence does NOT transfer to this checkpoint. Migration drops temperature/top_p/top_k/cached_content [vendor via secondary] — declare tools natively. Dated alias only: bare 'gemini'/'helium' claim no checkpoint. Smoke-passed only — not tuned until live evals land.",
+  }),
 ];
 
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */

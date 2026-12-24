@@ -21,9 +21,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 128 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(128);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(128);
+  test("top-100 + P6.4 coverage fill: exactly 129 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(129);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(129);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -157,6 +157,31 @@ describe("harness resolution", () => {
     expect(sonnet.notes).toContain("does NOT transfer");
     expect(opus.notes).toContain("Smoke-passed only");
     expect(sonnet.notes).toContain("Smoke-passed only");
+  });
+
+  test("matrix-refresh 2026-12-24: gemini-helium dated profile, Hydrogen evidence never transfers", () => {
+    const helium = resolveHarness("gemini-helium");
+    expect(helium.id).toBe("gemini-helium");
+    expect(helium.family).toBe("google");
+    expect(helium.tier).toBe("mid-cloud");
+    expect(helium.evalStatus).toBe("smoke-passed"); // smoke only, never "tuned"
+    expect(helium.contextWindow).toBe(1_000_000);
+    expect(resolveHarness("google/gemini-helium").id).toBe("gemini-helium");
+    expect(unknownModelWarning("gemini-helium")).toBeNull();
+    // Hydrogen keeps its own lane; bare family/element names claim
+    // no checkpoint and must not silently land on Helium.
+    expect(resolveHarness("gemini-4-hydrogen").id).toBe("gemini-4-hydrogen");
+    for (const bare of ["gemini", "helium", "gemini-4"]) {
+      expect(resolveHarnessDetailed(bare).profile.id).not.toBe("gemini-helium");
+    }
+    // Honest labels: vendor-via-secondary price/ctx, harness-paired
+    // scores never bare-model, migration drops sampling params.
+    expect(helium.notes).toContain("$1.50/$7.50");
+    expect(helium.notes).toContain("[vendor via secondary, not run]");
+    expect(helium.notes).toContain("does NOT transfer");
+    expect(helium.notes).toContain("never bare-model scores");
+    expect(helium.notes).toContain("temperature/top_p/top_k/cached_content");
+    expect(helium.notes).toContain("Smoke-passed only");
   });
 
   test("matrix-refresh 2026-12-07: mai-code/jev-router/nemotron-cascade + minimax-m4 evidence", () => {
@@ -413,9 +438,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 128 profiles pass the offline gate", () => {
+  test("all 129 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(128);
+    expect(report.totals.profiles).toBe(129);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -432,12 +457,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 128 profiles; --json is parseable", () => {
+  test("list prints 129 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("128 profiles");
+    expect(text.stdout).toContain("129 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(128);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(129);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

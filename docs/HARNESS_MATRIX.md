@@ -7,6 +7,17 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-24, daily meta-watch)
+
+129 profiles. +`gemini-helium` (public Dec 18, adapted from
+Gemini 4 Hydrogen, $1.50/$7.50 per Mtok, 1M ctx [vendor via
+secondary, not run]; Neon-planner/Helium-executor positioning
+is vendor, AA/SWE-sweep numbers harness-paired — never
+bare-model; Hydrogen evidence never transfers; dated alias
+only, bare gemini/helium claim no checkpoint). Smoke-passed
+only — not tuned. Smoke gate: **6211/6211 across 129
+profiles**.
+
 ## Coverage (2026-12-22, daily meta-watch)
 
 128 profiles. +`claude-opus-5.6` +`claude-sonnet-5.6`

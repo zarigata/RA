@@ -6,6 +6,99 @@
 
 ---
 
+## 2026-12-24 — Helium profile lands; GLM-5.4 weights open (780 GB, not local); Kimi K3.2 Flash queued; cross-project messaging beta
+
+Web sweep Dec 23-24 (sources linked; vendor/secondary labelled).
+Headline: **no new frontier checkpoint; distribution moves** —
+GLM-5.4 open weights landed Dec 23 (754B Loop Transformer,
+~780 GB MXFP8, custom licence with $1B MaaS review gate
+[secondary, HF repo read by sources]) — datacentre-class, not a
+local pick; existing `glm-5.4` profile stands, weights note
+queued. Kimi K3.2 Flash (Dec 22, 1M ctx, announced $0.30/$1.20,
+API + weights pending [vendor via secondary]) has no RA profile
+and its id would substring-claim the `kimi-k3` alias of
+`kimi-k3.1-pro` — dated profile queued below. Claude Code
+2.1.358 (Dec 24) + cross-project messaging beta (announced
+Dec 22, Pro/Max/Ultra, allow-once/always/deny per project pair
+[secondary]). Gemini Helium queued Dec 23 is DONE today (129
+profiles, smoke 6211/6211, smoke-passed only).
+[agent changelog](https://agentvera.dev/en/agent-changelog/) ·
+[GLM-5.4 weights](https://gpujournal.ai/story/z-ai-glm-5-4-open-weights-dec-23) ·
+[Kimi K3.2 Flash](https://www.notebookcheck.net/Kimi-K3-2-Flash-China-s-fast-new-AI-is-free-to-try-but-wordy.1487824.0.html) ·
+[cross-project messaging](https://blockedge.org/2026/12/24/claude-and-claude-code-add-messaging-between-projects/) ·
+[Helium](https://www.the-ai.news/en/google-releases-gemini-helium-1-million-token-context-window/)
+
+### 1. Usage — 1214 CONFIRMED, share roughly flat
+
+- BenchLeader (data 24 Dec): 1214 **42.3%** of OpenRouter week
+  (1017 12.6%) and **13.3%** combined across 7 platforms
+  (1017 6.6%; DeepSeek lab 38.1%). Dec 23 entry CONFIRMED;
+  OpenRouter share ~flat (42.7% → 42.3%), combined EXTENDED
+  (11.1% → 13.3%). Volume crown holds; volume ≠ spend/quality.
+  [BenchLeader usage](https://www.benchleader.com/usage)
+
+### 2. Boards — 5.6 rows appear (EXTENDED); official boards quiet
+
+- Dec 22/23 "no independent 5.6 benchmark row" EXTENDED:
+  BenchLeader (24 Dec) lists Claude Opus 5.6 FrontierCode 2.0
+  (low) 54.4% and LiveBench 2.0 (max) 87.4% [secondary
+  aggregator, effort-labelled]; SWE-Bench Pro leader still
+  Muse Spark 1.1 61.5%, LiveCodeBench leader Claude Fable 5.1
+  (max) 90.5% [same aggregator]. SWE-bench Verified/Pro,
+  Aider Polyglot, Terminal-Bench official boards: no Dec 23-24
+  move found — frozen-board stance CONFIRMED. Helium AA Index
+  v5.1 55 at xhigh vs Hydrogen 50, SWE-sweep 18.9% with
+  Antigravity parallel subagents [vendor/AA via secondary,
+  harness-paired — never a bare-model score].
+  [BenchLeader benchmarks](https://www.benchleader.com/benchmarks)
+
+### 3. Models — GLM-5.4 weights + Kimi Flash; Ada still invite-only
+
+- GLM-5.4 weights public Dec 23 on HF (zai-org/GLM-5.4,
+  753.99B, 1M ctx, API $1.40/$4.40 unchanged [secondary]);
+  licence threshold tightened $10B → $1B same day. 780 GB is
+  NOT a local lane — no local profile, no Ollama pick.
+- Kimi K3.2 Flash Dec 22: live in Kimi apps/Kimi Code, API +
+  open weights "coming weeks", no licence/params published;
+  AA Index v5.1.1 44 [secondary]. Vendor limitation list
+  (over-explains, Max-effort overthinking, out-of-scope file
+  exploration) is harness-relevant when profiled.
+- GPT-Ada: still unreleased/invite-only (Dec 23 showcase
+  only) — Dec 23 no-profile stance CONFIRMED.
+  [Ada/Helium digest](https://www.eyssen.ai/blog/latest-ai-news-35/latest-ai-news-december-23-2026-660)
+
+### 4. Harness pace — EXTENDED; messaging + approval defaults
+
+- Claude Code 2.1.357 (Dec 23) → 2.1.358 (Dec 24, auto-mode
+  rm-target check [secondary changelog]); Qwen Code 0.31.1
+  (Dec 24); Codex 0.180.0 (Dec 23) and OpenCode 2.6.7
+  (Dec 22) stand. Cross-project messaging beta: per-pair
+  consent (allow once / always / deny), on by default,
+  off-switch per project [secondary] — approval-default trend
+  CONFIRMED again; RA named-refusal stance stands. Skills-over-
+  MCP GA stance unchanged; RA auto-surface remains director call.
+  [tesseract](https://tesseract.dev/reports/coding-agents/)
+
+### 5. Local scene — no displacement
+
+- Ollama v0.40.25 (Dec 19) / llama.cpp v1.2.0 (Dec 16) still
+  latest Dec 24; SGLang v1.0.1 (Dec 22), LocalAI v5.3.1
+  (Dec 24) noted, no new local pick. Dec 23 entry CONFIRMED.
+  [local runtimes](https://localmodelwatch.tsuchitsuchi.com/en/engines-en/)
+
+### Queue added today
+
+- Matrix-refresh 2026-12-24: dated `kimi-k3.2-flash` profile
+  (1M ctx, announced $0.30/$1.20 [vendor via secondary], API/
+  weights pending; smoke-passed only; pin that it never claims
+  `kimi-k3.1-pro` via the `kimi-k3` alias, vendor limitation
+  list in notes). `glm-5.4` notes refresh: open weights Dec 23,
+  780 GB datacentre-class, $1B MaaS licence gate — never a
+  local lane.
+- Watch: 5.6 independent rows (started, above); GPT-6.3
+  replication; Omega harness-lift replication; Kimi Flash
+  API/weights dates; cross-project messaging GA terms.
+
 ## 2026-12-23 — Codex 0.180 stable lands; 1214 usage extends again; Helium queued, Ada invite-only
 
 Web sweep Dec 22-23 (sources linked; vendor/secondary labelled).

@@ -569,3 +569,4 @@ ra/tests/intent-entry-bounds.test.ts
 ra/tests/tool-call-entry-bounds.test.ts
 tests/thinking-budget-entry-bounds.test.ts
 ra/tests/failure-fingerprint-entry-bounds.test.ts
+ra/tests/provider-health-entry-bounds.test.ts

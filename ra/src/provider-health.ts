@@ -33,19 +33,71 @@ export interface ProviderHealthRow extends ProviderHealthRecord {
 }
 
 export function providerHealthPath(): string {
-  return process.env.RA_PROVIDER_HEALTH_PATH ?? join(homedir(), ".ra", "provider-health.jsonl");
+  const env = process.env.RA_PROVIDER_HEALTH_PATH;
+  return env ? env : join(homedir(), ".ra", "provider-health.jsonl");
+}
+
+// W1-m entry bounds (PROVISIONAL, 2026-12-24): hostile records threw
+// (circular), polluted the store (null/getter -> "null"/"{}" lines),
+// or persisted 200k-char ids/details and NaN latency; hostile store
+// rows kept numeric model/source/detail for downstream sort/render;
+// null/getter/NaN latest opts threw or yielded NaN age labelled
+// fresh. Sanitize at every entry: ids cap 512, detail 2,048 (render
+// caps), unknown source downgrades to "manual" (never probe/bench
+// evidence), invalid core (provider/at/ok) is dropped, never
+// written. Normal records serialize byte-identically (field order
+// preserved from the probe caller).
+const MAX_ID_CHARS = 512;
+const MAX_DETAIL_CHARS = 2_048;
+function safeGet(obj: unknown, key: string): unknown {
+  try {
+    return obj !== null && (typeof obj === "object" || typeof obj === "function")
+      ? (obj as Record<string, unknown>)[key]
+      : undefined;
+  } catch { return undefined; }
+}
+function cleanText(value: unknown, cap: number): string | undefined {
+  return typeof value === "string" && value ? value.slice(0, cap) : undefined;
+}
+function sanitizeRecord(input: unknown): ProviderHealthRecord | null {
+  const provider = cleanText(safeGet(input, "provider"), MAX_ID_CHARS);
+  const at = safeGet(input, "at");
+  const ok = safeGet(input, "ok");
+  if (!provider || typeof at !== "string" || at.length > 128
+    || !Number.isFinite(Date.parse(at)) || typeof ok !== "boolean") return null;
+  const model = cleanText(safeGet(input, "model"), MAX_ID_CHARS);
+  const latency = safeGet(input, "latencyMs");
+  const source = safeGet(input, "source");
+  const errorKind = cleanText(safeGet(input, "errorKind"), MAX_ID_CHARS);
+  const detail = cleanText(safeGet(input, "detail"), MAX_DETAIL_CHARS);
+  return {
+    provider,
+    ...(model ? { model } : {}),
+    at,
+    ok,
+    ...(typeof latency === "number" && Number.isFinite(latency) && latency >= 0
+      ? { latencyMs: Math.min(latency, Number.MAX_SAFE_INTEGER) } : {}),
+    source: source === "probe" || source === "bench" ? source : "manual",
+    ...(errorKind ? { errorKind } : {}),
+    ...(detail ? { detail } : {}),
+  };
 }
 
 export function recordProviderHealth(record: ProviderHealthRecord, path: string = providerHealthPath()): ProviderHealthRecord {
+  const clean = sanitizeRecord(record);
+  if (!clean || typeof path !== "string" || !path) {
+    return clean ?? { provider: "", at: new Date(0).toISOString(), ok: false, source: "manual" };
+  }
   mkdirSync(dirname(path), { recursive: true });
-  appendFileSync(path, `${JSON.stringify(record)}\n`, "utf-8");
-  return record;
+  appendFileSync(path, `${JSON.stringify(clean)}\n`, "utf-8");
+  return clean;
 }
 
 /** Oversized-store guard: only the tail is read (latest records win). */
 export const PROVIDER_HEALTH_READ_CAP_BYTES = 1024 * 1024;
 
 export function readProviderHealthRecords(path: string = providerHealthPath()): ProviderHealthRecord[] {
+  if (typeof path !== "string" || !path) return [];
   // Already tail-capped (1 MiB); W1-m makes it fifo-safe via the
   // shared stat-first helper (a fifo previously blocked the read).
   const bounded = readTextFileTail(path, PROVIDER_HEALTH_READ_CAP_BYTES);
@@ -58,11 +110,10 @@ export function readProviderHealthRecords(path: string = providerHealthPath()): 
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const rec = JSON.parse(line) as ProviderHealthRecord;
-      // Shape-filter (W2): a record without provider/at would crash
-      // latestProviderHealth's sort/Date math downstream.
-      if (!rec || typeof rec.provider !== "string" || !rec.provider || typeof rec.at !== "string" || !Number.isFinite(Date.parse(rec.at)) || typeof rec.ok !== "boolean") continue;
-      out.push(rec);
+      // Shape-filter (W2) + W1-m sanitize: hostile field types/caps
+      // never reach latestProviderHealth's sort/Date math downstream.
+      const rec = sanitizeRecord(JSON.parse(line));
+      if (rec) out.push(rec);
     } catch {
       continue; // corrupt lines skipped, never fatal
     }
@@ -75,8 +126,11 @@ export function latestProviderHealth(
   path: string = providerHealthPath(),
   opts: { now?: number; staleAfterMs?: number } = {},
 ): ProviderHealthRow[] {
-  const now = opts.now ?? Date.now();
-  const staleAfterMs = opts.staleAfterMs ?? 24 * 60 * 60 * 1000;
+  const rawNow = safeGet(opts, "now");
+  const now = typeof rawNow === "number" && Number.isFinite(rawNow) ? rawNow : Date.now();
+  const rawStale = safeGet(opts, "staleAfterMs");
+  const staleAfterMs = typeof rawStale === "number" && Number.isFinite(rawStale) && rawStale >= 0
+    ? rawStale : 24 * 60 * 60 * 1000;
   const latest = new Map<string, ProviderHealthRecord>();
   for (const rec of readProviderHealthRecords(path)) {
     latest.set(`${rec.provider}\n${rec.model ?? ""}`, rec);
@@ -100,8 +154,11 @@ export const PROVIDER_HEALTH_RENDER_ID_MAX_CHARS = 512;
 export const PROVIDER_HEALTH_RENDER_DETAIL_MAX_CHARS = 2_048;
 export const PROVIDER_HEALTH_RENDER_ROWS_MAX = 1_000;
 const PROVIDER_HEALTH_RENDER_TRUNCATED_RE = /… \[[^\]]*truncated[^\]]*\]$/;
-function boundHealthText(text: string, cap: number, what: string): string {
-  if (typeof text !== "string") text = String(text ?? "");
+function boundHealthText(text: unknown, cap: number, what: string): string {
+  if (typeof text !== "string") {
+    try { text = String(text ?? ""); } catch { text = ""; }
+  }
+  text = text as string;
   if (text.length <= cap) return text;
   if (text.length <= cap + 128 && PROVIDER_HEALTH_RENDER_TRUNCATED_RE.test(text)) return text;
   return `${text.slice(0, cap)}… [${what} truncated in provider-health render: ${text.length} chars exceeds the ${cap}-char cap]`;
@@ -110,15 +167,26 @@ function boundHealthText(text: string, cap: number, what: string): string {
 export function formatProviderHealth(rows: ProviderHealthRow[]): string {
   // W1-m: hostile rows threw (null) / echoed latencyMs whole
   // (100,104 chars proven); filter non-objects, numeric-guard.
-  const valid = (Array.isArray(rows) ? rows : []).filter((r) => !!r && typeof r === "object");
+  const valid: unknown[] = [];
+  if (Array.isArray(rows)) {
+    for (let i = 0; i < rows.length; i++) {
+      const r = safeGet(rows, String(i));
+      if (!!r && typeof r === "object") valid.push(r);
+    }
+  }
   if (!valid.length) return "provider health: no probe records yet (run `ra provider probe <name>`)";
   const lines = ["provider health (latest probe per provider/model; stale = older than 24h):"];
   const shown = valid.slice(0, PROVIDER_HEALTH_RENDER_ROWS_MAX);
   for (const r of shown) {
-    const ageMs = typeof r.ageMs === "number" && Number.isFinite(r.ageMs) ? r.ageMs : 0;
+    const rawAge = safeGet(r, "ageMs");
+    const ageMs = typeof rawAge === "number" && Number.isFinite(rawAge) ? rawAge : 0;
     const age = ageMs < 3600_000 ? `${Math.round(ageMs / 60_000)}m` : `${(ageMs / 3600_000).toFixed(1)}h`;
+    const model = safeGet(r, "model");
+    const errorKind = safeGet(r, "errorKind");
+    const latencyMs = safeGet(r, "latencyMs");
+    const detail = safeGet(r, "detail");
     lines.push(
-      `  ${boundHealthText(r.provider, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "provider")}${r.model ? `/${boundHealthText(r.model, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "model")}` : ""}: ${r.ok ? "OK" : `DOWN${r.errorKind ? ` (${boundHealthText(r.errorKind, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "error kind")})` : ""}`} · ${age} ago${r.stale ? " · STALE" : ""}${typeof r.latencyMs === "number" && Number.isFinite(r.latencyMs) ? ` · ${r.latencyMs}ms` : ""} · via ${boundHealthText(r.source, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "source")}${r.detail ? ` — ${boundHealthText(r.detail, PROVIDER_HEALTH_RENDER_DETAIL_MAX_CHARS, "detail")}` : ""}`,
+      `  ${boundHealthText(safeGet(r, "provider"), PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "provider")}${model ? `/${boundHealthText(model, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "model")}` : ""}: ${safeGet(r, "ok") ? "OK" : `DOWN${errorKind ? ` (${boundHealthText(errorKind, PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "error kind")})` : ""}`} · ${age} ago${safeGet(r, "stale") ? " · STALE" : ""}${typeof latencyMs === "number" && Number.isFinite(latencyMs) ? ` · ${latencyMs}ms` : ""} · via ${boundHealthText(safeGet(r, "source"), PROVIDER_HEALTH_RENDER_ID_MAX_CHARS, "source")}${detail ? ` — ${boundHealthText(detail, PROVIDER_HEALTH_RENDER_DETAIL_MAX_CHARS, "detail")}` : ""}`,
     );
   }
   if (valid.length > shown.length) lines.push(`Showing ${shown.length} of ${valid.length} provider-health rows (${valid.length - shown.length} more omitted in provider-health render: exceeds the ${PROVIDER_HEALTH_RENDER_ROWS_MAX}-row cap).`);

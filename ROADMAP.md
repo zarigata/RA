@@ -7790,6 +7790,42 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     side-call-usage.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m provider-health.ts
+    direct entry bounds (2026-12-24 loop
+    1646Z):** pre-fix probe at ce1db4b:
+    circular record threw, null/getter
+    records polluted store ("null"/"{}"
+    lines), 100k-char provider/detail +
+    NaN latency persisted (200,112 chars),
+    hostile store rows kept numeric
+    model/source/detail, null/getter
+    latest opts threw, NaN now/stale gave
+    NaN age labelled fresh, getter format
+    row threw. Fix (PROVISIONAL):
+    sanitizeRecord at write+read (ids cap
+    512, detail 2,048, unknown source
+    downgrades to manual — never
+    probe/bench evidence, invalid core
+    dropped/never written), safeGet opts/
+    format, finite now/stale defaults.
+    Normal record + format byte-identical
+    (probe + pins). Proof: +4 tests
+    (registered offline list); scoped+
+    neighbours 65 pass / 1 contention
+    timeout (board-intelligence, 7 files),
+    solo rerun 6/0; offline-list-drift +
+    module-prose + new 16/0; brand
+    inventory regen (no diff). Full ra+
+    anubis offline NOT run — 713s last
+    full ra cannot fit 17:04Z cutoff;
+    owed full verification banked in
+    claim ra-loop-2026-12-24-1646.md for
+    next loop. Log hidden_files/
+    verify-1646/. Logic-only, no
+    screenshots. Residual: next W1-m
+    delegate beyond provider-health.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

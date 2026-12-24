@@ -376,6 +376,7 @@ ra/tests/agent-profile-prose-feverbug.test.ts
 ra/tests/config-discovery-compiled.test.ts
 ra/tests/help-rewrap.test.ts
 ra/tests/write-guard-entry-bounds.test.ts
+ra/tests/permission-entry-bounds.test.ts
 ra/tests/write-occ.test.ts
 ra/tests/price-table-freshness.test.ts
 ra/tests/trend-range-annotation.test.ts

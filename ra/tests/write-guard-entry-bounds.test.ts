@@ -3,8 +3,8 @@
 // fake non-Map fingerprints object whose has() lied failed OPEN
 // (stale check waved the clobber through), junk path read as
 // "absent", and withPathWriteLocks(null) ran the callback UNLOCKED.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../src/write-guard.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "wg-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const target = join(dir, "t.txt");
 writeFileSync(target, "v2-external");
 const hostile = () =>

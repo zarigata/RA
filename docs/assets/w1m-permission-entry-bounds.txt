@@ -1,0 +1,15 @@
+W1-m permission entry bounds — pre-fix proof at baa9b36 (2026-12-24 loop 0316Z)
+empty-layers bash rm => "ALLOWED"
+hostile bashRule getter THREW boom-pattern
+hostile layer getter in assertBash THREW boom-fallback
+hostile layer rules getter THREW boom-rules
+role write getter throws, * allow -> write in tools? => true
+restrictedTools one hostile value => []
+whitelist proxy throws THREW boom-filter
+bashRules proxy throws THREW boom-rulesfilter
+parent layers hostile spread THREW boom-iter
+assertTool huge verb echo len => 100056
+parent layer fallback allow empty rules + child deny bash THREW Shell command is not permitted by inherited agent capabilities (segment: ls)
+
+Post-fix: empty layers deny by name; hostile getters deny by name; unreadable specific role rule -> ask fallback (bash denied); restrictedTools [bash,edit]; verb echo capped (136 chars). Normal paths unchanged (24 tools, rule allow/ask-fallback, deny config).
+Negative control: new tests on pre-fix src 0 pass / 6 fail.

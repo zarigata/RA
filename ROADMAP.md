@@ -6907,6 +6907,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Logic-only, no screenshots. Residual:
     next W1-m delegate beyond write-guard;
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m permission entry bounds
+    (2026-12-24 loop 0316Z):** next delegate
+    beyond write-guard. Pre-fix live at
+    baa9b36: empty bashLayers waved ANY shell
+    command through (fail-open); hostile
+    getters/proxies in bashRules/whitelist/
+    parent layers raw-threw; unreadable
+    specific role rule fell through to
+    wildcard allow; one hostile config value
+    hid every restricted tool; assertTool
+    echoed 100k verb. Fix: safeArray/
+    sanitizeRule/sanitizeLayer (unreadable
+    rules deny whole layer), empty layers
+    deny by name, unreadable role rule asks,
+    per-entry restrictedTools, verb echo
+    capped. Also fixed prior slice tmp-leak
+    (write-guard test mkdtemp cleanup).
+    Proof: +6 tests permission-entry-bounds
+    registered offline, scoped+neighbours
+    79/0, negative control pre-fix 0/6;
+    proof `docs/assets/w1m-permission-entry-
+    bounds.txt`. Full ra offline 6,153/6
+    (511 files) -> inventory regen + tmp-
+    leak fix + 4 timing flakes solo-green
+    53/0 = effective 6,159/0; anubis full
+    515/2skip/0. Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    permission; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

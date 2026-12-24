@@ -20,6 +20,36 @@ const safeGet = (v: unknown, key: string): unknown => {
 };
 const asPermission = (v: unknown): Permission | undefined =>
   v === "allow" || v === "ask" || v === "deny" ? v : undefined;
+/** W1-m entry bounds (2026-12-24): hostile getters/proxies in
+ *  bashRules/whitelist/parent layers raw-threw, an empty bashLayers
+ *  holder waved ANY shell command through (fail-open), an unreadable
+ *  specific role rule fell through to a wildcard allow, and one
+ *  hostile config value hid every restricted tool. Unreadable =
+ *  narrow/deny by name, never allow, never raw throw. */
+const MAX_SCAN = 1024;
+const safeArray = (v: unknown): unknown[] | null => {
+  if (!Array.isArray(v)) return null;
+  try {
+    const out: unknown[] = [];
+    for (const item of v) { out.push(item); if (out.length >= MAX_SCAN) break; }
+    return out;
+  } catch { return null; }
+};
+const sanitizeRule = (r: unknown): BashRule | null => {
+  const pattern = safeGet(r, "pattern");
+  const level = asPermission(safeGet(r, "level"));
+  return typeof pattern === "string" && level !== undefined ? { pattern, level } : null;
+};
+const sanitizeLayer = (layer: unknown): { rules: BashRule[]; fallback: Permission } => {
+  const raw = safeArray(safeGet(layer, "rules"));
+  // Unreadable rules may hide a deny — the whole layer denies,
+  // whatever its fallback claims.
+  if (raw === null) return { rules: [], fallback: "deny" };
+  return {
+    rules: raw.map(sanitizeRule).filter((r): r is BashRule => r !== null),
+    fallback: asPermission(safeGet(layer, "fallback")) ?? "deny",
+  };
+};
 export interface BashRule { pattern: string; level: Permission }
 export interface AgentCapabilities {
   readonly tools: ReadonlySet<string>;
@@ -34,12 +64,28 @@ export function resolveCapabilities(config: RaConfig, role: Record<string, Permi
   // unreadable whitelist/rules/parent narrows, never widens.
   const cfgOk = isRecord(config);
   const roleOk = isRecord(role);
-  const rulesOk = Array.isArray(bashRules);
-  const safeRules: BashRule[] = rulesOk
-    ? bashRules.filter((r): r is BashRule => isRecord(r) && typeof r.pattern === "string" && asPermission(r.level) !== undefined)
-    : [];
-  const level = (tool: string): Permission => !roleOk ? "deny"
-    : asPermission(safeGet(role, tool)) ?? (tool === "write" ? asPermission(safeGet(role, "edit")) : undefined) ?? asPermission(safeGet(role, "*")) ?? (safeGet(role, tool) !== undefined || safeGet(role, "*") !== undefined ? "ask" : "allow");
+  const rawRules = safeArray(bashRules);
+  const rulesOk = rawRules !== null;
+  const safeRules: BashRule[] = rawRules === null ? []
+    : rawRules.map(sanitizeRule).filter((r): r is BashRule => r !== null);
+  const level = (tool: string): Permission => {
+    if (!roleOk) return "deny";
+    // An unreadable specific rule never falls through to a wildcard
+    // allow — it asks (broker decides / headless denies by name).
+    const own = safeGet(role, tool);
+    if (own === THREW) return "ask";
+    const ownLevel = asPermission(own);
+    if (ownLevel !== undefined) return ownLevel;
+    if (tool === "write") {
+      const edit = safeGet(role, "edit");
+      if (edit === THREW) return "ask";
+      const editLevel = asPermission(edit);
+      if (editLevel !== undefined) return editLevel;
+    }
+    const star = safeGet(role, "*");
+    if (star === THREW) return "ask";
+    return asPermission(star) ?? (own !== undefined || star !== undefined ? "ask" : "allow");
+  };
   const roleAllows = (verb: string) => {
     const permission = permissionVerb(verb);
     const allowed = verb !== "diagnose" && permission === "bash" && safeRules.some(r => r.level === "allow") ? true : level(permission) !== "deny";
@@ -51,16 +97,23 @@ export function resolveCapabilities(config: RaConfig, role: Record<string, Permi
   };
   // P8 W1-B1: read-only derives from DENY only — ask keeps write/edit
   // capable so the broker can prompt (or deny by name headless).
+  const rawParentTools = parent === undefined ? undefined : safeGet(parent, "tools");
   const parentTools = parent === undefined ? undefined
-    : (safeGet(parent, "tools") instanceof Set ? safeGet(parent, "tools") as Set<unknown> : new Set());
+    : (rawParentTools instanceof Set ? rawParentTools as Set<unknown> : new Set());
+  const rawParentLayers = parent === undefined ? [] : safeArray(safeGet(parent, "bashLayers"));
   const parentLayers = parent === undefined ? []
-    : (Array.isArray(safeGet(parent, "bashLayers")) ? safeGet(parent, "bashLayers") as AgentCapabilities["bashLayers"] : [{ rules: [], fallback: "deny" as Permission }]);
+    : (rawParentLayers === null ? [{ rules: [], fallback: "deny" as Permission }] : rawParentLayers.map(sanitizeLayer));
   const readOnly = !cfgOk || !roleOk || safeGet(parent, "readOnly") === true || process.env.RA_SANDBOX === "read-only" || safeGet(safeGet(config, "sandbox"), "mode") === "read-only" ||
     ((toolPermission(config, "write") === "deny" || level("write") === "deny") && (toolPermission(config, "edit") === "deny" || level("edit") === "deny"));
+  const rawNames = whitelist === undefined ? undefined : safeArray(whitelist);
   const names = whitelist === undefined ? undefined
-    : Array.isArray(whitelist) ? whitelist.filter((t): t is string => typeof t === "string").map(t => t.toLowerCase()) : [];
+    : rawNames === null ? [] : rawNames.filter((t): t is string => typeof t === "string").map(t => t.toLowerCase());
+  const parentHas = (verb: string): boolean => {
+    if (!parentTools) return true;
+    try { return parentTools.has(verb) === true; } catch { return false; }
+  };
   const tools = new Set(TOOL_VERBS.filter(verb => verb === "done" ||
-    (cfgOk && roleOk && (!names || names.includes(verb)) && roleAllows(verb) && (!parentTools || parentTools.has(verb)) &&
+    (cfgOk && roleOk && (!names || names.includes(verb)) && roleAllows(verb) && parentHas(verb) &&
       !(readOnly && ["write", "edit", "multiedit", "todo", "mcp", "bash_bg", "code"].includes(verb)))));
   return { tools, readOnly, bashLayers: [...parentLayers, { rules: safeRules, fallback: rulesOk ? level("bash") : "deny" }] };
 }
@@ -68,8 +121,12 @@ export function resolveCapabilities(config: RaConfig, role: Record<string, Permi
 export function assertTool(capabilities: AgentCapabilities | undefined, verb: string): void {
   if (capabilities === undefined) return;
   const tools = safeGet(capabilities, "tools");
-  if (typeof verb !== "string" || !(tools instanceof Set) || !tools.has(verb)) {
-    throw new Error(`Tool '${typeof verb === "string" ? verb : "?"}' is not permitted by inherited agent capabilities`);
+  let permitted = false;
+  if (typeof verb === "string" && tools instanceof Set) {
+    try { permitted = tools.has(verb) === true; } catch { permitted = false; }
+  }
+  if (!permitted) {
+    throw new Error(`Tool '${typeof verb === "string" ? verb.slice(0, 80) : "?"}' is not permitted by inherited agent capabilities`);
   }
 }
 
@@ -113,16 +170,18 @@ export function splitShellSegments(command: string): string[] | null {
   return segments.map((s) => s.trim()).filter(Boolean);
 }
 
-function bashSegmentAllowed(layer: { rules: ReadonlyArray<BashRule>; fallback: Permission }, segment: string): boolean {
-  if (!isRecord(layer) || !Array.isArray(layer.rules)) return false;
-  const match = layer.rules.find(r => isRecord(r) && typeof r.pattern === "string" && r.pattern !== "*" && asPermission(r.level) !== undefined && globMatch(r.pattern, segment));
-  return (match?.level ?? asPermission(layer.fallback)) === "allow";
+function bashSegmentAllowed(layer: unknown, segment: string): boolean {
+  const { rules, fallback } = sanitizeLayer(layer);
+  const match = rules.find(r => r.pattern !== "*" && globMatch(r.pattern, segment));
+  return (match?.level ?? fallback) === "allow";
 }
 
 export function assertBash(capabilities: AgentCapabilities | undefined, command: string, opts: CheckFailureOptions = {}): void {
   if (capabilities === undefined) return;
-  const layers = safeGet(capabilities, "bashLayers");
-  if (typeof command !== "string" || !command.trim() || !Array.isArray(layers)) {
+  const layers = safeArray(safeGet(capabilities, "bashLayers"));
+  // Empty/unreadable layers = corrupt holder: fail CLOSED by name.
+  // (Pre-fix, bashLayers: [] waved any command through unchecked.)
+  if (typeof command !== "string" || !command.trim() || layers === null || layers.length === 0) {
     throw new Error("Shell command is not permitted by inherited agent capabilities");
   }
   const segments = splitShellSegments(command);
@@ -191,9 +250,9 @@ export function canRunTool(
 export function restrictedTools(config: RaConfig): string[] {
   const rules = safeGet(safeGet(config, "permission"), "tool");
   if (!isRecord(rules)) return [];
-  try {
-    return Object.entries(rules)
-      .filter(([, v]) => v !== "allow")
-      .map(([k]) => k);
-  } catch { return []; }
+  let keys: string[];
+  try { keys = Object.keys(rules).slice(0, MAX_SCAN); } catch { return ["*"]; }
+  // Per-entry: one unreadable value lists its own tool as restricted
+  // (unreadable ≠ allow) instead of hiding every restriction.
+  return keys.filter(k => safeGet(rules, k) !== "allow");
 }

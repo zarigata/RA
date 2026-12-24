@@ -1,0 +1,39 @@
+W1-m anubis trust-mirror entry null/hostile bounds
+2026-12-24 loop 0016Z, negative control at 95acce2 (probe)
+
+Pre-fix proven live (anubis/src/config.ts isTrustedWorkspace):
+- junk cwd null/number: raw TypeError (cwd.replace) out of the
+  security gate, before its fail-closed try block
+- null env: raw TypeError (env.RA_TRUST_WORKSPACE); hostile env
+  getter: raw throw — same pre-try read
+- cwd "" and "///" matched an empty-string store entry:
+  isTrustedWorkspace("", {}, home) === true (fail OPEN)
+- 100k-char cwd matched a huge store entry; 5,001st store entry
+  honoured — mirror diverged from ra/src/trust.ts caps
+  (paths 4,096, entries 1,024)
+- junk home (null/42/"") silently fell back to the real ~/.ra
+  trust store instead of failing closed
+
+Fix (mirrors trust.ts slice; security gate, reads fail CLOSED;
+helpers duplicated locally because trust.ts imports
+RA_HOME/RA_GLOBAL from config.ts — reverse import would cycle):
+- env opt-in read exactly once in try; junk/hostile env = no
+  opt-in; exact RA_TRUST_WORKSPACE=1 unchanged
+- junk cwd (non-string, empty, all-slash, NUL, >4,096 chars)
+  = false, never a crash, never an empty-entry match
+- explicitly passed junk home = false; only an omitted home
+  means the real ~/.ra store
+- corrupt-shape store (null/array/number/string JSON) and junk
+  entries read untrusted; valid entries capped at 1,024
+  (TRUST_MIRROR_ENTRIES_MAX PROVISIONAL, mirrors trust.ts)
+- normal trusted/untrusted/opt-in/RA_HOME behaviour unchanged
+
+Residual: next W1-m delegate entry-bounds surface beyond
+anubis config trust mirror; CONFIG_FILE_MAX_BYTES owner call
+(director-gated, untouched).
+
+Tests: +6 ra/tests/anubis-trust-mirror-entry-bounds.test.ts,
+registered offline (553 files); scoped+neighbours 28/0 across
+4 files; negative control pre-fix 0 pass / 1 fail / 1 error
+(export absent) + live probe above. Full numbers in ROADMAP
+entry. Logic-only, no UI change, no screenshots.

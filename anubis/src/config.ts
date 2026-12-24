@@ -479,18 +479,57 @@ export function applyProjectOverride(cfg: RaConfig, cwd: string): RaConfig {
   return { ...cfg, ...o };
 }
 
+/* W1-m entry bounds (PROVISIONAL, 2026-12-24): this mirror read
+ * env/cwd before its fail-closed try, so junk cwd (null/number),
+ * null env, and a hostile env getter raw-threw out of the security
+ * gate; ""/"///" cwd matched an empty-string store entry (fail
+ * OPEN); a 100k-char cwd matched a huge entry and a 5,001st entry
+ * was honoured, diverging from ra/src/trust.ts caps; junk home
+ * silently fell back to the real ~/.ra store. Helpers duplicated
+ * from trust.ts (it imports RA_HOME/RA_GLOBAL from here, so the
+ * reverse import would cycle). Reads fail CLOSED: junk cwd/env/
+ * home/store = untrusted. Caps mirror trust.ts: paths 4,096,
+ * entries 1,024. Normal inputs unchanged. */
+export const TRUST_MIRROR_ENTRIES_MAX = 1_024;
+const TRUST_MIRROR_PATH_MAX_CHARS = 4_096;
+
+const normTrustMirror = (v: string): string => v.replace(/\/+$/, "");
+
+/** A usable workspace/home/store-entry path, or null. */
+function trustMirrorPathArg(v: unknown): string | null {
+  if (typeof v !== "string" || v.length === 0 || v.length > TRUST_MIRROR_PATH_MAX_CHARS || v.includes("\0")) return null;
+  return normTrustMirror(v).length === 0 ? null : v;
+}
+
 /** Workspace-trust check (P8 W1-M6); mirrors ra/src/trust.ts. */
 export function isTrustedWorkspace(cwd: string, env: Record<string, string | undefined> = process.env, home?: string): boolean {
-  if (env.RA_TRUST_WORKSPACE === "1") return true;
-  const norm = cwd.replace(/\/+$/, "");
-  if (norm === RA_HOME.replace(/\/+$/, "")) return true;
+  // Read the CI opt-in exactly once; junk/hostile env = no opt-in.
+  let optIn: unknown;
   try {
-    const trustPath = home ? join(home, ".ra", "trust.json") : join(RA_GLOBAL, "trust.json");
+    optIn = env && typeof env === "object" ? env.RA_TRUST_WORKSPACE : undefined;
+  } catch {
+    optIn = undefined;
+  }
+  if (optIn === "1") return true;
+  if (trustMirrorPathArg(cwd) === null) return false; // junk cwd: fail closed
+  const norm = normTrustMirror(cwd);
+  if (norm === normTrustMirror(RA_HOME)) return true;
+  // An explicitly passed junk home fails closed; only an omitted
+  // home means the real ~/.ra store.
+  if (home !== undefined && trustMirrorPathArg(home) === null) return false;
+  try {
+    const trustPath = home !== undefined ? join(home, ".ra", "trust.json") : join(RA_GLOBAL, "trust.json");
     const bounded = readJsonFileBounded(trustPath, TRUST_FILE_MAX_BYTES);
     if (!bounded.ok) return false; // oversize/non-file/corrupt: fail closed, never trusted
-    const parsed = bounded.value as { trusted?: unknown };
-    const list = Array.isArray(parsed.trusted) ? parsed.trusted : [];
-    return list.some((t) => typeof t === "string" && t.replace(/\/+$/, "") === norm);
+    const parsed = bounded.value;
+    // Corrupt shape (null/array/number/string JSON): untrusted, never a crash.
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const trusted = (parsed as { trusted?: unknown }).trusted;
+    if (!Array.isArray(trusted)) return false;
+    return trusted
+      .filter((t): t is string => trustMirrorPathArg(t) !== null)
+      .slice(0, TRUST_MIRROR_ENTRIES_MAX)
+      .some((t) => normTrustMirror(t) === norm);
   } catch {
     return false;
   }

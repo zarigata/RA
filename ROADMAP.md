@@ -6692,6 +6692,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     junk cwd/env raw-throw before its
     fail-closed try; CONFIG_FILE_MAX_
     BYTES owner call (director-gated).
+  - [x] **W1-m anubis trust-mirror entry
+    null/hostile bounds (2026-12-24 loop
+    0016Z):** residual from trust.ts slice;
+    security gate, junk fails closed. Pre-fix
+    proven live at 95acce2: junk cwd
+    null/number, null env, hostile env getter
+    raw-threw before the fail-closed try;
+    ""/"///" cwd matched an empty-string
+    store entry (fail OPEN); 100k cwd matched
+    huge entry, 5,001st entry honoured
+    (diverged from trust.ts caps); junk home
+    silently fell back to real ~/.ra store.
+    Fix mirroring trust.ts (helpers duplicated
+    locally — trust.ts imports RA_HOME/
+    RA_GLOBAL from config.ts, reverse import
+    would cycle): env opt-in read once,
+    junk/hostile = no opt-in; junk cwd/home
+    false (omitted home only = ~/.ra);
+    corrupt shape/junk entries untrusted;
+    entries capped 1,024 (TRUST_MIRROR_
+    ENTRIES_MAX PROVISIONAL), paths <=4,096
+    no NUL; normal behaviour unchanged.
+    Proof: +6 tests ra/tests/anubis-trust-
+    mirror-entry-bounds.test.ts registered
+    offline (553 files), scoped+neighbours
+    28/0 across 4 files, negative control
+    pre-fix 0/1/1 error + live probe;
+    measured proof `docs/assets/w1m-anubis-
+    trust-mirror-entry-bounds.txt`; brand
+    inventory regenerated. Full offline
+    temp-HOME list: 6,635 pass / 2 skip /
+    4 fail across 556 files (2 pack-inventory
+    env, same as prior + brand-inventory
+    pre-regen + 1 harness 5s timeout);
+    settled rerun brand+harness+new 23/0,
+    clean green NOT claimed. Logic-only,
+    no screenshots. Residual: next W1-m
+    delegate entry-bounds surface beyond
+    anubis config trust mirror; CONFIG_FILE_
+    MAX_BYTES owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

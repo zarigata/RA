@@ -10,7 +10,7 @@
 // experience store retrieves by (M4).
 
 import { createHash } from "node:crypto";
-import { classifyFailure, type FailureClass } from "./harness/failures.ts";
+import { classifyFailure, isFailureClass, type FailureClass } from "./harness/failures.ts";
 
 /** Runtime failure classes: bench classes + in-run evidence classes. */
 export type RunFailureClass =
@@ -31,8 +31,29 @@ export interface FailureFingerprint {
 const TEST_FAILURE_RE = /\b(\d+)\s+(?:tests?\s+)?(?:failed|failing|failures?)\b|✗|✘|assertion(?:error)?|expect\(.*\)\.(?:toBe|toEqual|toContain)|FAIL\s+\S|test suite failed/i;
 const COMPILE_RE = /\berror\s+(?:TS\d+|CS\d+|E\d{3,4})\b|syntaxerror|typeerror:|referenceerror:|cannot find (?:module|name)|undefined (?:reference|symbol)|compilation (?:failed|error)|parse error/i;
 
+
+/** W1-m entry bounds (PROVISIONAL, 2026-12-24): direct entry with
+ *  null/non-string evidence raw-threw out of every export (into the
+ *  agent loop via tool.note), junk `cls` passed through verbatim
+ *  into the recorded fingerprint, a 400-digit count parsed to
+ *  Infinity, and multi-MiB evidence ran unbounded regex/Set work
+ *  (8 MiB normalize ~0.8 s). Junk degrades honestly (empty text /
+ *  classify-from-text / null count / 0 similarity); scan is bounded
+ *  head+tail so a test summary at the end of huge output still
+ *  counts; normal input byte-identical. */
+export const FAILURE_TEXT_MAX_CHARS = 262_144;
+export const FAILING_TEST_COUNT_MAX = 10_000_000;
+const RUN_FAILURE_CLASSES = ["test-failure", "compile-error", "tool-error", "no-progress"] as const;
+function boundedText(text: unknown): string {
+  if (typeof text !== "string") return "";
+  if (text.length <= FAILURE_TEXT_MAX_CHARS) return text;
+  const half = FAILURE_TEXT_MAX_CHARS / 2;
+  return text.slice(0, half) + "\n" + text.slice(-half);
+}
+
 /** Classify one in-run failure from its evidence text. */
 export function classifyRunFailure(text: string): RunFailureClass {
+  text = boundedText(text);
   const bench = classifyFailure({ verifyError: text });
   // Bench patterns run first for provider/timeout/context (infra must
   // never be misread as capability); test/compile evidence refines the
@@ -52,7 +73,7 @@ export function classifyRunFailure(text: string): RunFailureClass {
  * dead approach produce byte-identical signatures.
  */
 export function normalizeFailureText(text: string): string {
-  let s = text;
+  let s = boundedText(text);
   // Timestamps / dates first (they contain digits + separators).
   s = s.replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, "<ts>");
   s = s.replace(/\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b/g, "<time>");
@@ -75,12 +96,17 @@ export function normalizeFailureText(text: string): string {
   s = s.replace(/\b(pid|port|fd|handle)[\s:=]+\d+\b/gi, "$1 <n>");
   s = s.replace(/\bin\s+\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b/gi, "in <dur>");
   s = s.replace(/\s+/g, " ").trim().toLowerCase();
-  return s.slice(0, 400);
+  s = s.slice(0, 400);
+  const last = s.charCodeAt(s.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) s = s.slice(0, -1);
+  return s;
 }
 
 /** Fingerprint one failure: class + normalized signature + stable hash. */
 export function fingerprintFailure(text: string, cls?: RunFailureClass): FailureFingerprint {
-  const resolvedCls = cls ?? classifyRunFailure(text);
+  const resolvedCls = isFailureClass(cls) || (RUN_FAILURE_CLASSES as readonly string[]).includes(cls as string)
+    ? (cls as RunFailureClass)
+    : classifyRunFailure(text);
   const signature = normalizeFailureText(text);
   const hash = createHash("sha256").update(`${resolvedCls}\n${signature}`).digest("hex").slice(0, 16);
   return { cls: resolvedCls, signature, hash };
@@ -88,7 +114,7 @@ export function fingerprintFailure(text: string, cls?: RunFailureClass): Failure
 
 /** Semantic similarity between two signatures: token-set Jaccard in [0,1]. */
 export function signatureSimilarity(a: string, b: string): number {
-  const tok = (s: string) => new Set(s.split(/[^a-z0-9]+/).filter((t) => t.length > 2));
+  const tok = (s: string) => new Set(boundedText(s).split(/[^a-z0-9]+/).filter((t) => t.length > 2));
   const ta = tok(a);
   const tb = tok(b);
   if (!ta.size || !tb.size) return 0;
@@ -99,6 +125,7 @@ export function signatureSimilarity(a: string, b: string): number {
 
 /** Parse a failing-test count from tool output (bun/pytest/cargo/generic shapes). */
 export function parseFailingTestCount(text: string): number | null {
+  text = boundedText(text);
   const patterns: RegExp[] = [
     /\b(\d+)\s+fail(?:ed|ures?)?\b/i, // bun: "3 fail"
     /\b(\d+)\s+(?:tests?\s+)?(?:failed|failing)\b/i, // pytest / generic
@@ -107,7 +134,10 @@ export function parseFailingTestCount(text: string): number | null {
   ];
   for (const re of patterns) {
     const m = text.match(re);
-    if (m) return Number(m[1]);
+    if (m) {
+      const n = Number(m[1]);
+      return Number.isSafeInteger(n) && n <= FAILING_TEST_COUNT_MAX ? n : null;
+    }
   }
   if (/\b0\s+fail/i.test(text) || /all tests passed/i.test(text)) return 0;
   return null;

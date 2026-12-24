@@ -7719,6 +7719,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     beyond last-run/history writes;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m failure-fingerprint.ts
+    direct entry bounds (2026-12-24 loop
+    1546Z):** pre-fix probe at f90a0be:
+    null/non-string evidence raw-threw
+    out of all five exports (agent loop
+    delegates via tool.note), junk/huge
+    `cls` passed verbatim into the
+    recorded fingerprint, 400-digit
+    failing count parsed to Infinity,
+    8 MiB normalize ~0.8 s unbounded
+    regex/Set work. Fix (PROVISIONAL):
+    junk degrades honestly (empty text /
+    reclassify-from-text / null count /
+    0 similarity), valid cls honoured,
+    scan bounded 256 KiB head+tail so a
+    tail test summary still counts,
+    count cap 10,000,000, signature
+    never ends on a lone surrogate.
+    Normal output byte-identical (probe
+    diff). Proof: +4 tests (registered
+    offline list); scoped+neighbours
+    48/0 (4 files); anubis full 545
+    pass / 5 skip / 0 fail (54 files)
+    clean; ra offline list 6218 pass /
+    4 fail, 6222 tests, 521 files,
+    511.56s temp-HOME — 2 pack-inventory
+    temp-HOME env (solo real-HOME 7/0),
+    1 brand-inventory drift (regen,
+    solo green), 1 contention timeout
+    (solo green, 17/0 with brand);
+    every test accounted, single-run ra
+    not claimed clean. Log
+    hidden_files/verify-1546/.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    failure-fingerprint.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

@@ -70,12 +70,26 @@ function matchTokens(tokens: Token[], target: string): boolean {
   return ti === tokens.length;
 }
 
+/** W1-m entry bounds (PROVISIONAL, 2026-12-24): null pattern/target
+ *  raw-threw out of the permission gate, a non-string target was
+ *  coerced (`*` matched `{}` — fail open), and pattern/target size
+ *  was unbounded work on model/config-supplied strings. Junk or
+ *  oversize = no match (fail closed: no allow rule, hook matcher,
+ *  or scope match fires); normal matching byte-identical. */
+export const GLOB_PATTERN_MAX_CHARS = 4_096;
+export const GLOB_TARGET_MAX_CHARS = 65_536;
+const globEntryOk = (pattern: unknown, target: unknown): pattern is string =>
+  typeof pattern === "string" && typeof target === "string" &&
+  pattern.length <= GLOB_PATTERN_MAX_CHARS && target.length <= GLOB_TARGET_MAX_CHARS;
+
 /** Glob match: `*` = any run except `\n` (old `.*` semantics). */
 export function globMatch(pattern: string, target: string): boolean {
+  if (!globEntryOk(pattern, target)) return false;
   return matchTokens(tokenize(pattern, false), target);
 }
 
 /** Path glob match: `*` = any run except `/`, `**` = any run except `\n`. */
 export function globMatchSegments(pattern: string, target: string): boolean {
+  if (!globEntryOk(pattern, target)) return false;
   return matchTokens(tokenize(pattern, true), target);
 }

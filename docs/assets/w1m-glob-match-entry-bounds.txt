@@ -1,0 +1,25 @@
+W1-m glob-match entry null/hostile bounds
+2026-12-24 loop 0116Z, negative control at 4085403 (probe + stash)
+
+Pre-fix proven live (ra/src/glob-match.ts globMatch/
+globMatchSegments — delegate under the bash permission gate,
+hook matchers, plugin source policy, mergeability scope):
+- globMatch(null,"x"), globMatch("*",null),
+  globMatchSegments(null,null): raw TypeError out of the gate
+- globMatch("*",{}): true — non-string target coerced, fail open
+- 100k-char pattern vs 200k target, 5M-char target: unbounded
+  tokenize/match work on model/config-supplied strings
+
+Fix (PROVISIONAL caps: pattern 4,096, target 65,536 chars;
+junk/oversize = no match, fail closed — no allow rule, hook
+matcher, or scope match fires; normal matching byte-identical):
+- entry guard on both exports; exported cap constants
+- permission gate: junk/oversize rule pattern denies by name
+  via assertBash, never crashes; normal git * rule unchanged
+
+Proof: +4 tests ra/tests/glob-match-entry-bounds.test.ts
+registered offline; scoped+neighbours 73/0 across 6 files;
+negative control pre-fix 0/1/1 error + live probe.
+Logic-only, no UI change, no screenshots.
+Residual: next W1-m delegate entry-bounds surface beyond
+glob-match; CONFIG_FILE_MAX_BYTES owner call (director-gated).

@@ -6772,6 +6772,42 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate entry-bounds surface beyond
     check-failure; CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m glob-match entry
+    null/hostile bounds (2026-12-24 loop
+    0116Z):** next delegate beyond
+    check-failure; under bash permission
+    gate/hook matchers/source policy/
+    mergeability scope, junk fails closed.
+    Pre-fix proven live at 4085403: null
+    pattern/target raw TypeError out of
+    the gate; globMatch("*",{}) true
+    (coerced target, fail OPEN); 100k
+    pattern / 5M target unbounded work.
+    Fix (caps PROVISIONAL pattern 4,096 /
+    target 65,536): entry guard on both
+    exports, junk/oversize = no match,
+    normal matching byte-identical.
+    Proof: +4 tests ra/tests/glob-match-
+    entry-bounds.test.ts registered
+    offline (555 files), scoped+
+    neighbours 73/0 across 6 files,
+    negative control pre-fix 0/1/1 error
+    + live probe; measured proof
+    `docs/assets/w1m-glob-match-entry-
+    bounds.txt`; brand inventory
+    regenerated. Full offline temp-HOME:
+    ra 6,130/4 across 507 files + anubis
+    515/2skip/0 across 51 = 6,645 pass /
+    2 skip / 4 fail across 558 files (2
+    pack-inventory env + brand pre-regen
+    + 1 harness timeout, same as prior);
+    settled rerun brand+harness+new+
+    hostile 27/0, clean green NOT
+    claimed. Logic-only, no screenshots.
+    Residual: next W1-m delegate
+    entry-bounds surface beyond
+    glob-match; CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

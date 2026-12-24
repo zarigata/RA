@@ -15,3 +15,13 @@ describe("stardate", () => {
     expect(stardate(new Date("2024-02-29T00:00:00Z"))).toBe("24164.3");
   });
 });
+
+describe("stardate entry bounds (W1-m)", () => {
+  test("junk input falls back to today, never throws or NaN", () => {
+    const today = stardate(new Date());
+    for (const junk of [null, undefined, "2026-01-01", 42, {}, { getUTCFullYear: () => 2026 }, new Date(NaN)]) {
+      expect(stardate(junk as never)).toBe(today);
+    }
+    expect(today).not.toContain("NaN");
+  });
+});

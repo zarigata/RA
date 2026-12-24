@@ -7534,6 +7534,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate beyond env (ra-home/version
     scouted: direct getters / junk Date);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m ra-home/version entry bounds
+    (2026-12-24 loop 1316Z):** pre-fix
+    probe at acf7cb9: formatRaHome hostile
+    getters/Proxy on opts and env
+    (RA_ASCII) raw-threw; stardate junk
+    threw (null/string/hostile), invalid
+    Date rendered "NaN", fake Date-like
+    coerced. Fix (PROVISIONAL): unreadable
+    field reads as absent, env copied
+    key-by-key strings-only before
+    preferLine; non-Date/invalid stardate
+    falls back to today. Normal output
+    byte-identical. Proof: +2 tests
+    (ra-home/stardate); scoped+neighbours
+    18/0 (3 files); anubis full 539 pass /
+    5 skip / 0 fail (54 files); full ra
+    offline 6209 pass / 6 fail, 6215 tests,
+    520 files, 608.49s — 5 contention
+    timeouts + brand-inventory regen,
+    solo rerun all 6 files 60/0; every
+    test accounted, single-run ra not
+    claimed clean. Log
+    hidden_files/verify-1316/. Logic-only,
+    no screenshots. Residual: next W1-m
+    delegate beyond ra-home/version
+    (preferLine direct entry scouted);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

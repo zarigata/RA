@@ -104,6 +104,14 @@ describe("output cap stamp (P11.4 residual)", () => {
     expect(isClaudeModel("gateway/claude-sonnet-4-5")).toBe(false);
     expect(isClaudeModel("claude-sonnet-4-5")).toBe(false);
     expect(isClaudeModel("")).toBe(false);
+    // W1-m entry bound: junk never coerces or throws (Symbol and
+    // hostile toString threw pre-fix; object "claude/x" was true).
+    expect(isClaudeModel(null)).toBe(false);
+    expect(isClaudeModel(undefined)).toBe(false);
+    expect(isClaudeModel(42)).toBe(false);
+    expect(isClaudeModel(Symbol("x"))).toBe(false);
+    expect(isClaudeModel({ toString: () => "claude/x" })).toBe(false);
+    expect(isClaudeModel({ toString() { throw new Error("boom"); } })).toBe(false);
   });
 
   test("provider-config thinking stamps the companion when no effort budget rides", () => {

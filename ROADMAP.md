@@ -7459,6 +7459,42 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     throws, hostile getters);
     CONFIG_FILE_MAX_BYTES director-
     gated. Logic-only, no screenshots.
+  - [x] **W1-m model-id/models-list
+    entry bounds (2026-12-24 loop 1146Z,
+    resume of reboot-interrupted 1046Z):**
+    pre-fix live at 7baf36f: isClaudeModel
+    regex coerced junk (Symbol/hostile-
+    toString threw, object "claude/x"
+    routed Anthropic true); formatRaModels
+    raw cfg.model/small_model +
+    env.OLLAMA_API_KEY getters threw
+    before any try, non-string small_model
+    corrupted a successful probe into
+    "small probe failed" at .includes,
+    String(e) threw on hostile errors.
+    Fix (PROVISIONAL): typeof-string guard
+    (param widened to unknown), snapshot
+    model/small/api-key once via
+    safeGet+renderStr (unreadable/non-
+    string reads unset), errText try
+    String(e) else safeErrText; normal
+    dead+live output byte-identical
+    (exact pins). Proof: +4 tests
+    models-list (hostile getters, hostile
+    error, non-string small vs fake tags
+    server, byte-identical pins) + junk
+    cases in output-cap-stamp; scoped
+    20/0 (2 files), neighbour anthropic-
+    client isClaudeModel 1/0. Full ra+
+    anubis offline OWED on slice HEAD
+    (ra ~705s last run exceeds safe
+    crew clock): next loop occurrence
+    owns it before/while next delegate;
+    no full-green claim on scoped alone.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond model-id/
+    models-list; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

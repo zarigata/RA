@@ -8141,6 +8141,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     beyond table.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m diff.ts direct entry
+    bounds (2026-12-24 loop 2316Z):**
+    next delegate beyond table.ts.
+    Pre-fix probe at a3d8db4: every
+    export raw-threw on junk/hostile
+    containers/entries (null lines/
+    entries, throwing getters, proxy
+    traps, null/throwing style+opts),
+    foreign line text ran its
+    toString, NaN context gave an
+    empty hunk. Fix (PROVISIONAL):
+    element-isolated snapshot
+    (hostile entry = empty context
+    line, positions preserved, scan
+    cap 100,000, declared length
+    names omissions), junk text/type
+    reads empty/context, primitive
+    number/boolean pinned coercion,
+    style/opts/context/maxLines
+    fall back honestly; normal diffs
+    byte-identical (pin). Proof: +4
+    tests (registered offline list);
+    scoped+neighbours 34/0 + 27/0;
+    full sharded offline temp-HOME
+    at 51f1249 (verify-2316, 582
+    files split 291/291): shard-00
+    4012/2skip/2 (pack temp-HOME
+    known-env x2, solo real-HOME
+    7/0), shard-01 2790/2 (brand
+    drift regen solo 12/0; teams/
+    board entry-bounds 5s timeout
+    under load ~3, solo re-runs
+    5/1 twice — unresolved
+    contention timeout, unrelated
+    to diff.ts, owed solo re-run
+    next run), anubis 545/5skip/0
+    (54 files, direct bun test);
+    single-run clean NOT claimed.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate
+    beyond diff.ts + teams/board
+    timeout solo re-run;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

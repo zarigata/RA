@@ -6,7 +6,7 @@ import { readTextFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadUiOptIns, type UiOptInConfig } from "./config.ts";
-import { capRenderField, renderOmitted, renderStr } from "./truncate.ts";
+import { capRenderField, renderOmitted, renderStr, safeGet } from "./truncate.ts";
 
 export type { UiOptInConfig };
 
@@ -186,13 +186,12 @@ export type StatusKind = "ok" | "warn" | "error" | "info" | "busy";
 
 /** Map a status meaning to its palette colour (pure — header, splash, setup and doctor all use this). */
 export function statusColor(palette: ColorPalette, kind: StatusKind): string {
-  switch (kind) {
-    case "ok": return palette.success;
-    case "warn": return palette.warning;
-    case "error": return palette.error;
-    case "busy": return palette.accent;
-    default: return palette.muted; // info
-  }
+  // Entry bounds (W1-m, 2026-12-24; PROVISIONAL): null/getter/Proxy
+  // palettes raw-threw and a huge field echoed whole (probe-proven).
+  // Unreadable reads as absent; normal palettes byte-identical.
+  const field = kind === "ok" ? "success" : kind === "warn" ? "warning"
+    : kind === "error" ? "error" : kind === "busy" ? "accent" : "muted"; // info
+  return capRenderField(safeGet(palette, field));
 }
 
 /**
@@ -246,7 +245,15 @@ const THEME_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 const THEME_HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function userThemesDir(opts: UserThemeOptions = {}): string {
-  return opts.dir ?? join(opts.home ?? homedir(), ".ra", "themes");
+  // Entry bounds (W1-m, 2026-12-24): null/getter/Proxy opts and a
+  // non-string home raw-threw, a non-string dir returned as a path
+  // (probe-proven). Junk opts read as no themes dir (""); unreadable
+  // fields read as absent; normal opts byte-identical.
+  if (!opts || typeof opts !== "object") return "";
+  const dir = safeGet(opts, "dir");
+  if (typeof dir === "string") return dir;
+  const home = safeGet(opts, "home");
+  return join(typeof home === "string" ? home : homedir(), ".ra", "themes");
 }
 
 function luminance(hex: string): number {
@@ -312,7 +319,7 @@ export function loadUserThemes(opts: UserThemeOptions = {}): UserThemesResult {
     const name = obj["name"];
     if (typeof name !== "string" || !THEME_NAME_RE.test(name)) return refuse("invalid name (letters/digits/_/-, max 32, starts with a letter)");
     const id = name.toLowerCase();
-    if (id in PALETTES) return refuse(`name "${name}" collides with a builtin theme`);
+    if (Object.hasOwn(PALETTES, id)) return refuse(`name "${name}" collides with a builtin theme`);
     if (seen.has(id)) return refuse(`duplicate theme name "${name}" (first file wins)`);
     const palette = { name } as ColorPalette;
     for (const field of THEME_FIELDS.slice(1)) {
@@ -331,7 +338,9 @@ export function loadUserThemes(opts: UserThemeOptions = {}): UserThemesResult {
 
 export function getPalette(name: string, opts: UserThemeOptions = {}): ColorPalette {
   const id = renderStr(name).toLowerCase();
-  if (PALETTES[id]) return PALETTES[id];
+  // hasOwn: "__proto__"/"constructor" resolved through the prototype
+  // chain to inherited values, not palettes (probe-proven 2026-12-24).
+  if (Object.hasOwn(PALETTES, id)) return PALETTES[id]!;
   return loadUserThemes(opts).themes.find((t) => t.name.toLowerCase() === id) ?? PALETTES["stone"]!;
 }
 
@@ -391,8 +400,20 @@ function gateConfig(
   config: UiOptInConfig | null | undefined,
 ): UiOptInConfig {
   if (config !== undefined) return config ?? {};
-  return env === process.env ? loadUiOptIns(env) : {};
+  try { return env === process.env ? loadUiOptIns(env) : {}; } catch { return {}; }
 }
+
+/** Entry bounds (W1-m, 2026-12-24; PROVISIONAL): env/config were
+ *  read directly — null/getter/Proxy env or config raw-threw out of
+ *  egyptianStylingEnabled/splashEnabled/roleDisplayName/
+ *  levelDisplayName, and a non-string env value blocked the config
+ *  opt-in (probe-proven). Unreadable/non-string reads as unset;
+ *  process.env identity still gates config opt-ins; normal gates
+ *  byte-identical. */
+const envFlag = (env: unknown, key: string): string | undefined => {
+  const v = safeGet(env, key);
+  return typeof v === "string" && v !== "" ? v : undefined;
+};
 
 /** Egyptian styling (hieroglyphs, god-name display) — opt-in only
  *  (RA_EGYPTIAN=1, or `ui.egyptian: true` in ra.json). */
@@ -400,10 +421,9 @@ export function egyptianStylingEnabled(
   env: Record<string, string | undefined> = process.env,
   config?: UiOptInConfig | null,
 ): boolean {
-  if (env.RA_EGYPTIAN !== undefined && env.RA_EGYPTIAN !== "") {
-    return truthy(env.RA_EGYPTIAN);
-  }
-  return gateConfig(env, config).egyptian === true;
+  const flag = envFlag(env, "RA_EGYPTIAN");
+  if (flag !== undefined) return truthy(flag);
+  return safeGet(gateConfig(env, config), "egyptian") === true;
 }
 
 /**
@@ -416,11 +436,10 @@ export function splashEnabled(
   env: Record<string, string | undefined> = process.env,
   config?: UiOptInConfig | null,
 ): boolean {
-  if (env.RA_NO_SPLASH !== undefined && env.RA_NO_SPLASH !== "") return false;
-  if (env.RA_SPLASH !== undefined && env.RA_SPLASH !== "") {
-    return truthy(env.RA_SPLASH);
-  }
-  return gateConfig(env, config).splash === true;
+  if (envFlag(env, "RA_NO_SPLASH") !== undefined) return false;
+  const flag = envFlag(env, "RA_SPLASH");
+  if (flag !== undefined) return truthy(flag);
+  return safeGet(gateConfig(env, config), "splash") === true;
 }
 
 /**
@@ -445,9 +464,13 @@ export function roleDisplayName(
   env: Record<string, string | undefined> = process.env,
   config?: UiOptInConfig | null,
 ): string {
+  // hasOwn lookup: "__proto__"/"constructor" returned inherited
+  // non-strings (probe-proven 2026-12-24). Unknown-role passthrough
+  // stays untouched by pin (plain-defaults); render callers cap.
   role = renderStr(role);
   if (egyptianStylingEnabled(env, config)) return role;
-  return ROLE_DISPLAY_NAMES[role.toLowerCase()] ?? role;
+  const key = role.toLowerCase();
+  return Object.hasOwn(ROLE_DISPLAY_NAMES, key) ? ROLE_DISPLAY_NAMES[key]! : role;
 }
 
 /**
@@ -462,14 +485,20 @@ export function roleKeyFromDisplayName(
   name: string,
   knownRoles?: Iterable<string>,
 ): string {
-  const key = name.trim().toLowerCase();
+  const key = renderStr(name).trim().toLowerCase();
   if (!key) return key;
-  if (knownRoles) {
-    for (const known of knownRoles) {
-      if (known.toLowerCase() === key) return known;
-    }
+  if (knownRoles && typeof knownRoles !== "string") {
+    // Hostile iterables/elements raw-threw (probe-proven 2026-12-24);
+    // junk elements read as absent, scan capped like safeKeys.
+    try {
+      let scanned = 0;
+      for (const known of knownRoles) {
+        if (++scanned > 4096) break;
+        if (typeof known === "string" && known.toLowerCase() === key) return known;
+      }
+    } catch { /* unreadable roster reads as absent */ }
   }
-  if (ROLE_DISPLAY_NAMES[key]) return key; // old god-name input
+  if (Object.hasOwn(ROLE_DISPLAY_NAMES, key)) return key; // old god-name input
   const normalized = key.replace(/[-_]+/g, " ");
   for (const [role, display] of Object.entries(ROLE_DISPLAY_NAMES)) {
     if (display === normalized) return role;
@@ -501,7 +530,8 @@ export function levelDisplayName(
 ): string {
   level = renderStr(level);
   if (egyptianStylingEnabled(env, config)) return level;
-  return LEVEL_DISPLAY_NAMES[level.toLowerCase()] ?? level;
+  const key = level.toLowerCase();
+  return Object.hasOwn(LEVEL_DISPLAY_NAMES, key) ? LEVEL_DISPLAY_NAMES[key]! : level;
 }
 
 /**
@@ -510,9 +540,9 @@ export function levelDisplayName(
  * null (never guess). Case/space/hyphen-insensitive.
  */
 export function parseLevelName(input: string): string | null {
-  const key = input.trim().toLowerCase().replace(/[-_]+/g, " ");
+  const key = renderStr(input).trim().toLowerCase().replace(/[-_]+/g, " ");
   if (!key) return null;
-  if (LEVEL_DISPLAY_NAMES[key]) return key; // old god-name input
+  if (Object.hasOwn(LEVEL_DISPLAY_NAMES, key)) return key; // old god-name input
   const byIndex = ["scarab", "anubis", "horus", "thoth", "ra"];
   const indexMatch = /^l\s*([0-4])$/.exec(key);
   if (indexMatch) return byIndex[Number(indexMatch[1])];

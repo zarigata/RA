@@ -74,7 +74,9 @@ describe("router entry bounds", () => {
     expect(() => formatAssignments(hostile, {})).not.toThrow();
     expect(formatAssignments(hostile, {})).toContain("flag");
     const env = { get RA_EGYPTIAN() { return boom(); } } as never;
-    expect(formatAssignments([{ role: "anubis", model: "m", source: "flag" }], env)).toContain("anubis");
+    // Hostile env getter reads as unset at the ui.ts gate (W1-m
+    // 2026-12-24): plain default name, never throw, never god-name.
+    expect(formatAssignments([{ role: "anubis", model: "m", source: "flag" }], env)).toContain("orchestrator");
     expect(formatAssignments([null, 42, "x"] as never, {})).toContain("ROLE");
     const normal = formatAssignments(resolveAll(cfg), {});
     expect(normal).toContain("planner");

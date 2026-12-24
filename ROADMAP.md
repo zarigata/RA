@@ -7598,6 +7598,49 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     roleDisplayName direct entry
     scouted); CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m ui.ts direct entry bounds
+    (2026-12-24 loop 1416Z):** pre-fix
+    probe at 5989f53: null/getter/Proxy
+    env+config raw-threw out of
+    egyptianStylingEnabled/splashEnabled/
+    roleDisplayName/levelDisplayName,
+    non-string env value blocked config
+    opt-in; junk roleKeyFromDisplayName/
+    parseLevelName + hostile known-roster
+    threw; statusColor null/getter/Proxy
+    palette threw, huge field echoed;
+    userThemesDir null/getter/Proxy/
+    non-string home threw, non-string dir
+    returned as path; prototype lookups
+    resolved inherited values
+    ("__proto__"/"constructor" role/level/
+    palette, parseLevel "constructor").
+    Fix (PROVISIONAL): unreadable/non-string
+    reads as unset/absent (process.env
+    identity still gates config opt-ins),
+    hasOwn lookups, roster scan capped
+    4096 junk-skipping, status field
+    capped, junk theme opts = no dir.
+    Unknown-role passthrough untouched
+    by pin (render callers cap); router
+    hostile-env expectation updated to
+    plain default. Normal output
+    byte-identical (probe diff). Proof:
+    +2 tests (anubis ui); scoped+
+    neighbours 75/0 (5 files); anubis
+    full 543 pass / 5 skip / 0 fail
+    (54 files) clean single run; full
+    ra offline list 6206 pass / 9 fail,
+    6215 tests, 520 files, 781.35s — 8
+    contention timeouts + router pin
+    above, solo reruns green (109/1
+    then sessions-v2 9/0); every test
+    accounted, single-run ra not
+    claimed clean. Brand inventory
+    regen. Log hidden_files/verify-1416/.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond ui.ts;
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

@@ -8109,6 +8109,38 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     model-attribution.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m table.ts direct entry
+    bounds (2026-12-24 loop 2246Z):**
+    next delegate beyond
+    model-attribution.ts. Pre-fix probe
+    at 003b310: junk headers/rows/row
+    entries raw-threw, foreign
+    cell/header ran its toString,
+    throwing getters/proxy traps
+    escaped. Fix (PROVISIONAL):
+    element-isolated snapshot reads,
+    hostile container/element reads
+    empty, only string + primitive
+    number/boolean cells render
+    (pinned legacy coercion, no
+    foreign code); normal table
+    byte-identical (pin). Proof: +4
+    tests (registered offline list);
+    scoped+neighbours 36/0; full
+    sharded offline temp-HOME at
+    2cdd326 (verify-2246): shard-00
+    4275/2 (pack temp-HOME known-env
+    x2), shard-01 1986/3 (brand drift
+    regen + 2 contention timeouts),
+    anubis 589/2skip/0; all 5
+    solo-resolved (7/0 + 26/0),
+    effective green 6266 ra tests,
+    single-run clean NOT claimed.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate
+    beyond table.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

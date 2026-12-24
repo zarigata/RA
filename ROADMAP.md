@@ -6808,6 +6808,51 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     entry-bounds surface beyond
     glob-match; CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m airgap entry
+    null/hostile bounds (2026-12-24 loop
+    0146Z):** next delegate beyond
+    glob-match; security gate, junk fails
+    closed. Pre-fix proven live at
+    830cc82: null config/env + hostile
+    getters raw-threw; localizeModel junk
+    small returned null / cloud small
+    defeated gate, ollamafoo/ kept local;
+    isLocalUrl unanchored regex —
+    localhost.evil.com, 127.0.0.1.evil.com,
+    10.evil.com, example.com/localhost
+    all "local" (airgap webfetch fail
+    OPEN), [::1] refused. Fix (caps
+    PROVISIONAL model 1,024 / host 2,048):
+    unreadable/unrecognised airgap intent
+    restricts; only ollama/ollama-lan (or
+    bare) models stay, junk/cloud small
+    falls back ollama-lan/qwen3.8:latest;
+    hostname parsed+matched whole
+    (localhost/*.localhost, strict
+    RFC1918/127 quad, [::1], ::ffff-mapped;
+    link-local/ULA stay closed). Proof:
+    +6 tests ra/tests/airgap-entry-
+    bounds.test.ts registered offline
+    (556 files), scoped+neighbours 25/0
+    across 4 files, negative control
+    pre-fix 0/1/1 error + live probe,
+    webfetch gate pin zero fetches;
+    measured proof `docs/assets/w1m-
+    airgap-entry-bounds.txt`; brand
+    inventory regenerated. Full offline temp-HOME
+    2 chunks (bun test over offline list):
+    ra 6,137 pass / 3 fail + anubis
+    515/2skip/0 = 6,652 pass / 2 skip /
+    3 fail (2 pack-inventory temp-HOME
+    env + 1 harness 5s timeout; settled
+    rerun real-HOME 18/0 incl. new file —
+    clean green NOT claimed).
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond airgap;
+    airgap webfetch redirect-follow not
+    re-checked (named candidate);
+    CONFIG_FILE_MAX_BYTES owner call
+    (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

@@ -1,0 +1,41 @@
+W1-m airgap entry null/hostile bounds
+2026-12-24 loop 0146Z, pre-fix probe at 830cc82
+
+Pre-fix proven live (ra/src/airgap.ts — the air-gapped-mode
+security gate: isAirgapped, localizeModel, isLocalUrl under
+air-gapped webfetch in tools/index.ts):
+- isAirgapped(null,{}), isAirgapped({},null), hostile config/env
+  getters: raw TypeError/Error out of the gate
+- localizeModel(null,small): raw TypeError;
+  localizeModel("zai/glm",null): null returned;
+  localizeModel("zai/glm","anthropic/claude"): cloud small model
+  returned, defeating the gate; "ollamafoo/glm" kept as "local"
+- isLocalUrl unanchored substring regex: localhost.evil.com,
+  evil-localhost.com, 127.0.0.1.evil.com, 192.168.evil.com,
+  10.evil.com, 172.16.evil.com, example.com/localhost,
+  example.com?x=127.0.0.1, 192.168.1.999 all true — air-gapped
+  webfetch would fetch public lookalike hosts (fail OPEN);
+  [::1] false (loopback refused)
+
+Fix (junk fails closed; caps PROVISIONAL model 1,024 / host
+2,048 chars; normal config/env/model/host behaviour unchanged):
+- isAirgapped: unreadable config/env or unrecognised defined
+  value restricts (true); true/"1"/"true" enable,
+  false/undefined/""/"0"/"false" disable as before
+- localizeModel: only ollama/ollama-lan providers (or bare ids)
+  stay; junk/cloud small falls back to AIRGAP_FALLBACK_MODEL
+  ollama-lan/qwen3.8:latest; result always a usable local string
+- isLocalUrl: hostname parsed and matched whole (localhost,
+  *.localhost, strict RFC1918/127 quad, [::1], IPv4-mapped
+  ::ffff); link-local 169.254/fe80 and ULA stay non-local
+  (metadata endpoints; PROVISIONAL no-widening)
+
+Proof: +6 tests ra/tests/airgap-entry-bounds.test.ts registered
+offline (556 files); scoped+neighbours 25/0 across 4 files;
+negative control pre-fix 0/1/1 error + live probe; webfetch
+gate pin refuses localhost.evil.com with zero fetches.
+Logic-only, no UI change, no screenshots.
+Residual: next W1-m delegate entry-bounds surface beyond
+airgap; airgap webfetch redirect-follow to external host not
+re-checked (named, next audit candidate);
+CONFIG_FILE_MAX_BYTES owner call (director-gated).

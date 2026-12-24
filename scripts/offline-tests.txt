@@ -19,6 +19,7 @@ ra/tests/agent-file-bounded.test.ts
 ra/tests/agent-catalog-economy.test.ts
 ra/tests/agents-catalog.test.ts
 ra/tests/airgap.test.ts
+ra/tests/airgap-entry-bounds.test.ts
 ra/tests/assistant-lane.test.ts
 ra/tests/bare-fence.test.ts
 ra/tests/blank-reply-guard.test.ts

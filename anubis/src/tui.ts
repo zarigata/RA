@@ -30,18 +30,44 @@ export function hostTag(baseURL: string, kind: "cloud" | "local"): string {
 }
 
 /** LAN host tag from the environment (OLLAMA_LAN_URL). */
-const envObj = (env: unknown): Record<string, string | undefined> =>
-  env && typeof env === "object" ? (env as Record<string, string | undefined>) : {};
+/* Entry bounds (W1-m, 2026-12-24; PROVISIONAL): env/opts/meta/stages
+ * were read directly — hostile getters/Proxy raw-threw out of every
+ * render entry (preferLine, lanTagFromEnv, renderSplash,
+ * renderStageProgress, renderTaskComplete; probe-proven). Unreadable
+ * reads as absent; a caller env is copied key-by-key (strings only).
+ * process.env passes through untouched (identity gates config
+ * opt-ins in ui.ts); undefined env stays undefined so defaults hold.
+ * Normal output byte-identical. */
+const safeGet = (obj: unknown, key: string): unknown => {
+  if (!obj || typeof obj !== "object") return undefined;
+  try {
+    return (obj as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+};
+const ENV_KEYS = ["RA_ASCII", "TERM", "OLLAMA_LAN_URL", "RA_EGYPTIAN"] as const;
+const safeEnv = (
+  env: Record<string, string | undefined> | undefined,
+): Record<string, string | undefined> | undefined => {
+  if (env === undefined || env === process.env) return env;
+  const out: Record<string, string | undefined> = {};
+  for (const key of ENV_KEYS) {
+    const v = safeGet(env, key);
+    if (typeof v === "string") out[key] = v;
+  }
+  return out;
+};
 
 export function lanTagFromEnv(env: Record<string, string | undefined> = process.env): string {
-  const url = envObj(env).OLLAMA_LAN_URL;
+  const url = safeGet(safeEnv(env), "OLLAMA_LAN_URL");
   return hostTag(typeof url === "string" ? url : "http://localhost:11434", "local");
 }
 
 /** One-line prefer policy; host tag derived from OLLAMA_LAN_URL.
  *  ASCII mode (RA_ASCII / TERM=dumb) stays plain-ASCII for dumb terminals. */
 export function preferLine(env: Record<string, string | undefined> = process.env): string {
-  env = envObj(env);
+  env = safeEnv(env) ?? {};
   const ascii = env.RA_ASCII === "1" || env.RA_ASCII === "true" || env.TERM === "dumb";
   const arrow = ascii ? "->" : "→";
   return `RA prefer small@${lanTagFromEnv(env)} ${arrow} big@cloud  (localhost fallback)`;
@@ -51,7 +77,7 @@ export function renderSplash(
   themeOverride?: string,
   env: Record<string, string | undefined> = process.env,
 ): string {
-  env = envObj(env);
+  env = safeEnv(env) ?? {};
   const palette = getPalette(themeOverride ?? DEFAULT_UI_CONFIG.palette);
   // P10.5: hieroglyphs only under explicit RA_EGYPTIAN opt-in.
   const title = egyptianStylingEnabled(env)
@@ -83,10 +109,17 @@ export function renderStageProgress(
       : /^ollama\//.test(model)
         ? "small/local"
         : "small/LAN";
-  const host = opts?.host ? ` @${capRenderField(opts.host)}` : "";
-  const took = typeof opts?.ms === "number" && Number.isFinite(opts.ms) ? `  took ${opts.ms}ms` : "";
+  const hostVal = safeGet(opts, "host");
+  const host = hostVal ? ` @${capRenderField(hostVal)}` : "";
+  const ms = safeGet(opts, "ms");
+  // Negative/absurd elapsed is nonsense display, not a measurement.
+  const took =
+    typeof ms === "number" && Number.isFinite(ms) && ms >= 0 && ms <= 2_592_000_000
+      ? `  took ${ms}ms`
+      : "";
+  const stageEnv = safeEnv(safeGet(opts, "env") as Record<string, string | undefined> | undefined);
   const body = [
-    `stage: ${capRenderField(roleDisplayName(stage, opts?.env))}`,
+    `stage: ${capRenderField(roleDisplayName(stage, stageEnv))}`,
     `model: ${capRenderField(model)}  [${lane}${host}]${took}`,
     "",
     // W1-m: 200-char preview truncation was silent — name it.
@@ -105,19 +138,26 @@ export function renderTaskComplete(
   // 10K fields x 100 stages). Shared caps: field 512, stages 100,
   // composed meta lines 2,048; normal output byte-identical.
   const stageList = Array.isArray(stages) ? stages : [];
-  const shownStages = stageList
-    .slice(0, 100)
-    .map((st) => capRenderField(roleDisplayName(st, meta?.env)));
-  const omittedStages = renderOmitted(stageList.length, shownStages.length, "stages");
-  const metaLine = (v: unknown) => (typeof v === "string" ? capRenderField(v, 2048) : undefined);
+  const rawLen = safeGet(stageList, "length");
+  const stageCount = typeof rawLen === "number" && Number.isFinite(rawLen) && rawLen > 0 ? Math.floor(rawLen) : 0;
+  const taskEnv = safeEnv(safeGet(meta, "env") as Record<string, string | undefined> | undefined);
+  const shownStages: string[] = [];
+  for (let i = 0; i < Math.min(stageCount, 100); i++) {
+    shownStages.push(capRenderField(roleDisplayName(safeGet(stageList, String(i)) as string, taskEnv)));
+  }
+  const omittedStages = renderOmitted(stageCount, shownStages.length, "stages");
+  const metaLine = (key: string) => {
+    const v = safeGet(meta, key);
+    return typeof v === "string" ? capRenderField(v, 2048) : undefined;
+  };
   const body = [
     `task: ${capRenderField(task)}`,
     `stages: ${shownStages.join(" → ")}${omittedStages ? ` ${omittedStages}` : ""}`,
-    metaLine(meta?.lane),
-    metaLine(meta?.intent),
-    metaLine(meta?.prefer),
-    metaLine(meta?.elapsed),
-    metaLine(meta?.files),
+    metaLine("lane"),
+    metaLine("intent"),
+    metaLine("prefer"),
+    metaLine("elapsed"),
+    metaLine("files"),
     "",
     renderStr(summary).slice(0, 500),
     "",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { APP_NAME, renderSplash, renderTaskComplete, renderStageProgress, hostTag, preferLine } from "../src/tui.ts";
+import { APP_NAME, renderSplash, renderTaskComplete, renderStageProgress, hostTag, preferLine, lanTagFromEnv } from "../src/tui.ts";
 
 // RFC 5737 TEST-NET-1 documentation address — never a real host.
 const LAN_URL = "http://192.0.2.50:11434";
@@ -80,5 +80,46 @@ describe("FeverBug TUI branding (P12.5 slice 5)", () => {
   test("preferLine derives the host tag from OLLAMA_LAN_URL", () => {
     expect(preferLine({ OLLAMA_LAN_URL: LAN_URL })).toContain("RA prefer small@50 → big@cloud");
     expect(preferLine({ OLLAMA_LAN_URL: "http://localhost:11434" })).toContain("small@local");
+  });
+
+  // W1-m entry bounds (2026-12-24): hostile getters/Proxy on env,
+  // opts, meta and stages raw-threw out of every render entry.
+  test("hostile env/opts/meta/stages degrade, never throw", () => {
+    const getter = (key: string) => {
+      const o: Record<string, unknown> = {};
+      Object.defineProperty(o, key, { get() { throw new Error("boom"); } });
+      return o as never;
+    };
+    const proxy = new Proxy({}, { get() { throw new Error("proxy"); } }) as never;
+    expect(preferLine(getter("RA_ASCII"))).toContain("RA prefer small@local");
+    expect(preferLine(proxy)).toContain("RA prefer small@local");
+    expect(preferLine(null as never)).toContain("RA prefer small@local");
+    expect(lanTagFromEnv(getter("OLLAMA_LAN_URL"))).toBe("local");
+    expect(lanTagFromEnv(proxy)).toBe("local");
+    expect(renderSplash(undefined, getter("RA_EGYPTIAN"))).toContain("FEVERBUG");
+    expect(renderSplash(undefined, proxy)).toContain("FEVERBUG");
+    expect(renderStageProgress("s", "m", "p", getter("host"))).toContain("stage: s");
+    expect(renderStageProgress("s", "m", "p", getter("ms"))).not.toContain("took");
+    expect(renderStageProgress("s", "m", "p", proxy)).toContain("stage: s");
+    expect(renderTaskComplete("t", ["a"], "s", getter("lane"))).toContain("task: t");
+    expect(renderTaskComplete("t", ["a"], "s", proxy)).toContain("task: t");
+    const stages: unknown[] = ["a"];
+    Object.defineProperty(stages, "0", { get() { throw new Error("elem"); } });
+    expect(renderTaskComplete("t", stages as string[], "s")).toContain("task: t");
+    const lenProxy = new Proxy(["a"], {
+      get(t, prop) { if (prop === "length") throw new Error("len"); return Reflect.get(t, prop); },
+    });
+    expect(renderTaskComplete("t", lenProxy, "s")).toContain("task: t");
+    // Unreadable env value reads as absent, readable neighbours survive.
+    const mixed: Record<string, unknown> = { OLLAMA_LAN_URL: LAN_URL };
+    Object.defineProperty(mixed, "RA_ASCII", { get() { throw new Error("boom"); } });
+    expect(preferLine(mixed as never)).toContain("small@50");
+  });
+
+  test("stage ms: negative/absurd elapsed omitted, sane kept", () => {
+    for (const ms of [-5, Number.NaN, Number.POSITIVE_INFINITY, 1e21]) {
+      expect(renderStageProgress("s", "m", "p", { ms })).not.toContain("took");
+    }
+    expect(renderStageProgress("s", "m", "p", { ms: 0 })).toContain("took 0ms");
   });
 });

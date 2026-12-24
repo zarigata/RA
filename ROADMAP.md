@@ -7561,6 +7561,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate beyond ra-home/version
     (preferLine direct entry scouted);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m tui.ts direct entry bounds
+    (2026-12-24 loop 1346Z):** pre-fix
+    probe at 7527705: hostile getters/
+    Proxy on env (preferLine,
+    lanTagFromEnv, renderSplash), opts
+    (renderStageProgress), meta/stages
+    (renderTaskComplete) raw-threw;
+    negative/absurd stage ms rendered
+    as measurement. Fix (PROVISIONAL):
+    unreadable reads as absent, caller
+    env copied key-by-key strings-only
+    (process.env identity preserved for
+    config opt-ins, undefined env stays
+    undefined), stage list read by safe
+    index, ms outside 0..30d omitted.
+    Normal output byte-identical
+    (stash-compare). Proof: +2 tests
+    (anubis tui); scoped 25/0 (3 files);
+    anubis full 537 pass / 5 skip /
+    4 fail shared-state contamination
+    from parallel ra run, solo rerun
+    36/0 -> effective 541/5skip/0
+    (54 files); full ra offline
+    6742 pass / 2 skip / 5 fail, 6749
+    tests, 572 files, 621.83s — 4
+    contention timeouts + brand-
+    inventory regen, solo reruns all
+    green (brand 12/0); every test
+    accounted, single-run ra not
+    claimed clean. Log
+    hidden_files/verify-1346/. Logic-
+    only, no screenshots. Residual:
+    next W1-m delegate beyond tui.ts
+    (ui.ts egyptianStylingEnabled/
+    roleDisplayName direct entry
+    scouted); CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

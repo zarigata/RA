@@ -8003,6 +8003,40 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate beyond reasoning-history.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m symbols.ts direct entry
+    bounds (2026-12-24 loop 2116Z):**
+    next delegate beyond
+    reasoning-history.ts. Pre-fix probe
+    at 19a7269: outlineSymbols raw-threw
+    on junk source, retained 500k
+    symbols from a direct huge source;
+    formatOutline raw-threw on junk
+    list/entries + hostile getters, ran
+    a foreign name's toString. Fix
+    (PROVISIONAL): non-string source
+    absent, scan head 8 MiB (mirrors
+    agent file-read cap; real callers
+    already byte-bound) cut at a line
+    boundary, retained symbols cap
+    10,000, junk entries skipped never
+    coerced. Normal outline
+    byte-identical (pin). Proof: +4
+    tests (registered offline list);
+    scoped 21/0, neighbours 31/0; full
+    sharded offline temp-HOME at
+    6e8dec7 (verify-2116): shard-00
+    4291/2 (pack temp-HOME known-env
+    x2), shard-01 1958/3 (brand
+    tracked-count drift, regen; 2x 5s
+    contention timeouts), anubis
+    589/2skip/0; all 5 solo-resolved
+    (19/0 real-HOME + 11/0 solo),
+    effective green 6254 ra tests,
+    single-run clean NOT claimed.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    symbols.ts; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

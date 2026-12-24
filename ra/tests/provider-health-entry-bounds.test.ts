@@ -1,12 +1,14 @@
 // W1-m provider-health direct entry bounds: hostile records/opts/rows
 // degrade honestly, never throw, never pollute the health store or
 // label NaN age fresh. Local temp files only, no model calls.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatProviderHealth, latestProviderHealth, readProviderHealthRecords, recordProviderHealth } from "../src/provider-health.ts";
-const tmp = () => join(mkdtempSync(join(tmpdir(), "ra-ph-")), "h.jsonl");
+const dirs: string[] = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), "ra-ph-")); dirs.push(d); return join(d, "h.jsonl"); };
+afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const AT = "2026-01-01T00:00:00.000Z";
 describe("provider-health entry bounds", () => {
   test("null/getter/circular record: no throw, invalid core never written", () => {

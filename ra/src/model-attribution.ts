@@ -3,10 +3,45 @@
 // stamp from the same helpers, so attribution format never drifts
 // between surfaces. Absent/hostile = unattributed, never guessed.
 
+/** W1-m entry bounds (PROVISIONAL, 2026-12-24): direct entry points
+ *  raw-threw on throwing getters/proxy traps (error.results, step
+ *  model/children, proxy arrays), a huge joined step model split
+ *  into unbounded parts, and sanitize trimmed/scanned megabyte
+ *  strings whole. Raw cap 8,192 is far above the 200-char stored
+ *  cap (joined attributions included); each field/element read is
+ *  isolated so a hostile field loses only itself; junk runtime
+ *  values are never coerced. Normal output byte-identical. */
+export const MODEL_ATTRIBUTION_RAW_MAX_CHARS = 8_192;
+
+function safeField(obj: unknown, key: string): unknown {
+  try {
+    return obj && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined;
+  } catch { return undefined; }
+}
+
+/** Snapshot at most `cap` elements, each read isolated; a hostile
+ *  length/proxy trap yields no elements rather than a raw throw. */
+function snapshotArray(value: unknown, cap: number): unknown[] {
+  let isArr = false;
+  try { isArr = Array.isArray(value); } catch { return []; }
+  if (!isArr) return [];
+  let len = 0;
+  try {
+    const n = (value as unknown[]).length;
+    if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return [];
+    len = Math.min(Math.floor(n), cap);
+  } catch { return []; }
+  const out: unknown[] = [];
+  for (let i = 0; i < len; i++) {
+    try { out.push((value as unknown[])[i]); } catch { out.push(undefined); }
+  }
+  return out;
+}
+
 /** Attribution strings are display data: trim, cap, no control chars.
  *  Anything else is dropped, never stored (hostile session files). */
 export function sanitizeModelAttribution(model: unknown): string | undefined {
-  if (typeof model !== "string") return undefined;
+  if (typeof model !== "string" || model.length > MODEL_ATTRIBUTION_RAW_MAX_CHARS) return undefined;
   const clean = model.trim();
   if (!clean || clean.length > 200 || /[\u0000-\u001f\u007f]/.test(clean)) return undefined;
   return clean;
@@ -19,9 +54,8 @@ export function sanitizeModelAttribution(model: unknown): string | undefined {
  *  dropped). No usable model = undefined: unattributed, never guessed
  *  from config. PROVISIONAL join format, director may retune. */
 export function attributionFromModels(models: unknown): string | undefined {
-  if (!Array.isArray(models)) return undefined;
   const unique: string[] = [];
-  for (const m of models.slice(0, 64)) {
+  for (const m of snapshotArray(models, 64)) {
     const clean = sanitizeModelAttribution(m);
     if (clean && !unique.includes(clean)) unique.push(clean);
   }
@@ -44,13 +78,10 @@ export function attributionFromModels(models: unknown): string | undefined {
  *  produced output), never failed/blocked would-be models and never
  *  the planned model list. Hostile/absent shapes = unattributed. */
 export function attributionFromMoaError(error: unknown): string | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const results = (error as { results?: unknown }).results;
-  if (!Array.isArray(results)) return undefined;
   return attributionFromModels(
-    results.slice(0, 64)
-      .filter((r) => r && typeof r === "object" && (r as { status?: unknown }).status === "completed")
-      .map((r) => (r as { model?: unknown }).model),
+    snapshotArray(safeField(error, "results"), 64)
+      .filter((r) => safeField(r, "status") === "completed")
+      .map((r) => safeField(r, "model")),
   );
 }
 
@@ -63,16 +94,20 @@ export function attributionFromMoaError(error: unknown): string | undefined {
 export function attributionFromStepOutputs(steps: unknown): string | undefined {
   const models: string[] = [];
   const walk = (list: unknown, depth: number): void => {
-    if (!Array.isArray(list) || depth > 8) return;
-    for (const step of list.slice(0, 256)) {
-      if (!step || typeof step !== "object") continue;
-      const rec = step as { model?: unknown; children?: unknown };
-      if (typeof rec.model === "string") {
-        for (const part of rec.model.replace(/ \+\d+ more$/, "").split(" + ")) {
+    if (depth > 8 || models.length >= 64) return;
+    for (const step of snapshotArray(list, 256)) {
+      if (models.length >= 64) return;
+      const model = safeField(step, "model");
+      if (typeof model === "string") {
+        // Only the first 64 collected parts can ever stamp (see
+        // attributionFromModels), and only this head is scanned.
+        const head = model.slice(0, MODEL_ATTRIBUTION_RAW_MAX_CHARS);
+        for (const part of head.replace(/ \+\d+ more$/, "").split(" + ")) {
+          if (models.length >= 64) break;
           if (!/^\+\d+ more$/.test(part.trim())) models.push(part);
         }
       }
-      walk(rec.children, depth + 1);
+      walk(safeField(step, "children"), depth + 1);
     }
   };
   walk(steps, 0);

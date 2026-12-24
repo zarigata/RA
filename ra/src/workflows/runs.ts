@@ -43,6 +43,35 @@ function isSafeRunId(id: unknown): id is string {
     && id !== "." && id !== ".." && !/[/\\\0]/.test(id);
 }
 
+/** W1-m residual PROVISIONAL: node budget for the pre-stringify cycle
+ *  walk (a record at the 8 MiB cap cannot hold more real structure). */
+export const WORKFLOW_RUN_CYCLE_WALK_MAX = 1_000_000;
+
+/** True when `root` contains a reference cycle. Iterative ancestor-set
+ *  walk: shared (non-cyclic) references are legal JSON and pass.
+ *  Needed because Bun 1.4.4 JSON.stringify on a root-self-referential
+ *  object takes 1.6-7.8 s before throwing (measured 2026-12-24; node
+ *  0 ms, nested cycle 2.6 ms) — relying on the throw hangs every
+ *  cyclic save. Past the node budget it reports a cycle: refuse by
+ *  name rather than stringify unbounded structure. Hostile getters
+ *  throw to the caller, which names the refusal. */
+function hasCycle(root: object): boolean {
+  const ancestors = new Set<object>();
+  const stack: Array<{ v: unknown; exit: boolean }> = [{ v: root, exit: false }];
+  let nodes = 0;
+  while (stack.length > 0) {
+    const { v, exit } = stack.pop()!;
+    if (exit) { ancestors.delete(v as object); continue; }
+    if (!v || typeof v !== "object") continue;
+    if (ancestors.has(v)) return true;
+    if (++nodes > WORKFLOW_RUN_CYCLE_WALK_MAX) return true;
+    ancestors.add(v);
+    stack.push({ v, exit: true });
+    for (const child of Object.values(v)) stack.push({ v: child, exit: false });
+  }
+  return false;
+}
+
 export function saveRunRecord(record: WorkflowRunRecord, runsDir = defaultRunsDir()): string {
   if (!record || typeof record !== "object" || Array.isArray(record)) {
     throw new WorkflowRunsError("workflow run record must be an object — refusing to save");
@@ -55,6 +84,7 @@ export function saveRunRecord(record: WorkflowRunRecord, runsDir = defaultRunsDi
   }
   let body: string;
   try {
+    if (hasCycle(record)) throw new TypeError("cyclic record");
     body = JSON.stringify(record, null, 2);
   } catch {
     throw new WorkflowRunsError("workflow run record is not JSON-serialisable — refusing to save");

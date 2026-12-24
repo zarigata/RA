@@ -3,7 +3,6 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadSession, saveSession, appendMessage, listSessions, deleteSession, findSession, switchSession, getActiveSession, formatSessions, exportSession, formatReattach } from "../src/server/session.ts";
-import { RA_GLOBAL } from "../../anubis/src/config.ts";
 
 describe("session persistence", () => {
   test("loadSession returns a fresh session for unknown cwd", () => {
@@ -66,7 +65,10 @@ describe("session persistence", () => {
   });
 
   test("listSessions + deleteSession + formatSessions", () => {
-    const dir = join(RA_GLOBAL, "sessions");
+    // Isolated store: the real ~/.ra/sessions grows unbounded (13,656
+    // files / 155 MB on 2026-12-24) and full-parse listing timed out.
+    const root = mkdtempSync(join(tmpdir(), "ra-sess-list-"));
+    const dir = join(root, "sessions");
     mkdirSync(dir, { recursive: true });
     const id = `test-${Date.now()}`;
     const file = join(dir, `${id}.json`);
@@ -75,18 +77,19 @@ describe("session persistence", () => {
       JSON.stringify({ id, cwd: "/tmp/example", messages: [{ role: "user", content: "x", ts: 1 }], simpleMode: false, created: Date.now() }),
     );
     try {
-      const list = listSessions();
+      const list = listSessions(undefined, dir);
       expect(list.some((s) => s.id === id)).toBe(true);
       expect(formatSessions(list)).toContain("FeverBug sessions");
-      expect(deleteSession(id)).toBe(true);
-      expect(deleteSession(id)).toBe(false);
+      expect(deleteSession(id, undefined, dir)).toBe(true);
+      expect(deleteSession(id, undefined, dir)).toBe(false);
     } finally {
-      rmSync(file, { force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
   test("findSession + switchSession + getActiveSession", () => {
-    const dir = join(RA_GLOBAL, "sessions");
+    const root = mkdtempSync(join(tmpdir(), "ra-sess-switch-"));
+    const dir = join(root, "sessions");
     mkdirSync(dir, { recursive: true });
     const id = `test-switch-${Date.now()}`;
     const file = join(dir, `${id}.json`);
@@ -94,28 +97,26 @@ describe("session persistence", () => {
       file,
       JSON.stringify({ id, cwd: "/tmp/switch-test", messages: [{ role: "user", content: "x", ts: 1 }], simpleMode: false, created: Date.now() }),
     );
-    const pointerFile = join(RA_GLOBAL, "active-session.json");
     try {
       // findSession
-      const found = findSession(id);
+      const found = findSession(id, undefined, dir);
       expect(found).not.toBeNull();
       expect(found!.id).toBe(id);
 
       // switchSession
-      const switched = switchSession(id);
+      const switched = switchSession(id, undefined, dir);
       expect(switched).not.toBeNull();
       expect(switched!.cwd).toBe("/tmp/switch-test");
 
       // getActiveSession
-      const active = getActiveSession();
+      const active = getActiveSession(undefined, dir);
       expect(active).not.toBeNull();
       expect(active!.id).toBe(id);
 
       // findSession returns null for unknown id
-      expect(findSession("nonexistent-id-12345")).toBeNull();
+      expect(findSession("nonexistent-id-12345", undefined, dir)).toBeNull();
     } finally {
-      rmSync(file, { force: true });
-      rmSync(pointerFile, { force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

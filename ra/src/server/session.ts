@@ -1003,11 +1003,12 @@ export function findSession(id: string, scanMax: number = SESSION_DIR_SCAN_MAX, 
 }
 
 /** Switch the "active" session by writing a pointer file. The TUI reads this on startup. */
-export function switchSession(id: string): Session | null {
-  const session = findSession(id);
+export function switchSession(id: string, scanMax: number = SESSION_DIR_SCAN_MAX, dir: string = join(RA_GLOBAL, "sessions")): Session | null {
+  const session = findSession(id, scanMax, dir);
   if (!session) return null;
-  const pointerPath = join(RA_GLOBAL, "active-session.json");
-  mkdirSync(RA_GLOBAL, { recursive: true });
+  // Pointer lives beside the sessions dir (default: RA_GLOBAL, as before).
+  const pointerPath = join(dirname(dir), "active-session.json");
+  mkdirSync(dirname(dir), { recursive: true });
   const tmp = `${pointerPath}.tmp.${process.pid}`;
   writeFileSync(tmp, JSON.stringify({ id, cwd: session.cwd }, null, 2), "utf-8");
   renameSync(tmp, pointerPath);
@@ -1015,13 +1016,13 @@ export function switchSession(id: string): Session | null {
 }
 
 /** Read the active session pointer (if set). Returns the session or null. */
-export function getActiveSession(): Session | null {
-  const pointerPath = join(RA_GLOBAL, "active-session.json");
+export function getActiveSession(scanMax: number = SESSION_DIR_SCAN_MAX, dir: string = join(RA_GLOBAL, "sessions")): Session | null {
+  const pointerPath = join(dirname(dir), "active-session.json");
   if (!existsSync(pointerPath)) return null;
   const r = readJsonFileBounded(pointerPath, SESSION_POINTER_MAX_BYTES);
   if (!r.ok || !r.value || typeof r.value !== "object") return null;
   const { id } = r.value as { id?: unknown };
-  return typeof id === "string" ? findSession(id) : null;
+  return typeof id === "string" ? findSession(id, scanMax, dir) : null;
 }
 
 /** Delete a session by id. Returns true if a file was removed. */

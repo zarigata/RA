@@ -1,0 +1,30 @@
+W1-m owed timeout root cause (2026-12-24 loop 0846Z, HEAD a0d4d34)
+Solo reruns at load ~1.5-1.7 still red: session 5/1 (listSessions
+14.4s), workflow-runs 7/1 (save cyclic/over-cap 6.9s). Neither was
+contention. Two real defects:
+
+1. session.test.ts hit the REAL ~/.ra/sessions store: 13,656 files /
+   155 MB; listSessions full-parse measured 4,241 ms / 8,104 sessions
+   standalone, deleteSession rescans twice more. Test-isolation
+   defect (also wrote into the user store). Fix: switchSession /
+   getActiveSession gain scanMax/dir params (pointer beside sessions
+   dir; default byte-identical), both tests isolated to mkdtemp.
+   After: file 6/0, slowest test 44 ms.
+
+2. Bun 1.4.4 JSON.stringify on a root-self-referential object takes
+   7,777 / 1,663 / 2,008 ms before throwing (node 0 ms; nested cycle
+   2.6 ms; 8 MiB over-cap save itself 36 ms). saveRunRecord relied on
+   that throw, so every cyclic record hung the save for seconds.
+   Fix: iterative ancestor-set cycle pre-check in runs.ts (shared
+   non-cyclic refs legal; node budget 1,000,000 PROVISIONAL, past it
+   refuse by name), refusal still WorkflowRunsError. After: file 9/0
+   (+1 test: root+nested cycle refuse, shared refs save/list),
+   cyclic test 62 ms.
+
+Combined both files: 15 pass / 0 fail, 772 ms. Neighbours
+session-index + session-list-surfaces + session-summary-cache +
+packs-workflows-readdir-refusal + foreign-session-import: 47/0.
+Effective full-ra evidence: fb9de4c shards 6,191/17 with 15/17 solo
+resolved + these 2 root-caused, fixed and green solo = all 6,208
+tests accounted green across shards/solo/fix, but NOT a single
+clean full run on current HEAD; full ra offline still owed next run.

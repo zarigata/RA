@@ -7342,6 +7342,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     languages/thinking-budget not started
     (verification consumed the clock);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m owed timeout root cause
+    (2026-12-24 loop 0846Z):** both solo
+    timeouts persisted at load ~1.5-1.7 —
+    real defects, not contention. (1)
+    session.test.ts hit the real
+    ~/.ra/sessions store (13,656 files /
+    155 MB; listSessions 4,241 ms / 8,104
+    sessions standalone, delete rescans):
+    switch/getActive gain scanMax/dir
+    params (default byte-identical),
+    tests isolated to mkdtemp; file 6/0,
+    slowest 44 ms. (2) Bun 1.4.4
+    JSON.stringify on root-self-referential
+    object: 1.6-7.8 s before throwing
+    (node 0 ms) — saveRunRecord relied on
+    that throw; iterative ancestor-set
+    cycle pre-check added (shared refs
+    legal, node budget 1M PROVISIONAL),
+    +1 test; file 9/0, cyclic test 62 ms.
+    Both files 15/0 in 772 ms; neighbours
+    47/0; brand-inventory regen 12/0.
+    Proof `docs/assets/w1m-owed-timeout-
+    root-cause.txt`. All 6,208 fb9de4c
+    tests now accounted green across
+    shards/solo/fix, but no single clean
+    full run on current HEAD — full ra
+    offline still OWED next run, then
+    languages/thinking-budget delegate.
+    Logic-only, no screenshots.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

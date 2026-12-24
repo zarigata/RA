@@ -128,6 +128,23 @@ describe("workflow runs entry bounds", () => {
     expect(listWorkflowRuns(d)).toEqual([]);
   });
 
+  test("cyclic records refuse fast by name; shared refs stay legal", () => {
+    // Bun 1.4.4 JSON.stringify on a root-self-referential object took
+    // 1.6-7.8 s before throwing (2026-12-24) — save must pre-check.
+    const d = tmpDir("ra-runs-cycle-");
+    const root: Record<string, unknown> = { ...good("r1") };
+    root.self = root;
+    const nested: Record<string, unknown> = { ...good("r2"), steps: [{ ok: true }] };
+    (nested.steps as unknown[]).push(nested);
+    for (const rec of [root, nested]) {
+      expect(() => saveRunRecord(rec as never, d)).toThrow(WorkflowRunsError);
+    }
+    const shared = { note: "same object twice is legal JSON" };
+    const legal = { ...good("r3"), a: shared, b: shared };
+    expect(saveRunRecord(legal as never, d)).toBe(join(d, "r3.json"));
+    expect(listWorkflowRuns(d).map((r) => r.id)).toEqual(["r3"]);
+  });
+
   test("normal save round-trips byte-identical through list", () => {
     const d = tmpDir("ra-runs-save3-");
     const record = { ...good("wf-abc123-my-flow"), status: "done", steps: [] };

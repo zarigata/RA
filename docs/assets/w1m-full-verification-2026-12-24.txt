@@ -1,0 +1,15 @@
+W1-m owed full verification, HEAD 3edf033, 2026-12-24 loop 0916Z
+ra offline list (scripts/offline-tests.txt, 517 listed files; bun reports
+520 incl. imports): single run 09:17:19-09:30:24Z, 784.53s,
+6207 pass / 7 fail / 0 skip, 6214 tests, 89085 expect() calls.
+Load rose 0.91 -> 3.08 during run (other crews). All 7 fails 5s
+timeout-class: daemon list sessions, Board Intelligence render,
+sessions-v2 fork + list, cli harness bounds, checkpoint mark/rewind,
+teams/board formatBoard. Solo rerun of the 6 containing files
+sequentially: 41 pass / 0 fail (7+6+9+5+8+6) — all 7 resolved,
+contention timeouts, no defect. Note: teams-board test 4.63s solo,
+near the 5s cap.
+anubis offline (51 files): single run 515 pass / 2 skip / 0 fail,
+517 tests, 4.39s, exit 0.
+Verdict: every test accounted green at 3edf033; single-run ra NOT
+claimed clean-green (7 contention timeouts in the one run).

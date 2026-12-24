@@ -7371,6 +7371,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     offline still OWED next run, then
     languages/thinking-budget delegate.
     Logic-only, no screenshots.
+  - [x] **W1-m owed full verification
+    (2026-12-24 loop 0916Z, HEAD
+    3edf033):** ra offline list single
+    run 09:17-09:30Z (784.53s, load
+    0.91->3.08 other crews): 6,207 pass /
+    7 fail / 0 skip, 6,214 tests, 520
+    files. All 7 fails 5s timeout-class
+    (daemon list, Board Intelligence,
+    sessions-v2 x2, cli harness bounds,
+    checkpoint mark/rewind, teams/board
+    formatBoard); solo rerun of 6
+    containing files 41/0 — all resolved,
+    contention, no defect (teams-board
+    test 4.63s solo, near cap). anubis
+    offline single run 515 pass / 2 skip
+    / 0 fail, 51 files, exit 0. Every
+    test accounted green at 3edf033;
+    single-run ra not claimed clean.
+    Proof `docs/assets/w1m-full-
+    verification-2026-12-24.txt`.
+    Residual: languages/thinking-budget
+    delegate next (verification +
+    reruns consumed slice clock);
+    CONFIG_FILE_MAX_BYTES director-
+    gated. Logic-only, no screenshots.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

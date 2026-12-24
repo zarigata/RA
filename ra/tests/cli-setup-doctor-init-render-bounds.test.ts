@@ -39,27 +39,30 @@ describe("cli setup/doctor/init render bounds (W1-m residual)", () => {
     expect(setupSummary([found({ models: null, ms: "x", port: "y" })], {})).toContain("127.0.0.1:0");
   });
 
-  test("runSetup log echoes bounded, result data whole", async () => {
+  test("runSetup log echoes bounded, hostile model dropped at entry", async () => {
+    // W1-m setup entry bounds (2026-12-24): a 100k "model name" is
+    // dropped at the scan entry (same 256 cap as the lan probe path),
+    // so neither log nor result data carries it; normal model picked.
     const lines: string[] = [];
     let first = true;
     const { result, code } = await runSetup({ noLan: true }, {
       env: {}, root: home(), log: (l) => lines.push(l),
-      scanFn: async () => { if (first) { first = false; return [H]; } return null; },
+      scanFn: async () => { if (first) { first = false; return [H, "qwen3:4b"]; } return null; },
     });
     const text = lines.join("\n");
     expect(code).toBe(0);
     expect(text.length).toBeLessThan(12_000);
-    expect(text).toContain("truncated in render");
     expect(text).not.toContain(H);
-    expect(result.small).toContain(H); // data untouched
-    // check mode: hostile configured lane echo bounded via summary-free path
+    expect(result.small).toBe("ollama-lan/qwen3:4b");
+    expect(JSON.stringify(result)).not.toContain(H);
+    // check mode: hostile-only models read as nothing found, never echoed
     const checkLines: string[] = [];
     const check = await runSetup({ check: true }, {
       env: {}, root: home(), log: (l) => checkLines.push(l),
       scanFn: async () => [H],
     });
     expect(checkLines.join("\n")).not.toContain(H);
-    expect(check.result.found[0]?.models[0]).toBe(H);
+    expect(check.result.found).toEqual([]);
   });
 
   test("spawned setup/doctor/init argv echoes bounded, normal unchanged", () => {

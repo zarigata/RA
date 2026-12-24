@@ -7183,6 +7183,60 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (setup/intent/languages/thinking-
     budget/tool-call);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m setup entry bounds
+    (2026-12-24 loop 0646Z):** next delegate
+    beyond lan; anubis setup.ts engine,
+    renders/merge-read bounded earlier,
+    own entries trusted callers.
+    Pre-fix live at 0d2da23: scanLocal
+    null/hostile env threw, junk/rejecting
+    scanFn killed discovery, junk models
+    passed through, huge/non-http LAN URL
+    became probe target; deriveSubnet
+    null/junk/hostile threw, 999-octet
+    derived invalid subnet; progress
+    null/hostile threw, NaN rendered;
+    pickDefaults null/junk/hostile threw,
+    junk status returned as lanes, 100k
+    model picked whole; save junk lanes
+    written into ra.json, cloudKey
+    newlines injected extra .env lines,
+    junk provider shapes threw/char-spread;
+    setupResult null/junk threw, models
+    aliased caller array.
+    Fix (caps PROVISIONAL found 512, lane
+    512, provider 128, URL 2048, cloud
+    key 4096, flat models 4096): safeGet
+    per-field, junk absent; scanFn junk/
+    rejecting = nothing found, models
+    cleaned (256 cap as lan probe);
+    LAN URL http(s)+host+port+length
+    gated; subnet octet-gated; progress
+    finite-clamped; pick status strict,
+    found cleaned; save root named-refuse,
+    cloudKey validated before any write
+    (injection closed), junk lanes
+    skipped, junk provider shapes absent;
+    result cleaned copy, no aliasing;
+    normal identical (one pin updated:
+    hostile 100k model dropped at entry).
+    Proof: +6 tests setup-entry-bounds
+    registered offline, scoped+neighbours
+    56/0 across 6 files, negative control
+    pre-fix 0/6; proof `docs/assets/w1m-
+    setup-entry-bounds.txt`; brand
+    inventory regenerated; anubis full
+    524 pass / 5 skip / 0 fail, 53 files.
+    Full ra offline temp-HOME 6,198 pass /
+    3 fail, 518 files — pack-inventory
+    temp-HOME x2 + 1 timeout flake, solo
+    reruns real-HOME 12/0 -> effective
+    6,201/0.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond setup
+    (intent/languages/thinking-budget/
+    tool-call);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

@@ -1,0 +1,52 @@
+W1-m setup entry bounds — measured proof (2026-12-24 loop 0646Z)
+Base HEAD 0d2da23. Delegate: anubis/src/setup.ts (setup engine;
+renders + config merge read bounded earlier, own entries
+trusted callers).
+
+Pre-fix live at 0d2da23 (probe, fake scanFn only, temp dirs):
+  scanLocalTargets null/hostile-getter env THREW; junk scanFn
+    THREW, rejecting scanFn killed discovery; junk string models
+    passed through as models, junk elements kept; huge (100k)
+    and non-http(s) configured LAN URLs became probe targets
+  deriveSubnet null/junk/hostile THREW; 999-octet address
+    derived invalid "999.1.1.0/24"
+  scanLanTargets junk subnet type THREW raw invalid-CIDR;
+    scanProgressLine null/hostile THREW, NaN/Infinity rendered
+  pickDefaults null/junk/hostile THREW; junk status types
+    returned as lanes ({small:42,big:{}}); junk provider picked
+    as "42/qwen3"; 100k model name picked whole (100,019 chars)
+  saveSetupChoice null/junk root THREW raw; junk small/big
+    written into ra.json (42 / {}); cloudKey with newlines
+    injected extra .env lines, junk key type stringified into
+    .env; existing provider "junk" THREW readonly, provider
+    array silently lost the merge, junk ollama-cloud/options
+    char-spread into saved config
+  setupResult null/junk THREW; models aliased caller's array
+    (later push leaked in); warnings string char-spread
+
+Fix (caps PROVISIONAL found 512, lane 512, provider 128,
+URL 2048, cloud key 4096, flat models 4096): safeGet per-field
+everywhere, junk reads as absent; scanFn junk/rejecting reads
+as nothing found, models cleaned (validModelNames, same 256
+cap as lan probe path); configured LAN URL http(s) only +
+isValidLanHost + port gate + length cap; deriveSubnet plain-
+object/array/octet gated; progress numbers finite-clamped,
+subnet capped; pickDefaults status booleans strict, lanes
+bounded strings, found cleaned field-by-field; save root
+validated by name, cloudKey validated BEFORE any write
+(single-line bounded token, refusal writes nothing — .env
+injection closed), junk lanes skipped not written, junk
+existing provider/entry/options read as absent; setupResult
+cleaned copy, no aliasing, warnings bounded 4096x100.
+Normal paths identical (one neighbour pin updated:
+cli-setup-doctor-init-render-bounds hostile 100k model now
+dropped at entry instead of carried data-whole).
+
+Proof: +6 tests setup-entry-bounds registered offline,
+scoped+neighbours 56/0 across 6 files, negative control
+pre-fix suite 0 pass / 6 fail; anubis full 524 pass / 5 skip /
+0 fail, 53 files (offline subset 515/2skip/0, 51 files);
+brand inventory regenerated. Full ra offline temp-HOME
+6,198 pass / 3 fail, 518 files (pack-inventory temp-HOME
+x2 + 1 timeout flake; solo reruns real-HOME 12/0 ->
+effective 6,201/0). Logic-only, no screenshots.

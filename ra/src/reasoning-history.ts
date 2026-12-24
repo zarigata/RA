@@ -41,8 +41,17 @@ export const REASONING_IN_HISTORY_MODES: readonly ReasoningInHistory[] = ["keep"
 export function resolveReasoningInHistory(value: unknown): ReasoningInHistory | undefined {
   if (value === undefined) return undefined;
   if (value === "keep" || value === "strip") return value;
+  // W1-m entry bounds (PROVISIONAL, 2026-12-24): String(value) ran
+  // foreign code — a hostile toString replaced the refusal with its
+  // own error and a null-prototype object raw-threw TypeError — and
+  // a multi-MB string was copied whole before slicing. Only a
+  // bounded string slice is named; other types are named by typeof,
+  // never coerced. Normal refusals byte-identical.
+  const named = typeof value === "string"
+    ? JSON.stringify(value.slice(0, 80)).slice(0, 80)
+    : `<${value === null ? "null" : typeof value}>`;
   throw new Error(
-    `Invalid reasoningInHistory: ${JSON.stringify(String(value)).slice(0, 80)} (expected "keep" | "strip")`,
+    `Invalid reasoningInHistory: ${named} (expected "keep" | "strip")`,
   );
 }
 
@@ -82,7 +91,33 @@ const TOOL_LINE =
  * (stripped=false). A reasoning-only turn becomes the honest marker,
  * never an empty message.
  */
+/** W1-m entry bounds (PROVISIONAL, 2026-12-24): junk content
+ *  raw-threw out of the agent loop; many unclosed `<think` opens
+ *  made the regexes quadratic (20k opens: 1.9s, `<think ` x20k:
+ *  4.8s at 140K chars — model-supplied text). Fail closed to the
+ *  honest marker (reasoning never leaks into history) past 64
+ *  reasoning opens (far above any real completion) or past 4M
+ *  chars carrying reasoning markup; markup-free text of any size
+ *  and normal completions stay byte-identical. */
+export const REASONING_STRIP_OPENS_MAX = 64;
+export const REASONING_STRIP_MARKUP_MAX_CHARS = 4_194_304;
+const REASONING_HINT = /<(?:\/?(?:think|thinking|reasoning)|\|(?:channel|start)\|>)/i;
+const REASONING_OPEN_COUNT = /<(?:think|thinking|reasoning)|<\|channel\|>/gi;
+
 export function stripReasoningBlocks(content: string): StripReasoningResult {
+  if (typeof content !== "string") {
+    return { content: REASONING_STRIPPED_MARKER, stripped: true, charsRemoved: 0 };
+  }
+  if (!REASONING_HINT.test(content)) {
+    return { content, stripped: false, charsRemoved: 0 };
+  }
+  let opens = 0;
+  for (const _m of content.matchAll(REASONING_OPEN_COUNT)) {
+    if (++opens > REASONING_STRIP_OPENS_MAX) break;
+  }
+  if (opens > REASONING_STRIP_OPENS_MAX || content.length > REASONING_STRIP_MARKUP_MAX_CHARS) {
+    return { content: REASONING_STRIPPED_MARKER, stripped: true, charsRemoved: content.length };
+  }
   let out = content.replace(HARMONY_ANALYSIS, "");
   out = out.replace(CLOSED_BLOCK, "");
   // Unclosed block(s): cut from the open tag to the tool line / end.
@@ -115,18 +150,37 @@ export interface StripHistoryResult<M> {
  * (seeded history at loop start). Non-assistant turns and untouched
  * assistant turns keep object identity; input is never mutated.
  */
+/** W1-m: seeded-history entries past this count pass through
+ *  untouched (identity) rather than scanning unbounded lists. */
+export const REASONING_STRIP_HISTORY_MAX = 10_000;
+
 export function stripReasoningFromHistory<M extends { role: string; content: string }>(
   messages: readonly M[],
 ): StripHistoryResult<M> {
+  // W1-m entry bounds (PROVISIONAL, 2026-12-24): null/junk entries
+  // and hostile role/content getters raw-threw (foreign code ran)
+  // out of loop start. Unreadable/non-assistant entries keep
+  // identity; an assistant turn with junk content becomes the
+  // marker. Normal histories byte-identical, identity preserved.
+  if (!Array.isArray(messages)) return { messages: [], strippedTurns: 0, charsRemoved: 0 };
   let strippedTurns = 0;
   let charsRemoved = 0;
-  const out = messages.map((m) => {
-    if (m.role !== "assistant") return m;
-    const r = stripReasoningBlocks(m.content);
+  const out = messages.map((m, i) => {
+    if (i >= REASONING_STRIP_HISTORY_MAX) return m;
+    let role: unknown;
+    try { role = (m as { role?: unknown } | null)?.role; } catch { return m; }
+    if (role !== "assistant") return m;
+    let content: unknown;
+    try { content = (m as { content?: unknown }).content; } catch { content = undefined; }
+    const r = stripReasoningBlocks(content as string);
     if (!r.stripped) return m;
     strippedTurns++;
     charsRemoved += r.charsRemoved;
-    return { ...m, content: r.content };
+    try {
+      return { ...m, content: r.content };
+    } catch {
+      return { role: "assistant", content: r.content } as M;
+    }
   });
   return { messages: out, strippedTurns, charsRemoved };
 }

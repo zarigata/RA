@@ -7927,6 +7927,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m delegate beyond
     skills-usage.ts; CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m tier.ts direct entry
+    bounds (2026-12-24 loop 1946Z):**
+    next delegate beyond skills-usage.ts.
+    Pre-fix probe at b5cf1ea: null/numeric
+    text raw-threw in classifyTier, 5 MB
+    text lowercased+scanned whole, junk
+    tier ("toString"/"constructor")
+    returned prototype functions from
+    tierModel, hostile getter/proxy
+    tier_models raw-threw, junk/huge/
+    empty model+fallback passed verbatim.
+    Fix (PROVISIONAL): non-string text
+    absent, heavy scan shares intent's
+    8,192-char head; own-property lookup
+    over four known tiers only, model/
+    fallback non-empty <=1,024 chars
+    (mirrors airgap cap; oversize falls
+    back, never truncates). Normal
+    prompts/models byte-identical (pin).
+    Proof: +4 tests (registered offline
+    list); scoped+neighbours 27/0 (4
+    files); brand inventory regen.
+    Full ra+anubis NOT run this loop
+    (shards ~358s+160s+anubis exceed
+    20:04Z cutoff) — owed full
+    verification at final HEAD banked
+    in claim ra-loop-2026-12-24-1946.md.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    tier.ts; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

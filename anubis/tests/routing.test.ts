@@ -13,7 +13,7 @@ import {
 } from "../src/routing.ts";
 import { recordLatency, latencyFor, isLocalDegraded, formatLatency } from "../src/latency.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
-import { rmSync, mkdirSync } from "node:fs";
+import { rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -134,6 +134,46 @@ describe("latency cache", () => {
     for (const ms of [26_000, 27_000, 28_000, 29_000, 30_000]) recordLatency("251", ms);
     // now every local host is slow → degraded
     expect(isLocalDegraded(20_000)).toBe(true);
+    expect(isLocalDegraded(40_000)).toBe(false);
+  });
+
+  // W1-m latency entry bounds (2026-12-24): hostile store shape / args
+  // degrade to the corrupt-cache path, never throw or coerce.
+  test("hostile store shapes degrade, junk samples dropped, huge clamped", () => {
+    for (const raw of ["null", "42", "\"hi\"", "[100,200]", "{\"local\":100}", "{\"local\":\"100\"}"]) {
+      writeFileSync(storePath, raw);
+      expect(latencyFor("local")).toBeNull();
+      expect(formatLatency()).toBe("latency: no samples yet");
+      recordLatency("local", 120);
+      expect(latencyFor("local")).toBe(120);
+    }
+    writeFileSync(storePath, JSON.stringify({ local: [100, "x", null, {}, -5, 0], "__proto__": [999] }));
+    expect(latencyFor("local")).toBe(100);
+    writeFileSync(storePath, JSON.stringify({ local: [1e308, 1e308] }));
+    expect(latencyFor("local")).toBe(3_600_000);
+    expect(formatLatency()).not.toContain("Infinity");
+    writeFileSync(storePath, JSON.stringify(Object.fromEntries(
+      Array.from({ length: 2000 }, (_, i) => ["junk" + i, [1]]))));
+    recordLatency("local", 100);
+    expect(readFileSync(storePath, "utf8").length).toBeLessThan(2000);
+    expect(latencyFor("local")).toBe(100);
+  });
+
+  test("hostile direct args are no-ops, junk threshold defaults", () => {
+    writeFileSync(storePath, JSON.stringify({ local: [25_000] }));
+    for (const h of [null, undefined, 123, {}, Symbol("x"), "__proto__", "constructor", "x".repeat(5000), "a\0b", ""]) {
+      expect(latencyFor(h as never)).toBeNull();
+      recordLatency(h as never, 100);
+    }
+    expect(readFileSync(storePath, "utf8")).toBe(JSON.stringify({ local: [25_000] }));
+    for (const ms of [NaN, Infinity, -5, 0, "100", null, {}]) recordLatency("local", ms as never);
+    expect(latencyFor("local")).toBe(25_000);
+    recordLatency("local", 1e308);
+    expect(latencyFor("local")).toBe(Math.round((25_000 + 3_600_000) / 2));
+    writeFileSync(storePath, JSON.stringify({ local: [25_000] }));
+    for (const t of [NaN, Infinity, -1, 0, "20000", null, {}]) {
+      expect(isLocalDegraded(t as never)).toBe(true); // default 20s threshold
+    }
     expect(isLocalDegraded(40_000)).toBe(false);
   });
 });

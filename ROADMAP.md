@@ -7641,6 +7641,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Logic-only, no screenshots. Residual:
     next W1-m delegate beyond ui.ts;
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m latency.ts direct entry bounds
+    (2026-12-24 loop 1446Z):** pre-fix
+    probe at e705d01: null/scalar/array
+    store and non-array samples raw-threw
+    out of recordLatency/latencyFor/
+    formatLatency; junk sample mix gave
+    negative median, 1e308 samples gave
+    Infinity median/format; "__proto__"/
+    "constructor" hosts threw, junk/huge/
+    NUL host keys coerced+persisted,
+    2000 junk hosts round-tripped
+    (28,905 B), ms 0.4 stored as 0,
+    junk threshold coerced. Fix
+    (PROVISIONAL): sanitize on load
+    (self-healing on save) — sane host
+    tags only (known lane tags first so
+    junk cannot evict them at the
+    64-host cap), last-6 finite positive
+    samples clamped to 1h, junk args
+    no-op/null, junk threshold defaults
+    20s, empty env path = no store.
+    Normal output byte-identical (probe
+    diff). Proof: +2 tests (anubis
+    routing); scoped+neighbours 27/0
+    (3 files); anubis full 545 pass /
+    5 skip / 0 fail (54 files) clean;
+    full ra offline list 6745 pass /
+    2 skip / 6 fail, 6753 tests, 572
+    files, 832.59s — 6 contention
+    timeouts, solo reruns green
+    (16/0 + 33/0); every test accounted,
+    single-run ra not claimed clean.
+    Brand inventory regen. Log
+    hidden_files/verify-1446/.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond latency.ts;
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

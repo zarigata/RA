@@ -38,14 +38,100 @@ export function lastRunPath(): string {
   return join(homedir(), ".ra", "last-run.json");
 }
 
+/** W1-m write bounds (2026-12-24; PROVISIONAL): saveLastRun/
+ *  appendHistory serialized the caller's run raw — cyclic/toJSON/
+ *  throwing-getter runs threw into the runner's success path, and
+ *  an 8 MiB outputs payload wrote a last-run.json the 4 MiB loader
+ *  then refused (history: one huge line evicted every record,
+ *  loadHistory returned 0; null/scalar appends polluted the file).
+ *  Fast path keeps normal writes byte-identical; hostile/oversize
+ *  runs rebuild from safeGet'd known fields, big text truncated
+ *  with a named marker, total under the loader/tail caps. */
+export const LAST_RUN_WRITE_MAX_BYTES = 3 * 1024 * 1024;
+const STORE_TRUNC_RE = /\n\u2026 \[truncated in store: (\d+) chars total\]$/;
+const byteLen = (s: string): number => new TextEncoder().encode(s).length;
+function capStoreText(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  if (v.length <= max) return v;
+  const prior = v.match(STORE_TRUNC_RE);
+  const total = prior ? Number(prior[1]) : v.length;
+  const marker = `\n\u2026 [truncated in store: ${total} chars total]`;
+  return v.slice(0, Math.max(0, max - marker.length)) + marker;
+}
+const storeStrList = (v: unknown, items: number, chars: number): string[] =>
+  coreArr(v, items).filter((x): x is string => typeof x === "string").map((x) => x.slice(0, chars));
+
+export function boundLastRunWrite(
+  run: unknown, maxBytes: number, atOverride?: number, pretty = false,
+): { run: LastRun; json: string } | null {
+  if (!run || typeof run !== "object" || Array.isArray(run)) return null;
+  const budget = typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes > 1024
+    ? Math.floor(maxBytes) : LAST_RUN_WRITE_MAX_BYTES;
+  const dump = (r: LastRun): string => pretty ? JSON.stringify(r, null, 2) : JSON.stringify(r);
+  try {
+    const full = { ...(run as object), ...(atOverride !== undefined ? { at: atOverride } : {}) } as LastRun;
+    const json = dump(full);
+    if (byteLen(json) <= budget && isLastRunShape(full)) return { run: full, json };
+  } catch { /* hostile getters/cycles/toJSON: rebuild below */ }
+  const atRaw = atOverride ?? safeGet(run, "at");
+  const status = safeGet(run, "status");
+  const verification = safeGet(run, "verification");
+  const out: LastRun = {
+    ...(status === "completed" || status === "failed" ? { status } : {}),
+    ...(typeof safeGet(run, "error") === "string" ? { error: capStoreText(safeGet(run, "error"), 65_536) } : {}),
+    ...(verification && typeof verification === "object" && typeof safeGet(verification, "ok") === "boolean"
+      ? { verification: { ok: safeGet(verification, "ok") as boolean, lines: storeStrList(safeGet(verification, "lines"), 100, 1024) } } : {}),
+    outputs: coreArr(safeGet(run, "outputs"), 64)
+      .filter((o) => !!o && typeof o === "object")
+      .map((o) => ({
+        stage: capStoreText(safeGet(o, "stage"), 512),
+        model: capStoreText(safeGet(o, "model"), 512),
+        content: capStoreText(safeGet(o, "content"), budget),
+      })),
+    task: capStoreText(safeGet(run, "task"), 65_536),
+    stages: storeStrList(safeGet(run, "stages"), 256, 1024),
+    models: storeStrList(safeGet(run, "models"), 256, 1024),
+    filesWritten: storeStrList(safeGet(run, "filesWritten"), 256, 1024),
+    hosts: storeStrList(safeGet(run, "hosts"), 256, 1024),
+    ...(typeof safeGet(run, "ms") === "number" && Number.isFinite(safeGet(run, "ms")) ? { ms: safeGet(run, "ms") as number } : {}),
+    ...(typeof safeGet(run, "intent") === "string" ? { intent: capStoreText(safeGet(run, "intent"), 4096) } : {}),
+    ...(typeof safeGet(run, "cwd") === "string" ? { cwd: capStoreText(safeGet(run, "cwd"), 4096) } : {}),
+    timings: coreArr(safeGet(run, "timings"), 256)
+      .filter((t) => !!t && typeof t === "object")
+      .map((t) => ({
+        stage: capStoreText(safeGet(t, "stage"), 512),
+        model: capStoreText(safeGet(t, "model"), 512),
+        host: capStoreText(safeGet(t, "host"), 512),
+        ms: typeof safeGet(t, "ms") === "number" && Number.isFinite(safeGet(t, "ms")) ? safeGet(t, "ms") as number : 0,
+      })),
+    at: typeof atRaw === "number" && Number.isFinite(atRaw) && atRaw > 0 && atRaw < 4_102_444_800_000 ? atRaw : Date.now(),
+  };
+  let json = dump(out);
+  for (let i = 0; byteLen(json) > budget && i < 64; i++) {
+    const texts: Array<[string, (v: string) => void]> = [
+      ...(out.outputs ?? []).map((o): [string, (v: string) => void] => [o.content, (v) => { o.content = v; }]),
+      [out.task, (v) => { out.task = v; }],
+      ...(out.error ? [[out.error, (v: string) => { out.error = v; }] as [string, (v: string) => void]] : []),
+    ];
+    texts.sort((a, b) => b[0].length - a[0].length);
+    const [biggest, set] = texts[0] ?? ["", () => {}];
+    if (biggest.length <= 128) { out.outputs = []; out.task = capStoreText(out.task, 128); }
+    else set(capStoreText(biggest, Math.floor(biggest.length / 2)));
+    json = dump(out);
+  }
+  return { run: out, json };
+}
+
 export function saveLastRun(run: Omit<LastRun, "at">): LastRun {
-  const full: LastRun = { ...run, at: Date.now() };
-  mkdirSync(join(homedir(), ".ra"), { recursive: true });
-  const p = lastRunPath();
-  const tmp = `${p}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(full, null, 2), "utf-8");
-  renameSync(tmp, p);
-  return full;
+  const bound = boundLastRunWrite(run ?? {}, LAST_RUN_WRITE_MAX_BYTES, Date.now(), true)!;
+  try {
+    mkdirSync(join(homedir(), ".ra"), { recursive: true });
+    const p = lastRunPath();
+    const tmp = `${p}.tmp.${process.pid}`;
+    writeFileSync(tmp, bound.json, "utf-8");
+    renameSync(tmp, p);
+  } catch { /* best-effort: persistence must not crash a finished run */ }
+  return bound.run;
 }
 
 /* W1-m core bounds (2026-12-23; PROVISIONAL deny/default): the

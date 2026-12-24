@@ -7678,6 +7678,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Logic-only, no screenshots. Residual:
     next W1-m delegate beyond latency.ts;
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m last-run/history write
+    entry bounds (2026-12-24 loop
+    1516Z):** pre-fix probe at a90e4e0:
+    cyclic/toJSON/throwing-getter runs
+    threw out of saveLastRun/
+    appendHistory into the runner
+    success path; 8 MiB outputs wrote
+    an 8,388,827 B last-run.json the
+    4 MiB loader refused (loadable
+    false); one 8 MiB history line
+    evicted all records (loadHistory
+    0); null/scalar appends polluted
+    history.jsonl. Fix (PROVISIONAL):
+    boundLastRunWrite — fast path
+    byte-identical for normal runs,
+    hostile/oversize rebuild from
+    safeGet'd known fields, big text
+    truncated with named store marker,
+    caps 3 MiB last-run / 192 KiB per
+    history record (20x192 KiB under
+    the 4 MiB tail), junk appends
+    no-op, fs errors best-effort.
+    Proof: +3 tests (ra last-run/
+    history core bounds); scoped+
+    neighbours 27/0 (4 files); anubis
+    full 545 pass / 5 skip / 0 fail
+    (54 files) clean; full ra offline
+    list 6752 pass / 2 skip / 2 fail,
+    6756 tests, 572 files, 571.37s —
+    2 contention timeouts (daemon
+    list-sessions, sessions-v2 fork),
+    solo reruns green (7/0 + 9/0);
+    every test accounted, single-run
+    ra not claimed clean. Brand
+    inventory regen (no diff). Log
+    hidden_files/verify-1516/.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate
+    beyond last-run/history writes;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

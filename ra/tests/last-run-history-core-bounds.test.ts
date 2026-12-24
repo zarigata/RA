@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
-  capLastRunField, capLastRunList, formatIntentLine, formatLaneLine,
+  boundLastRunWrite, capLastRunField, capLastRunList, formatIntentLine, formatLaneLine,
   formatLastRun, formatPreferLine, formatRaFiles, formatRaSummary,
   formatRaTimings, formatResultLine, formatShow, formatTimings,
   isLastRunShape, normalizeLastRun, type LastRun,
 } from "../../anubis/src/last-run.ts";
-import { formatHistory, loadHistory } from "../../anubis/src/history.ts";
+import { formatHistory, loadHistory, HISTORY_WRITE_MAX_BYTES } from "../../anubis/src/history.ts";
 
 // W1-m residual (2026-12-23): last-run/history delegate cores read
 // fields directly — throwing getters/proxy arrays crashed every
@@ -75,6 +75,32 @@ describe("last-run/history core bounds", () => {
     expect(n.cwd).toBeUndefined();
     expect(n.task).toBe("t");
     expect(normalizeLastRun(evil("timings")).task).toBe("t");
+  });
+  test("write bounds: cyclic/getter/toJSON runs rebuild, junk is null", () => {
+    const cyc: Record<string, unknown> = { ...base() }; cyc.self = cyc;
+    for (const r of [cyc, evil("task"), { ...base(), toJSON() { throw new Error("boom"); } }]) {
+      const b = boundLastRunWrite(r, HISTORY_WRITE_MAX_BYTES)!;
+      expect(isLastRunShape(JSON.parse(b.json))).toBe(true);
+    }
+    expect(boundLastRunWrite(null, HISTORY_WRITE_MAX_BYTES)).toBeNull();
+    expect(boundLastRunWrite(42, HISTORY_WRITE_MAX_BYTES)).toBeNull();
+    expect(boundLastRunWrite([], HISTORY_WRITE_MAX_BYTES)).toBeNull();
+  });
+  test("write bounds: oversize text truncates named, under budget, loadable shape", () => {
+    const big = { ...base(), task: "y".repeat(8 * 1024 * 1024),
+      outputs: [{ stage: "a", model: "m", content: "x".repeat(8 * 1024 * 1024) }] };
+    const b = boundLastRunWrite(big, HISTORY_WRITE_MAX_BYTES)!;
+    expect(new TextEncoder().encode(b.json).length).toBeLessThanOrEqual(HISTORY_WRITE_MAX_BYTES);
+    expect(b.json).toContain("truncated in store: 8388608 chars total");
+    expect(isLastRunShape(JSON.parse(b.json))).toBe(true);
+    const uni = boundLastRunWrite({ ...base(), task: "\u{1F600}".repeat(200_000) }, HISTORY_WRITE_MAX_BYTES)!;
+    expect(new TextEncoder().encode(uni.json).length).toBeLessThanOrEqual(HISTORY_WRITE_MAX_BYTES);
+  });
+  test("write bounds: normal run byte-identical fast path", () => {
+    const r = { ...base(), outputs: [{ stage: "a", model: "m", content: "hi" }], extra: 1 };
+    const b = boundLastRunWrite(r, HISTORY_WRITE_MAX_BYTES, 1_700_000_000_001, true)!;
+    expect(b.json).toBe(JSON.stringify({ ...r, at: 1_700_000_000_001 }, null, 2));
+    expect(boundLastRunWrite(r, NaN)!.json.length).toBeGreaterThan(0);
   });
   test("normal render unchanged", () => {
     const out = formatLastRun(base() as unknown as LastRun);

@@ -4,7 +4,7 @@ import { readTextFileTail } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LastRun } from "./last-run.ts";
-import { capLastRunField, capLastRunList, coreArr, coreLen, formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun, snapshotLastRun } from "./last-run.ts";
+import { boundLastRunWrite, capLastRunField, capLastRunList, coreArr, coreLen, formatLaneLine, formatPreferLine, isLastRunShape, normalizeLastRun, snapshotLastRun } from "./last-run.ts";
 import { BRAND } from "../../ra/src/brand.ts";
 
 const MAX = 20;
@@ -19,17 +19,25 @@ export function historyPath(): string {
   return join(homedir(), ".ra", "history.jsonl");
 }
 
+/** Per-record write cap (PROVISIONAL): MAX(20) records x 192 KiB
+ *  stays under the 4 MiB tail read; normal records byte-identical. */
+export const HISTORY_WRITE_MAX_BYTES = 192 * 1024;
+
 export function appendHistory(run: LastRun): void {
-  mkdirSync(join(homedir(), ".ra"), { recursive: true });
-  appendFileSync(historyPath(), JSON.stringify(run) + "\n", "utf-8");
-  // Trim to last MAX lines (ponytail: rewrite whole file)
-  const lines = loadHistoryRaw();
-  if (lines.length > MAX) {
-    const p = historyPath();
-    const tmp = `${p}.tmp.${process.pid}`;
-    writeFileSync(tmp, lines.slice(-MAX).map((l) => JSON.stringify(l)).join("\n") + "\n", "utf-8");
-    renameSync(tmp, p);
-  }
+  const bound = boundLastRunWrite(run, HISTORY_WRITE_MAX_BYTES);
+  if (!bound) return; // junk appends must not pollute the store
+  try {
+    mkdirSync(join(homedir(), ".ra"), { recursive: true });
+    appendFileSync(historyPath(), bound.json + "\n", "utf-8");
+    // Trim to last MAX lines (ponytail: rewrite whole file)
+    const lines = loadHistoryRaw();
+    if (lines.length > MAX) {
+      const p = historyPath();
+      const tmp = `${p}.tmp.${process.pid}`;
+      writeFileSync(tmp, lines.slice(-MAX).map((l) => boundLastRunWrite(l, HISTORY_WRITE_MAX_BYTES)?.json ?? "").filter(Boolean).join("\n") + "\n", "utf-8");
+      renameSync(tmp, p);
+    }
+  } catch { /* best-effort: persistence must not crash a finished run */ }
 }
 
 function loadHistoryRaw(): LastRun[] {

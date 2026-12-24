@@ -7130,6 +7130,59 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (lan/setup/intent/languages/thinking-
     budget/tool-call);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m lan entry bounds
+    (2026-12-24 loop 0616Z):** next delegate
+    beyond validation; anubis lan.ts LAN
+    discovery, format renders bounded
+    earlier, own entries trusted callers.
+    Pre-fix live at ab3c305: expandSubnet
+    null threw, 999-octet subnet expanded,
+    /999 fell back to probe target;
+    scanHost interpolated junk host into
+    probe URL (path/userinfo steering
+    probed), junk port probed as-is;
+    bounded null/hostile opts threw,
+    concurrency NaN silently scanned 0,
+    Infinity ran 254-wide, timeoutMs never
+    forwarded, throwing onProgress /
+    rejecting scanFn killed scan, junk
+    string models passed through;
+    buildLanConfig null/entry threw,
+    __proto__ provider set providers
+    prototype, models aliased caller
+    array; format hostile getter threw.
+    Fix (caps PROVISIONAL concurrency 64,
+    config entries 512, provider 128):
+    isValidLanHost + port gate (junk =
+    no host, never steered probe; junk
+    fetch seam null, no network fallback),
+    expand junk/octet/bits>32 -> [],
+    bounded opts safeGet per-field
+    (NaN/Inf -> 32, clamp 1..64),
+    timeoutMs resolved+forwarded,
+    progress advisory, per-probe
+    rejection/junk models degrade, models
+    cleaned+copied, config skips junk/
+    dangerous keys, format safeGet,
+    LAN_PORTS frozen; normal identical.
+    Proof: +6 tests lan-entry-bounds
+    registered offline (565 lines),
+    scoped+neighbours 32/0 across 4
+    files, negative control pre-fix
+    suite fails; proof `docs/assets/w1m-
+    lan-entry-bounds.txt`; brand
+    inventory regenerated.
+    Full ra offline 6,707 pass / 2 skip /
+    3 fail, 568 files — 2 pack-inventory
+    temp-HOME env + 1 brand drift, solo
+    reruns real-HOME post-regen 19/0 ->
+    effective 6,710/0; anubis full 524
+    pass / 5 skip / 0 fail, 53 files.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond lan
+    (setup/intent/languages/thinking-
+    budget/tool-call);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

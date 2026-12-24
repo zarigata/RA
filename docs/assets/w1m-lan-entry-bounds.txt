@@ -1,0 +1,48 @@
+W1-m lan entry bounds — measured proof (2026-12-24 loop 0616Z)
+Base HEAD ab3c305. Delegate: anubis/src/lan.ts (LAN discovery;
+format renders bounded earlier, own entries trusted callers).
+
+Pre-fix live at ab3c305 (probe, fake fetch/scanFn only):
+  expandSubnet(null) THREW; "999.999.999.0/24" expanded to
+    254 invalid hosts; /999 fell back to a probe target
+  scanHost interpolated junk host into probe URL:
+    "evil.example/x?y=1#z" and "user:pass@evil.example" were
+    probed as steered URLs; port 99999 probed as-is
+  scanSubnetBounded: null/hostile-getter opts THREW;
+    concurrency NaN silently scanned 0 hosts; Infinity ran
+    254-wide (bound defeated); timeoutMs never forwarded to
+    scanFn; throwing onProgress and rejecting scanFn killed
+    the whole scan; junk string models passed through as
+    DiscoveredHost.models
+  buildLanConfig(null / [null]) THREW; provider "__proto__"
+    set the providers object prototype (key lost); models
+    aliased the caller's array (later push leaked in)
+  formatDiscovery hostile field getter THREW
+
+Fix (caps PROVISIONAL concurrency 64, config entries 512,
+provider key 128): isValidLanHost (hostname/IPv4 labels or
+bracketed IPv6, octets <=255, no leading zeros) + port
+1..65535 gate scanHost/buildLanConfig (junk reads as no
+host, never a steered probe; junk fetch seam returns null,
+no real-network fallback); expandSubnet junk/octet/bits>32
+-> []; bounded opts safeGet field-by-field (NaN/Infinity ->
+default 32, finite clamped 1..64), timeoutMs resolved and
+forwarded, throwing onProgress swallowed (advisory), hostile
+signal getter reads not-aborted, junk scanFn probes nothing;
+per-probe rejection/junk models degrade to "nothing there"
+in both scanners, models cleaned (strings <=256, cap 512,
+hostile rows drop, fresh array); buildLanConfig skips junk/
+dangerous provider keys and empty-model entries, no aliasing;
+formatDiscovery safeGet fields; LAN_PORTS frozen. Normal
+inputs byte-identical (neighbour suites green).
+
+Tests: +6 ra/tests/lan-entry-bounds.test.ts registered
+offline (565 lines). Negative control pre-fix: suite fails
+(new exports absent). Scoped+neighbours 32/0 across 4 files.
+Anubis full 524 pass / 5 skip / 0 fail, 53 files.
+Full ra offline 6707 pass / 2 skip / 3 fail, 568 files
+(2 pack-inventory temp-HOME env + 1 brand drift; solo
+reruns real-HOME post-regen 19/0 -> effective 6710/0).
+Logic-only, no screenshots. Residual: next W1-m delegate
+beyond lan (setup/intent/languages/thinking-budget/
+tool-call); CONFIG_FILE_MAX_BYTES director-gated.

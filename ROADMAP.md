@@ -8037,6 +8037,41 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m delegate beyond
     symbols.ts; CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m exit-codes.ts direct
+    entry bounds (2026-12-24 loop
+    2146Z):** next delegate beyond
+    symbols.ts. Pre-fix probe at
+    3cedb7e: classifyError ran foreign
+    toString, raw-threw on
+    null-prototype value and throwing
+    message/code getters + proxy traps,
+    hintForError ran foreign code
+    twice, UsageError coerced foreign
+    message. Fix (PROVISIONAL):
+    snapshot read, junk runtime never
+    coerced, each field isolated,
+    message scan head 65,536 chars,
+    typed constructors cap retained
+    message with truncation marker;
+    thrown-string + normal
+    classification byte-identical
+    (pin). Proof: +4 tests (registered
+    offline list); scoped 13/0,
+    neighbours 33/0; full sharded
+    offline temp-HOME at 4adc143
+    (verify-2146): shard-00 4274/3
+    (pack temp-HOME known-env x2 +
+    SSE-cap contention), shard-01
+    1979/2 (brand inventory drift,
+    regen; contention timeout),
+    anubis 589/2skip/0; all 5
+    solo-resolved 41/0, effective
+    green 6258 ra tests, single-run
+    clean NOT claimed. Logic-only, no
+    screenshots. Residual: next W1-m
+    delegate beyond exit-codes.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

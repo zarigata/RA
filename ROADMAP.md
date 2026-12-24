@@ -7090,6 +7090,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (validation/lan/setup/intent/languages/
     thinking-budget/tool-call);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m validation entry bounds
+    (2026-12-24 loop 0546Z):** next delegate
+    beyond router; anubis validation.ts
+    config validation, format renders
+    bounded earlier, own entries trusted
+    callers. Pre-fix live at 0fb94c2: null
+    config / null role entry threw; junk
+    models (123/{}) passed valid silently;
+    hostile agent/entry/model getters
+    threw; inherited agent accepted;
+    agent:[] read as role "0"; 20K roles
+    -> 40K errors / 5.7M chars; 100K role
+    name echoed whole; format threw on
+    hostile errors/element getters. Fix
+    (caps PROVISIONAL model 512, roles
+    checked 512): safeGet + own-property
+    agent/model (explicit __proto__ data,
+    inherited never counts), non-array
+    agent, junk entries warn no-model,
+    junk/overlong models warn invalid
+    (missing/empty wording unchanged),
+    role names render-capped, role spam
+    omission count named, format safeGet;
+    normal byte-identical. Proof: +6 tests
+    validation-entry-bounds registered
+    offline (564 lines), scoped+neighbours
+    28/0 across 5 files, negative control
+    pre-fix 0/6; proof `docs/assets/w1m-
+    validation-entry-bounds.txt`; brand
+    inventory regenerated, no drift.
+        Full ra offline 6,183 pass / 6 fail
+    — 5 timing timeouts + 1 brand drift,
+    solo reruns 39/0 across 5 files ->
+    effective 6,189/0; anubis full 515
+    pass / 2 skip / 0 fail, 51 files.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond validation
+    (lan/setup/intent/languages/thinking-
+    budget/tool-call);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

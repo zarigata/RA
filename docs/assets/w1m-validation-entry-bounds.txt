@@ -1,0 +1,40 @@
+W1-m validation entry bounds — measured proof (2026-12-24 loop 0546Z)
+Base HEAD 0fb94c2. Delegate: anubis/src/validation.ts
+(config/environment validation; format renders bounded earlier,
+own entries still trusted callers).
+
+Pre-fix live at 0fb94c2 (probe):
+  validateAgentConfig(null) THREW; null role entry THREW
+  junk models (123 / {}) passed valid with no warning
+  hostile agent / entry / model getters THREW
+  inherited agent (Object.create) accepted as configured
+  agent:[] treated as role "0"; 20K roles -> 40K errors,
+    5,675,585 chars; 100K role name echoed whole (400K chars)
+  formatValidationErrors hostile errors/element getters THREW
+
+Fix (caps PROVISIONAL model 512 chars, roles checked 512):
+safeGet + own-property agent/model reads (explicit __proto__/
+constructor roles are data, inherited never counts), non-array
+agent required, null/junk entries warn "No model assigned",
+junk/overlong models warn "is invalid" (missing/empty keeps
+original wording), role names render-capped in field/message,
+role spam checked to 512 with omission count named in a
+warning, format safeGet result/row fields. Normal configs
+byte-identical (neighbour suites green).
+
+Post-fix probe: junk degrades to named error/warning, getters
+drop to absent, 20K roles -> 1,025 errors / 142K chars with
+"19488 omitted", 100K role -> 2.5K chars truncated-in-render,
+format hostile renders, normal/empty unchanged.
+
+Tests: +6 ra/tests/validation-entry-bounds.test.ts registered
+offline (564 lines). Negative control pre-fix 0 pass / 6 fail.
+Scoped+neighbours 28/0 across 5 files.
+Anubis full 515 pass / 2 skip / 0 fail, 51 files.
+Full ra offline 6,183 pass / 6 fail — 5 timing timeouts
+(session x2, cli-bounds, checkpoint, workflow-runs) + 1 brand
+drift (regen after ROADMAP/proof edits), solo reruns 39/0
+across 5 files -> effective 6,189/0 (6,183 + 6 new).
+Logic-only, no screenshots. Residual: next W1-m delegate beyond
+validation (lan/setup/intent/languages/thinking-budget/
+tool-call); CONFIG_FILE_MAX_BYTES director-gated.

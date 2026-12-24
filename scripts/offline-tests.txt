@@ -561,3 +561,4 @@ ra/tests/redact-entry-bounds.test.ts
 ra/tests/truncate-entry-bounds.test.ts
 ra/tests/cost-entry-bounds.test.ts
 ra/tests/router-entry-bounds.test.ts
+ra/tests/validation-entry-bounds.test.ts

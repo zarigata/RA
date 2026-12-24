@@ -1,5 +1,5 @@
 // src/validation.ts — Configuration and environment validation
-import { capRenderField, renderArr, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
+import { capRenderField, renderArr, renderOmitted, safeGet, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface ValidationError {
   field: string;
@@ -50,10 +50,24 @@ export function validateEnvironment(): ConfigValidationResult {
   };
 }
 
+// W1-m entry bounds (caps PROVISIONAL): config is caller/file
+// data — null/junk shapes, hostile getters, inherited agent,
+// junk/overlong models and unbounded role spam degrade to
+// named warnings/errors instead of throwing or echoing whole.
+// Normal configs produce byte-identical results.
+const MODEL_MAX = 512;
+const ROLES_MAX = 512;
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const hasOwn = (o: unknown, k: string): boolean => {
+  try { return isObj(o) && Object.hasOwn(o, k); } catch { return false; }
+};
+
 export function validateAgentConfig(config: Record<string, any>): ConfigValidationResult {
   const errors: ValidationError[] = [];
 
-  if (!config.agent || typeof config.agent !== "object") {
+  const agent = hasOwn(config, "agent") ? safeGet(config, "agent") : undefined;
+  if (!isObj(agent)) {
     errors.push({
       field: "config.agent",
       message: "Agent configuration missing or invalid",
@@ -63,10 +77,12 @@ export function validateAgentConfig(config: Record<string, any>): ConfigValidati
   }
 
   const roles = ["anubis", "thoth", "ptah", "maat", "sekhmet", "isis", "seshat", "horus"];
-  const assignedRoles = Object.keys(config.agent);
+  let allRoles: string[];
+  try { allRoles = Object.keys(agent); } catch { allRoles = []; }
+  const assignedRoles = allRoles.slice(0, ROLES_MAX);
 
   // Warn if no roles are assigned
-  if (assignedRoles.length === 0) {
+  if (allRoles.length === 0) {
     errors.push({
       field: "config.agent",
       message: "No roles have model assignments. Using defaults.",
@@ -76,22 +92,38 @@ export function validateAgentConfig(config: Record<string, any>): ConfigValidati
 
   // Check for invalid role names
   for (const role of assignedRoles) {
+    const shownRole = capRenderField(role);
     if (!roles.includes(role)) {
       errors.push({
-        field: `config.agent.${role}`,
-        message: `Unknown role "${role}". Valid roles: ${roles.join(", ")}`,
+        field: `config.agent.${shownRole}`,
+        message: `Unknown role "${shownRole}". Valid roles: ${roles.join(", ")}`,
         severity: "warning",
       });
     }
 
-    const agentCfg = config.agent[role];
-    if (!agentCfg.model) {
+    const agentCfg = safeGet(agent, role);
+    const model = hasOwn(agentCfg, "model") ? safeGet(agentCfg, "model") : undefined;
+    if (model === undefined || model === "") {
       errors.push({
-        field: `config.agent.${role}.model`,
-        message: `No model assigned to role "${role}". Will use default.`,
+        field: `config.agent.${shownRole}.model`,
+        message: `No model assigned to role "${shownRole}". Will use default.`,
+        severity: "warning",
+      });
+    } else if (typeof model !== "string" || model.length > MODEL_MAX) {
+      errors.push({
+        field: `config.agent.${shownRole}.model`,
+        message: `Model assigned to role "${shownRole}" is invalid. Will use default.`,
         severity: "warning",
       });
     }
+  }
+
+  if (allRoles.length > ROLES_MAX) {
+    errors.push({
+      field: "config.agent",
+      message: `Too many role assignments: checked first ${ROLES_MAX} of ${allRoles.length}; ${allRoles.length - ROLES_MAX} omitted.`,
+      severity: "warning",
+    });
   }
 
   return {
@@ -101,11 +133,11 @@ export function validateAgentConfig(config: Record<string, any>): ConfigValidati
 }
 
 export function formatValidationErrors(result: ConfigValidationResult): string {
-  const errors = renderArr<ValidationError>(result?.errors);
+  const errors = renderArr<ValidationError>(safeGet(result, "errors"));
   if (errors.length === 0) return "";
 
   const errorLines = errors.slice(0, RENDER_ITEMS_MAX).map(
-    (e) => `[${capRenderField(e.severity, 32).toUpperCase()}] ${capRenderField(e.field)}: ${capRenderField(e.message)}`
+    (e) => `[${capRenderField(safeGet(e, "severity"), 32).toUpperCase()}] ${capRenderField(safeGet(e, "field"))}: ${capRenderField(safeGet(e, "message"))}`
   );
   const omitted = renderOmitted(errors.length, RENDER_ITEMS_MAX, "errors");
   if (omitted) errorLines.push(omitted);

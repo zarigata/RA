@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4491 tracked text files (plus filename matches);
-53361 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4495 tracked text files (plus filename matches);
+53390 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9465 |
-| internal-id | 7567 |
+| brand-label | 9481 |
+| internal-id | 7580 |
 | historical | 36293 |
 | gated | 36 |
 
@@ -49,13 +49,13 @@ single count.
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2453 | 2625 | 378 | 0 | 5456 |
+| social-release-assets | 2457 | 2630 | 378 | 0 | 5465 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
-| tests | 3687 | 1739 | 0 | 11 | 5437 |
+| tests | 3699 | 1746 | 0 | 11 | 5456 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1189 | 1103 | 0 | 2 | 2294 |
-| other | 92 | 590 | 0 | 0 | 682 |
+| other | 92 | 591 | 0 | 0 | 683 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,11 +66,11 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34564 |
-| anubis | 4867 |
+| ra | 34569 |
+| anubis | 4886 |
 | legacyPath | 4482 |
-| raEnv | 4189 |
-| egyptian | 3134 |
+| raEnv | 4192 |
+| egyptian | 3136 |
 | anubisEnv | 1341 |
 | filename | 509 |
 | relicAgent | 145 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 514 |
+| `scripts/offline-tests.txt` | 515 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

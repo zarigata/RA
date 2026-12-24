@@ -2,8 +2,8 @@
 // Pre-fix: null/getter/numeric opts raw-threw out of path/counts,
 // empty home resolved cwd-relative, NAME_RE coerced null/undefined
 // to skill names, huge name/clock persisted whole.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,7 +11,9 @@ import {
   SKILL_USAGE_NAME_MAX_CHARS,
 } from "../src/skills-usage.ts";
 
-const home = () => mkdtempSync(join(tmpdir(), "ra-usage-bounds-"));
+const homes: string[] = [];
+const home = () => { const h = mkdtempSync(join(tmpdir(), "ra-usage-bounds-")); homes.push(h); return h; };
+afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }); });
 const store = (h: string) => join(h, ".ra", "skill-usage.jsonl");
 
 describe("skills-usage entry bounds", () => {

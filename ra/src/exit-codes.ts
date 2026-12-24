@@ -25,11 +25,23 @@ export const EXIT = {
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT];
 
+/** W1-m entry bounds (PROVISIONAL): classification scans only this
+ *  head of a message; normal error messages are far below it. */
+export const ERROR_MESSAGE_SCAN_CHARS = 65_536;
+const MAX_NAME_CODE_CHARS = 128;
+
+function boundedMessage(message: unknown): string {
+  if (typeof message !== "string") return "";
+  return message.length > ERROR_MESSAGE_SCAN_CHARS
+    ? message.slice(0, ERROR_MESSAGE_SCAN_CHARS) + ` [truncated: ${message.length} chars]`
+    : message;
+}
+
 /** Error raised for CLI misuse; the dispatcher maps it to EXIT.USAGE. */
 export class UsageError extends Error {
   readonly exitCode = EXIT.USAGE;
   constructor(message: string) {
-    super(message);
+    super(boundedMessage(message));
     this.name = "UsageError";
   }
 }
@@ -38,7 +50,7 @@ export class UsageError extends Error {
 export class BudgetError extends Error {
   readonly exitCode = EXIT.BUDGET;
   constructor(message: string) {
-    super(message);
+    super(boundedMessage(message));
     this.name = "BudgetError";
   }
 }
@@ -48,9 +60,9 @@ export class BudgetError extends Error {
  * "" when the message already carries one ("Next:"/"Try"/"Usage:").
  */
 export function hintForError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/\bNext:|\bTry |Usage:|run `ra |ra doctor/.test(msg)) return "";
-  const code = classifyError(err);
+  const snap = snapshotError(err);
+  if (/\bNext:|\bTry |Usage:|run `ra |ra doctor/.test(snap.msg)) return "";
+  const code = classifySnapshot(snap);
   switch (code) {
     case EXIT.USAGE:
       return "Next: ra help <command> shows the exact usage.";
@@ -65,22 +77,37 @@ export function hintForError(err: unknown): string {
   }
 }
 
-function messageOf(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return String(err);
-}
+interface ErrorSnapshot { name: string; code: string; msg: string; isError: boolean }
 
-function nameOf(err: unknown): string {
-  if (err instanceof Error) return err.name;
-  return "";
-}
-
-function codeOf(err: unknown): string {
-  if (err && typeof err === "object" && "code" in err) {
-    const c = (err as { code?: unknown }).code;
-    if (typeof c === "string") return c;
+/**
+ * Read an arbitrary thrown value without ever running foreign code:
+ * no String()/toString coercion (a hostile toString must not run in
+ * the exit path, and a null-prototype value must not raw-throw),
+ * each field read in isolation so a throwing getter/proxy trap
+ * loses only that field, junk fields absent, message scan capped.
+ * A thrown string primitive still classifies by its text (legacy).
+ */
+function snapshotError(err: unknown): ErrorSnapshot {
+  if (typeof err === "string") {
+    return { name: "", code: "", msg: err.slice(0, ERROR_MESSAGE_SCAN_CHARS), isError: false };
   }
-  return "";
+  let isError = false;
+  try { isError = err instanceof Error; } catch { isError = false; }
+  const read = (key: string): string => {
+    try {
+      const v = (err as Record<string, unknown> | null)?.[key];
+      return typeof v === "string" && v.length <= MAX_NAME_CODE_CHARS ? v : "";
+    } catch { return ""; }
+  };
+  let msg = "";
+  if (isError) {
+    try {
+      const m = (err as Error).message;
+      if (typeof m === "string") msg = m.slice(0, ERROR_MESSAGE_SCAN_CHARS);
+    } catch { msg = ""; }
+  }
+  const code = err && typeof err === "object" ? read("code") : "";
+  return { name: isError ? read("name") : "", code, msg, isError };
 }
 
 const USAGE_PATTERNS = [
@@ -161,9 +188,10 @@ const BUDGET_PATTERNS = [
  * Anything unrecognised is a runtime failure.
  */
 export function classifyError(err: unknown): ExitCode {
-  const name = nameOf(err);
-  const code = codeOf(err);
-  const msg = messageOf(err);
+  return classifySnapshot(snapshotError(err));
+}
+
+function classifySnapshot({ name, code, msg }: ErrorSnapshot): ExitCode {
   if (name === "UsageError") return EXIT.USAGE;
   if (name === "BudgetError") return EXIT.BUDGET;
   // CheckUnavailableError (P6.4): a check that could not run stops
@@ -191,5 +219,6 @@ export function classifyError(err: unknown): ExitCode {
 
 /** True when the error already carries contract meaning (clean message). */
 export function isClassifiedError(err: unknown): boolean {
-  return classifyError(err) !== EXIT.RUNTIME || err instanceof Error;
+  const snap = snapshotError(err);
+  return classifySnapshot(snap) !== EXIT.RUNTIME || snap.isError;
 }

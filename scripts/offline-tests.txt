@@ -104,6 +104,7 @@ ra/tests/edge-boot.test.ts
 ra/tests/edge-concurrency.test.ts
 ra/tests/eval.test.ts
 ra/tests/exit-codes.test.ts
+ra/tests/exit-codes-entry-bounds.test.ts
 ra/tests/explorer.test.ts
 ra/tests/fallback.test.ts
 ra/tests/harness-arms.test.ts

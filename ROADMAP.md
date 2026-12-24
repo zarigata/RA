@@ -6887,6 +6887,26 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     provider redirects (airgap blocks
     outright); CONFIG_FILE_MAX_BYTES
     owner call (director-gated).
+  - [x] **W1-m write-guard entry bounds
+    (2026-12-24 loop 0246Z):** next delegate
+    beyond airgap. Pre-fix live at e87b83e:
+    null/hostile holders raw-threw; fake
+    non-Map fingerprints has()=false failed
+    OPEN (stale check waved clobber);
+    fingerprintFile(null)=absent; locks(null)
+    ran callback UNLOCKED. Fix: real-Map-or-
+    null store (READ baseline repairs, checks
+    fail closed named), junk markers never
+    equal real state, locks reject junk by
+    name. Proof: +6 tests write-guard-entry-
+    bounds registered offline, scoped+
+    neighbours 21/0, negative control pre-fix
+    1/5; proof `docs/assets/w1m-write-guard-
+    entry-bounds.txt`. Full ra/+anubis OWED
+    next iteration, green NOT claimed.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond write-guard;
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

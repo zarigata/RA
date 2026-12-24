@@ -1,0 +1,14 @@
+W1-m write-guard entry bounds (2026-12-24 loop 0246Z, HEAD e87b83e)
+Pre-fix live probe: record/forget/stale null+hostile holders raw-threw;
+fake non-Map fingerprints has()=false -> staleReadRefusal null (FAIL OPEN,
+external change clobbered); fingerprintContent(null/42) raw-threw;
+fingerprintFile(null)=null (absent -> equals read-as-absent baseline);
+withPathWriteLocks(null,fn) resolved fn result UNLOCKED; lock junk fn
+silently resolved undefined.
+Fix: store() resolves real Map or null (explicit READ baseline repairs
+corrupt holder; checks/previews fail closed named refusal); junk
+content/value/path markers never equal real state; locks reject junk
+by name, fn never runs.
+Proof: +6 tests ra/tests/write-guard-entry-bounds.test.ts registered
+offline; scoped+neighbours (write-occ) 21/0; negative control pre-fix
+src 1 pass/5 fail. Full ra/+anubis OWED (clock) — not claimed green.

@@ -25,17 +25,45 @@ export interface FingerprintHolder {
 }
 
 export function fingerprintContent(content: string | Buffer): string {
+  // W1-m entry bounds: junk content raw-threw from createHash. A
+  // marker that can never equal a real hash/marker fails closed:
+  // any stale check against it refuses instead of clobbering.
+  if (typeof content !== "string" && !Buffer.isBuffer(content)) return "invalid:content";
   return createHash("sha256").update(content).digest("hex");
 }
 
-function store(holder: FingerprintHolder): ReadFingerprints {
-  holder.readFingerprints ??= new Map();
-  return holder.readFingerprints;
+/** W1-m entry bounds: a corrupt holder (null, hostile getter, fake
+ *  non-Map fingerprints whose has() lies) raw-threw or failed OPEN
+ *  (stale check returned null = write proceeds). Resolve to a real
+ *  Map or null; callers fail closed on null. A settable holder with
+ *  junk fingerprints is repaired to a fresh Map. */
+function store(holder: FingerprintHolder, repair = false): ReadFingerprints | null {
+  try {
+    if (!holder || typeof holder !== "object") return null;
+    const cur = holder.readFingerprints;
+    if (cur instanceof Map) return cur;
+    if (cur !== undefined && cur !== null) {
+      // Present but not a real Map: corrupt, never trust its has/get.
+      // Only an explicit READ baseline (recordFingerprint) may repair
+      // it; checks/previews fail closed rather than lose the baseline.
+      if (!repair) return null;
+      try { holder.readFingerprints = new Map(); } catch { return null; }
+      return holder.readFingerprints instanceof Map ? holder.readFingerprints : null;
+    }
+    holder.readFingerprints = new Map();
+    return holder.readFingerprints instanceof Map ? holder.readFingerprints : null;
+  } catch { return null; }
+}
+
+function validAbs(abs: unknown): abs is string {
+  return typeof abs === "string" && abs.length > 0;
 }
 
 /** Record what a read (or dispatch preview) just saw. null = absent. */
 export function recordFingerprint(holder: FingerprintHolder, abs: string, content: string | Buffer | null): void {
-  store(holder).set(abs, content === null ? null : fingerprintContent(content));
+  const m = store(holder, true);
+  if (!m || !validAbs(abs)) return;
+  m.set(abs, content === null ? null : fingerprintContent(content));
 }
 
 /**
@@ -45,7 +73,8 @@ export function recordFingerprint(holder: FingerprintHolder, abs: string, conten
  * silently adopted as the new baseline and the clobber would pass.
  */
 export function recordFingerprintIfAbsent(holder: FingerprintHolder, abs: string, content: string | Buffer | null): void {
-  if (!holder.readFingerprints?.has(abs)) recordFingerprint(holder, abs, content);
+  const m = store(holder);
+  if (m && validAbs(abs) && !m.has(abs)) recordFingerprint(holder, abs, content);
 }
 
 /** W1-m residual (2026-12-20, PROVISIONAL): fingerprinting read the
@@ -61,6 +90,9 @@ export const FINGERPRINT_MAX_BYTES = 8 * 1024 * 1024;
 /** Fingerprint of the current on-disk state; null = absent. Never
  *  opens a non-regular file, never reads past the cap. */
 export function fingerprintFile(abs: string): string | null {
+  // Junk path must not read as "absent" (null): that compares equal
+  // to a read-as-absent baseline and fails open.
+  if (!validAbs(abs)) return "unreadable:invalid-path";
   let st;
   try { st = statSync(abs); } catch { return null; }
   if (!st.isFile()) return `nonfile:${st.size}:${st.mtimeMs}`;
@@ -79,7 +111,9 @@ export function fingerprintFile(abs: string): string | null {
 
 /** Record a precomputed fingerprint value (move of an oversize file). */
 export function recordFingerprintValue(holder: FingerprintHolder, abs: string, value: string | null): void {
-  store(holder).set(abs, value);
+  const m = store(holder, true);
+  if (!m || !validAbs(abs)) return;
+  m.set(abs, value === null || typeof value === "string" ? value : "invalid:value");
 }
 
 /** Record the current on-disk state of `abs` as seen. */
@@ -92,8 +126,13 @@ export function recordCurrentFingerprint(holder: FingerprintHolder, abs: string)
  * null when the write may proceed (unchanged, or never read-tracked).
  */
 export function staleReadRefusal(holder: FingerprintHolder, abs: string, displayPath: string): string | null {
-  const seen = holder.readFingerprints;
-  if (!seen || !seen.has(abs)) return null;
+  const seen = store(holder);
+  const shown = typeof displayPath === "string" && displayPath ? displayPath : String(abs);
+  if (!seen || !validAbs(abs)) {
+    // Corrupt holder/path: fail closed, never wave the write through.
+    return `Error: stale-read refused (optimistic-concurrency): ${shown} fingerprint state is unreadable — refusing to clobber. Re-READ ${shown} and retry against the current content.`;
+  }
+  if (!seen.has(abs)) return null;
   const expected = seen.get(abs)!;
   const current = fingerprintFile(abs);
   if (current === expected) return null;
@@ -102,7 +141,7 @@ export function staleReadRefusal(holder: FingerprintHolder, abs: string, display
     : current === null
       ? "was deleted after this session read it"
       : "changed since this session read it";
-  return `Error: stale-read refused (optimistic-concurrency): ${displayPath} ${what} — refusing to clobber the newer state. Re-READ ${displayPath} and retry against the current content.`;
+  return `Error: stale-read refused (optimistic-concurrency): ${shown} ${what} — refusing to clobber the newer state. Re-READ ${shown} and retry against the current content.`;
 }
 
 /** After a successful mutation the written content is the new baseline. */
@@ -111,7 +150,8 @@ export function recordWrittenFingerprint(holder: FingerprintHolder, abs: string,
 }
 
 export function forgetFingerprint(holder: FingerprintHolder, abs: string): void {
-  holder.readFingerprints?.delete(abs);
+  const m = store(holder);
+  if (m && validAbs(abs)) m.delete(abs);
 }
 
 // ------------------------------------------------------------------
@@ -124,6 +164,11 @@ export function forgetFingerprint(holder: FingerprintHolder, abs: string): void 
 const pathTails = new Map<string, Promise<unknown>>();
 
 export function withPathWriteLock<T>(abs: string, fn: () => T | Promise<T>): Promise<T> {
+  // W1-m: junk fn silently resolved undefined; junk path keyed a
+  // lock nobody else could contend. Reject by name, fn never runs.
+  if (!validAbs(abs) || typeof fn !== "function") {
+    return Promise.reject(new Error("write-lock refused: invalid path or callback"));
+  }
   const prev = pathTails.get(abs) ?? Promise.resolve();
   const run = prev.then(fn, fn);
   // The tail never rejects, so one failed write cannot wedge the path.
@@ -137,6 +182,10 @@ export function withPathWriteLock<T>(abs: string, fn: () => T | Promise<T>): Pro
 
 /** Lock several paths (move: source + destination) in sorted order. */
 export function withPathWriteLocks<T>(absPaths: string[], fn: () => T | Promise<T>): Promise<T> {
+  // W1-m: null/non-array paths spread to [] and ran fn UNLOCKED.
+  if (!Array.isArray(absPaths) || typeof fn !== "function" || !absPaths.every(validAbs)) {
+    return Promise.reject(new Error("write-lock refused: invalid paths or callback"));
+  }
   const sorted = [...new Set(absPaths)].sort();
   const nest = (i: number): Promise<T> =>
     i >= sorted.length ? Promise.resolve().then(fn) : withPathWriteLock(sorted[i]!, () => nest(i + 1));

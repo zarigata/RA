@@ -1,0 +1,26 @@
+W1-m anubis redact/restore/hasSecret entry bounds — pre-fix proof at a054756 (2026-12-24 loop 0346Z)
+redact null/number/object THREW (input.replace)
+hasSecret null THREW
+restore null stash / fake-object stash / hostile iterator THREW
+restore non-string stash value => coerced secret written out
+restore empty stash key => secret inserted between every character
+placeholder collision: "note __VIBEGUARD_0__ and key=<secret>" redacted to
+  "note __VIBEGUARD_0__ and key=__VIBEGUARD_0__"; restore wrote the secret
+  over the innocent placeholder too (round-trip false, secret leak)
+PEM BEGIN-repeat no END: 30KB 14ms / 120KB 213ms / 480KB 3,490ms (quadratic)
+restore 20k-entry stash: 3,259ms (split/join per entry)
+restore amplification: 1,000 placeholders x 1MB value => 1,000,001,000 chars, 1,730ms
+redact 5MB input: scanned whole, 26ms, unbounded
+
+Post-fix: junk fails closed by name ([unreadable: non-string input], count 1,
+hasSecret true); oversize >4,194,304 chars (PROVISIONAL) named truncated
+marker; fresh placeholder indices offset above pre-existing ones (>12-digit
+indices escaped into stash, exact round-trip); PEM body tempered (single
+hyphens for Proc-Type headers, never "--") — BEGIN-repeat 480KB 2ms, real
+PEM block incl. headers redacts whole and round-trips; restore honours only
+a real Map with placeholder keys + string values, single-pass (20k entries
+17ms), output budget 4,194,304 chars aborts to named marker (amplification
+case 34 chars, 9ms). Normal paths byte-identical (plain round-trip,
+__VIBEGUARD_0__ first index, clean text count 0).
+Negative control: new tests on pre-fix src (constant shimmed) 0 pass / 6 fail.
+Scoped+neighbours: 161 pass / 0 fail across 8 files.

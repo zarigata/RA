@@ -6936,6 +6936,40 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m delegate beyond
     permission; CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m redact entry bounds
+    (2026-12-24 loop 0346Z):** next delegate
+    beyond permission; anubis redact/restore/
+    hasSecret under transcript/board/tools/
+    manifest. Pre-fix live at a054756: junk
+    input/stash raw-threw; pre-existing
+    __VIBEGUARD_0__ collided with first fresh
+    placeholder, restore wrote secret over
+    innocent text; PEM BEGIN-repeat no END
+    quadratic (480KB 3.5s); restore 20k
+    entries 3.3s, placeholder amplification
+    16KB+1MB value -> 1GB; empty stash key
+    inserted secret between every char. Fix
+    (caps PROVISIONAL 4,194,304 chars):
+    junk fails closed by name, oversize
+    named marker, placeholder indices offset
+    above pre-existing (>12-digit escaped),
+    PEM body tempered (single hyphens, never
+    --), restore real-Map-only + validated
+    entries + single-pass + output budget;
+    normal paths byte-identical. Proof: +6
+    tests redact-entry-bounds registered
+    offline (560 lines), scoped+neighbours
+    161/0 across 8 files, negative control
+    pre-fix 0/6; proof `docs/assets/w1m-
+    redact-entry-bounds.txt`; brand
+    inventory regenerated. Full offline
+    stopped for clock at 1,802 pass / 1
+    session timing flake (settled solo 6/0)
+    — full ra/+anubis OWED next iteration,
+    green NOT claimed. Logic-only, no
+    screenshots. Residual: next W1-m
+    delegate beyond redact;
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

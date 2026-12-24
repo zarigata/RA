@@ -8072,6 +8072,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate beyond exit-codes.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m model-attribution.ts
+    direct entry bounds (2026-12-24
+    loop 2216Z):** next delegate
+    beyond exit-codes.ts. Pre-fix
+    probe at dc45bb4: throwing
+    getters/proxy traps raw-threw
+    (error.results, step
+    model/children, proxy arrays),
+    huge joined step model split
+    unbounded, sanitize trimmed
+    megabyte strings. Fix
+    (PROVISIONAL): field/element-
+    isolated snapshot reads, raw cap
+    8,192 chars, split parts capped
+    at the 64 that can stamp, junk
+    never coerced; normal
+    attribution byte-identical
+    (pin). Proof: +4 tests
+    (registered offline list);
+    scoped 4/0, neighbour
+    model-switch-parity 24/0 solo
+    (combined-run timeout was
+    contention); full sharded
+    offline temp-HOME at 053a4f6
+    (verify-2216): shard-00 4275/2
+    (pack temp-HOME known-env x2),
+    shard-01 1983/2 (brand drift
+    regen + contention timeout),
+    anubis 589/2skip/0; all 4
+    solo-resolved 24/0, effective
+    green 6262 ra tests, single-run
+    clean NOT claimed. Logic-only,
+    no screenshots. Residual: next
+    W1-m delegate beyond
+    model-attribution.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

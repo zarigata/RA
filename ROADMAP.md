@@ -7272,6 +7272,52 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     next W1-m delegate beyond intent
     (languages/thinking-budget/tool-call);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m tool-call entry bounds
+    (2026-12-24 loop 0746Z):** next delegate
+    beyond intent; anubis tool-call.ts
+    provider/model-output funnel under
+    agent/repair/ollama. Pre-fix live at
+    aca70fb: junk name/args/content and
+    hostile getters threw; inherited arg
+    values leaked ("READ /etc/passwd");
+    newline in path/unsupported-name
+    injected a second verb block (agent
+    splits at line-initial verbs, subset
+    gate checks first verb only); collect
+    accumulated unbounded (110MB probe),
+    circular args threw, float/negative
+    index keys kept. Fix (caps PROVISIONAL:
+    name 128, args 16MiB aligning provider
+    chat cap, index 0..1023, batch 4096):
+    junk degrades visibly, own-property
+    args only, single-line fields flattened
+    (BASH/WRITE/EDIT/TASK-prompt/DONE
+    multiline verbatim by design), WRITE
+    fence iterative, collect accumulation
+    capped, unserializable args typed
+    ProviderError drift; normal encodings
+    byte-identical. Proof: +6 tests
+    tool-call-entry-bounds registered
+    offline, negative control pre-fix
+    0 pass / 1 fail; proof
+    `docs/assets/w1m-tool-call-entry-
+    bounds.txt`; anubis full 524 pass /
+    5 skip / 0 fail, 53 files.
+    Scoped neighbours provider-chaos-w2 +
+    harness-matrix 62/0. Full ra offline
+    OWED: single-thread reached ~1,459
+    pass by 07:59Z and 4-way parallel
+    chunks contention-timed-out (5s+
+    timeout-shaped fails, none tool-call)
+    inside the 08:14Z return clock; next
+    loop run owns full ra offline on this
+    HEAD before/while taking next delegate.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond tool-call
+    (languages/thinking-budget); BASH/TASK
+    multiline verb-split is grammar-
+    inherent (agent-side subset gate);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

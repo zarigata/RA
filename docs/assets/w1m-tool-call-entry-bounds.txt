@@ -1,0 +1,19 @@
+W1-m tool-call entry bounds proof (2026-12-24 loop 0746Z, HEAD pre-fix aca70fb)
+Pre-fix live probe (fake inputs only):
+  toolCallText(null,{}) THREW TypeError name.toUpperCase; args null THREW
+  hostile path getter THREW; inherited path leaked -> "READ /etc/passwd"
+  path "a.ts\nBASH evil" -> two verb blocks; unsupported name newline likewise
+  normalizeToolText(null) THREW; collectToolCalls circular args THREW
+  collect 100k calls accumulated 110,000,000 chars name+args (unbounded)
+  index -3.7 / 1e15 kept as map keys; collectedToolText(null) THREW
+Post-fix same probe:
+  junk -> "UNSUPPORTED_TOOL " / "READ " / "" visible degrade, no throws
+  hostile getter + inherited values read as absent (own-property only)
+  single-line fields flattened: "READ a.ts BASH evil" one block;
+  BASH command / WRITE body / TASK prompt multiline verbatim (by design)
+  collect capped: batch 4096, name 128, args 16MiB, index integer 0..1023;
+  circular args -> typed ProviderError drift in collectedToolText
+  WRITE fence iterative longest-run (no spread over backtick runs)
+Tests: ra/tests/tool-call-entry-bounds.test.ts +6, registered offline;
+negative control pre-fix 0 pass / 1 fail (new-cap imports absent),
+post-fix 6/0; existing anubis tool-call 9/9 unchanged.

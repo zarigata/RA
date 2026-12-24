@@ -7485,12 +7485,18 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     server, byte-identical pins) + junk
     cases in output-cap-stamp; scoped
     20/0 (2 files), neighbour anthropic-
-    client isClaudeModel 1/0. Full ra+
-    anubis offline OWED on slice HEAD
-    (ra ~705s last run exceeds safe
-    crew clock): next loop occurrence
-    owns it before/while next delegate;
-    no full-green claim on scoped alone.
+    client isClaudeModel 1/0. Full anubis
+    534 pass / 5 skip / 0 fail (54 files);
+    full ra offline 6208 pass / 6 fail,
+    6214 tests, 520 files, 600.36s, load
+    rose to 2.94: 4 contention timeouts
+    solo-resolved, 2 real pins from this
+    slice fixed (cli-delegated wiring
+    frag capRenderField(cfg.model)->
+    (model); brand-inventory regen),
+    solo rerun of all 6 files 46/0 —
+    every test accounted green, single-
+    run ra not claimed clean.
     Logic-only, no screenshots. Residual:
     next W1-m delegate beyond model-id/
     models-list; CONFIG_FILE_MAX_BYTES

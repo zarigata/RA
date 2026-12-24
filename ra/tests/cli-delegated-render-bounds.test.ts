@@ -113,7 +113,7 @@ describe("cli delegated format*/result-text render bounds (W1-m)", () => {
     const intel = read("../src/intelligence-cli.ts");
     const exp = read("../src/experience-cli.ts");
     for (const frag of ["capRenderList(picks", "capRenderField(baseURL", "capRenderField(safeErrText(e), 2048)"]) expect(which).toContain(frag);
-    for (const frag of ["capRenderList(notables", "capRenderList(small.availableModels", "capRenderList(ids", "capRenderField(cfg.model)"]) expect(models).toContain(frag);
+    for (const frag of ["capRenderList(notables", "capRenderList(small.availableModels", "capRenderList(ids", "capRenderField(model)"]) expect(models).toContain(frag);
     for (const frag of ['boundCliText(h.profileId, "profile", "status")', 'boundCliText(laneError, "error", "status", CLI_PROSE_MAX)', 'boundCliText(s.lane, "lane", "status")']) expect(cli).toContain(frag);
     for (const frag of ["allRecs.slice(0, 100)", 'id(slot.model, "model")', 'prose(resolved.verification.command']) expect(intel).toContain(frag);
     for (const frag of ["boundedRecords(records, formatRecord)", 'prose(rec.description, "description")', "boundCliJoin(rec.evidenceRefs"]) expect(exp).toContain(frag);

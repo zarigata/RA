@@ -59,6 +59,45 @@ describe("anubis store bounded reads", () => {
     expect(process.env.RA_BOUNDED_TEST_KEY).toBeUndefined();
   });
 
+  test("env entry bounds: junk dir reads no file, never throws (W1-m 1246Z)", () => {
+    for (const junk of [Symbol("x"), 123, null, "", "x".repeat(5000), "a\0b", { toString: () => { throw new Error("boom"); } }]) {
+      const out = loadEnv(junk as never);
+      expect(typeof out).toBe("object");
+      expect(out.RA_BOUNDED_TEST_KEY).toBeUndefined();
+    }
+  });
+
+  test("env entry bounds: malformed keys never pollute env/process.env", () => {
+    const d = tmp();
+    for (const k of ["RA_ENV_OK_1246", "RA_ENV_EXP_1246", "RA_ENV_BOM_1246"]) delete process.env[k];
+    writeFileSync(join(d, ".env"), [
+      "=empty", "__proto__=polluted", "constructor=ctor", "BAD KEY=spaced",
+      `${"A".repeat(5000)}=huge`, "RA_ENV_NUL_1246=a\0b",
+      "export RA_ENV_EXP_1246=exp", "RA_ENV_OK_1246=hello",
+    ].join("\n"));
+    const out = loadEnv(d);
+    expect(out.RA_ENV_OK_1246).toBe("hello");
+    expect(out.RA_ENV_EXP_1246).toBe("exp");
+    expect(out[""]).toBeUndefined();
+    expect(out["BAD KEY"]).toBeUndefined();
+    expect(Object.hasOwn(out, "__proto__")).toBe(false);
+    expect(out.RA_ENV_NUL_1246).toBeUndefined();
+    expect(process.env["BAD KEY"]).toBeUndefined();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    delete process.env.RA_ENV_OK_1246; delete process.env.RA_ENV_EXP_1246;
+  });
+
+  test("env entry bounds: BOM + quoted + exported-wins byte-identical normal", () => {
+    const d = tmp();
+    delete process.env.RA_ENV_BOM_1246;
+    process.env.RA_ENV_WINS_1246 = "exported";
+    writeFileSync(join(d, ".env"), "\uFEFFRA_ENV_BOM_1246=\"quoted val\"\nRA_ENV_WINS_1246=file\n# comment\nNOEQUALS\n");
+    const out = loadEnv(d);
+    expect(out.RA_ENV_BOM_1246).toBe("quoted val");
+    expect(out.RA_ENV_WINS_1246).toBe("exported");
+    delete process.env.RA_ENV_BOM_1246; delete process.env.RA_ENV_WINS_1246;
+  });
+
   test("usage ledger: normal loads, oversize-valid backed up + fresh", () => {
     const d = tmp();
     const p = join(d, "usage.json");

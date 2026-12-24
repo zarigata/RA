@@ -7501,6 +7501,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     next W1-m delegate beyond model-id/
     models-list; CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m env entry bounds
+    (2026-12-24 loop 1246Z):** pre-fix
+    live at 9d44eec: loadEnv junk dir
+    (Symbol/number/hostile object) threw
+    raw from join, null silently loaded
+    the default root .env, malformed keys
+    ("BAD KEY", "export X", "", 5,000-
+    char, __proto__/constructor, NUL
+    value) polluted returned env +
+    process.env, 100K dir echoed whole in
+    oversize warning. Fix (PROVISIONAL):
+    junk/empty/>4096/NUL dir reads no file
+    (exported env only), shell-shaped
+    keys only (<=256, deny proto keys),
+    export prefix honoured, BOM stripped,
+    NUL lines dropped, warning path capped
+    512, lone-quote value kept verbatim;
+    normal .env + undefined-dir byte-
+    identical (quoted/exported-wins pins).
+    Proof: +3 tests store-bounded; scoped
+    + neighbours 15/0 (4 files); anubis
+    full 537 pass / 5 skip / 0 fail (54
+    files); full ra offline 6213 pass / 2
+    fail, 6215 tests, 520 files, 535.06s —
+    brand-inventory pin regen, 1 contention
+    timeout solo-resolved, solo rerun both
+    files 20/0; every test accounted,
+    single-run ra not claimed clean. Log
+    hidden_files/verify-1246/. Logic-only,
+    no screenshots. Residual: next W1-m
+    delegate beyond env (ra-home/version
+    scouted: direct getters / junk Date);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

@@ -9,6 +9,7 @@
 // config values are `unknown` (user/hostile input, never trusted).
 
 import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./context-limits.ts";
+import { safeGet } from "./truncate.ts";
 
 /** Anthropic requires thinking budgets of at least 1024 tokens. */
 export const MIN_THINKING_BUDGET = 1024;
@@ -41,12 +42,24 @@ export function validThinkingBudget(n: unknown): number | null {
  * build and a smaller one silently ate the reply headroom.
  * No cap and no valid budget: the client default.
  */
+/** PROVISIONAL ceiling for an explicit caller cap: past any current
+ *  Claude output window, so larger is misconfiguration/hostile —
+ *  clamped, never sent as Infinity/absurd gate math (W1-m). */
+export const MAX_SENT_MAX_TOKENS = 1_048_576;
+
 export function anthropicSentMaxTokens(opts: {
   maxTokens?: number;
   thinkingBudget?: number;
 }): number {
-  if (opts.maxTokens != null && opts.maxTokens > 0) return Math.floor(opts.maxTokens);
-  const budget = validThinkingBudget(opts.thinkingBudget);
+  // Entry bounds (W1-m, 2026-12-24): junk opts threw, Infinity /
+  // 1e308 / string caps passed through, 0.5 floored to a wire-
+  // invalid 0. Only a finite numeric cap >= 1 wins (clamped);
+  // anything else degrades to the companion/default rule.
+  const cap = safeGet(opts, "maxTokens");
+  if (typeof cap === "number" && Number.isFinite(cap) && Math.floor(cap) >= 1) {
+    return Math.min(Math.floor(cap), MAX_SENT_MAX_TOKENS);
+  }
+  const budget = validThinkingBudget(safeGet(opts, "thinkingBudget"));
   return budget !== null ? budget + ANTHROPIC_DEFAULT_MAX_TOKENS : ANTHROPIC_DEFAULT_MAX_TOKENS;
 }
 
@@ -76,17 +89,29 @@ export function thinkingBudgetFor(model: string, def?: ThinkingProviderDef | nul
     if (v === true) return { budgetTokens: DEFAULT_THINKING_BUDGET, source };
     if (typeof v === "number" && Number.isFinite(v)) return { budgetTokens: v, source };
     if (v && typeof v === "object") {
-      const n = (v as { budget_tokens?: unknown }).budget_tokens;
+      const n = safeGet(v, "budget_tokens");
       if (typeof n === "number" && Number.isFinite(n)) return { budgetTokens: n, source };
     }
     return null;
   };
-  const entry = (def?.models ?? {})[model];
-  const entryThinking = entry && typeof entry === "object"
-    ? (entry as { thinking?: unknown }).thinking
-    : undefined;
-  return read(entryThinking, `provider model entry thinking (${model})`)
-    ?? read(def?.options?.thinking, "provider options thinking");
+  // Entry bounds (W1-m, 2026-12-24): hostile getters on def/models/
+  // entry threw raw, inherited model entries leaked, and the model
+  // id rode unbounded/newline-bearing into the source label error
+  // messages quote. Unreadable reads as absent; own entries only;
+  // label flattened + capped. Numeric budgets still pass through
+  // verbatim — the wire builder refuses invalid ones by name.
+  const label = (typeof model === "string" ? model : "")
+    .slice(0, 128).replace(/[\u0000-\u001f\u007f]+/g, " ");
+  const models = safeGet(def, "models");
+  let entry: unknown;
+  if (models && typeof models === "object" && !Array.isArray(models)
+    && typeof model === "string" && model.length <= 512) {
+    try { entry = Object.hasOwn(models, model) ? safeGet(models, model) : undefined; }
+    catch { entry = undefined; }
+  }
+  const entryThinking = entry && typeof entry === "object" ? safeGet(entry, "thinking") : undefined;
+  return read(entryThinking, `provider model entry thinking (${label})`)
+    ?? read(safeGet(safeGet(def, "options"), "thinking"), "provider options thinking");
 }
 
 /**
@@ -104,11 +129,14 @@ export function providerThinkingBudgetTokens(
   configuredModel: string,
 ): number | null {
   if (!providers || typeof providers !== "object" || Array.isArray(providers)) return null;
+  if (typeof configuredModel !== "string" || configuredModel.length > 512) return null;
   const slash = configuredModel.indexOf("/");
   if (slash <= 0) return null;
   const provider = configuredModel.slice(0, slash).toLowerCase();
   if (provider !== "claude" && provider !== "anthropic") return null;
-  const def = (providers as Record<string, unknown>)[provider];
+  let def: unknown;
+  try { def = Object.hasOwn(providers, provider) ? safeGet(providers, provider) : undefined; }
+  catch { return null; }
   if (!def || typeof def !== "object" || Array.isArray(def)) return null;
   const bare = configuredModel.slice(slash + 1);
   return validThinkingBudget(thinkingBudgetFor(bare, def as ThinkingProviderDef)?.budgetTokens);

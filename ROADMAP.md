@@ -7396,6 +7396,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     reruns consumed slice clock);
     CONFIG_FILE_MAX_BYTES director-
     gated. Logic-only, no screenshots.
+  - [x] **W1-m languages/thinking-budget
+    entry bounds (2026-12-24 loop 0946Z):**
+    next delegates beyond tool-call.
+    Pre-fix live at b0294f6: junk lang
+    code threw, prototype keys returned
+    inherited junk, translate leaked
+    inherited functions, live mutable
+    packs (caller rewrote "en" globally);
+    junk opts threw, Infinity/1e308/string
+    max_tokens passed through, 0.5 floored
+    to wire-invalid 0, hostile config
+    getters threw raw, model id rode
+    unbounded/newline-bearing into source
+    label. Fix (caps PROVISIONAL: lang
+    code 32, sent-cap ceiling 1,048,576,
+    label 128 flattened, model id 512):
+    junk degrades to English/default/
+    companion, own-property lookups only,
+    pt-BR/whitespace/case normalise to
+    primary subtag, packs deep-frozen,
+    junk translate key "", only finite
+    numeric cap >=1 wins clamped,
+    unreadable config reads absent;
+    numeric budgets still verbatim (wire
+    refuses invalid by name). Proof: +6
+    tests (languages + thinking-budget-
+    entry-bounds registered offline),
+    negative control pre-fix 4 fail /
+    1 error; proof `docs/assets/w1m-
+    languages-thinking-budget-entry-
+    bounds.txt`; scoped 65/0, neighbours
+    output-cap-stamp+offline-list-drift
+    18/0, brand-inventory regen 12/0,
+    anubis full 530 pass / 5 skip / 0
+    fail, 54 files. Full ra offline OWED
+    (~13 min, exceeds crew clock): next
+    loop run owns full ra offline on
+    slice HEAD before/while taking next
+    delegate. Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    languages/thinking-budget (model-id/
+    models-list); CONFIG_FILE_MAX_BYTES
+    director-gated; teams-board test near
+    5s cap known residual.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

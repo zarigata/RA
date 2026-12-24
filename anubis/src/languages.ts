@@ -326,8 +326,28 @@ const LANGUAGE_PACKS: Record<string, LanguagePack> = {
   },
 };
 
+/** Entry bounds (W1-m, 2026-12-24; PROVISIONAL): junk codes threw
+ *  on toLowerCase, prototype keys ("constructor"/"__proto__")
+ *  returned inherited junk instead of a pack, translate leaked
+ *  inherited functions for junk keys, and listLanguagePacks handed
+ *  out the live mutable packs (one caller rewrote "en" globally).
+ *  Junk degrades to English, region/whitespace/case normalise to
+ *  the primary subtag, packs are frozen, normal lookups identical. */
+for (const pack of Object.values(LANGUAGE_PACKS)) {
+  Object.freeze(pack.messages);
+  Object.freeze(pack);
+}
+Object.freeze(LANGUAGE_PACKS);
+
+const MAX_LANG_CODE_CHARS = 32;
+
 export function getLanguagePack(code: string): LanguagePack {
-  return LANGUAGE_PACKS[code.toLowerCase()] ?? LANGUAGE_PACKS["en"];
+  const primary = typeof code === "string"
+    ? code.slice(0, MAX_LANG_CODE_CHARS).trim().toLowerCase().split(/[-_]/)[0]
+    : "";
+  return (primary && Object.hasOwn(LANGUAGE_PACKS, primary)
+    ? LANGUAGE_PACKS[primary]
+    : LANGUAGE_PACKS["en"]) as LanguagePack;
 }
 
 export function listLanguagePacks(): LanguagePack[] {
@@ -335,6 +355,9 @@ export function listLanguagePacks(): LanguagePack[] {
 }
 
 export function translate(langCode: string, key: keyof LanguagePack["messages"]): string {
-  const pack = getLanguagePack(langCode);
-  return pack.messages[key] ?? LANGUAGE_PACKS["en"].messages[key];
+  const messages = getLanguagePack(langCode).messages;
+  if (typeof key === "string" && Object.hasOwn(messages, key)) return messages[key];
+  return typeof key === "string" && Object.hasOwn(LANGUAGE_PACKS["en"].messages, key)
+    ? LANGUAGE_PACKS["en"].messages[key]
+    : "";
 }

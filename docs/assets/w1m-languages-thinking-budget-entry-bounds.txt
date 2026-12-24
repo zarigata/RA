@@ -1,0 +1,22 @@
+W1-m languages/thinking-budget entry bounds (2026-12-24 loop 0946Z, base b0294f6)
+Pre-fix probe (live): getLanguagePack(null) threw; "constructor" returned a
+function, "__proto__" undefined code; translate junk key returned inherited
+function; listLanguagePacks()[0].code="HACKED" rewrote English globally;
+anthropicSentMaxTokens(null) threw, Infinity/1e308/string caps passed
+through, 0.5 floored to wire-invalid 0; thinkingBudgetFor hostile getter
+threw raw; providerThinkingBudgetTokens(null model) threw.
+Fix (caps PROVISIONAL: lang code 32 chars, sent cap ceiling 1,048,576,
+model label 128 flattened, model id 512): junk degrades to English/
+default/companion, own-property lookups only, region/whitespace/case
+normalise to primary subtag (pt-BR -> pt), packs deep-frozen, junk
+translate key -> "", only finite numeric cap >=1 wins (clamped),
+hostile getters read as absent, source label flattened+capped.
+Numeric thinking budgets still pass through verbatim: wire builder
+refuses invalid by name (anthropic.ts ceiling check), unchanged.
+Proof: +6 tests (3 languages.test.ts, 3 thinking-budget-entry-bounds
+registered offline); negative control pre-fix 4 fail / 1 error.
+Scoped 65/0 (languages+thinking-budget+anthropic-client); neighbours
+output-cap-stamp+offline-list-drift 18/0; brand-inventory regen 12/0;
+anubis full 530 pass / 5 skip / 0 fail, 54 files. Full ra offline OWED
+(~13min, does not fit crew clock) — next loop run owns it on slice HEAD.
+Logic-only, no screenshots (no visible surface changed).

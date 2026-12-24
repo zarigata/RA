@@ -7826,6 +7826,45 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate beyond provider-health.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m stall-detector.ts
+    direct entry bounds (2026-12-24 loop
+    1716Z):** pre-fix probe at 7c60a55:
+    toolSignatureOf null/numeric threw,
+    100k-char verb retained, zero/negative
+    thresholds stalled on step 1, NaN
+    threshold silently disabled
+    no-progress, observe null/getter
+    threw, NaN failingTests polluted
+    best, string "0"/negative best faked
+    regression-growth, numeric fingerprint
+    earned dead-approach with numeric
+    evidence, 200k toolSignature retained,
+    observations array unbounded. Fix
+    (PROVISIONAL): safeGet thresholds/
+    observation/fingerprint, invalid
+    thresholds fall back to defaults
+    (+Infinity stationarity opt-out
+    preserved), counts finite-floored-
+    capped or no-evidence, invalid
+    fingerprint core dropped, verb/sig
+    capped 64/512, steps counter replaces
+    retained array. Normal signature +
+    verdict byte-identical (probe + pins).
+    Proof: +4 tests (registered offline
+    list); scoped+neighbours 48/0 (4
+    files); drift+brand+new 19/0, module
+    prose 9/9 in combined run; brand
+    inventory regen (counts only). Full
+    ra+anubis offline NOT run — 713s last
+    full ra + anubis cannot fit 17:34Z
+    cutoff with commit/push reserve;
+    owed full verification banked in
+    claim ra-loop-2026-12-24-1716.md for
+    next loop. Logic-only, no
+    screenshots. Residual: next W1-m
+    delegate beyond stall-detector.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

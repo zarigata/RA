@@ -94,15 +94,47 @@ export interface StallVerdict {
   };
 }
 
+// W1-m entry bounds (PROVISIONAL, 2026-12-24): hostile direct entry
+// (null/getter/non-string/huge/NaN) degrades to no-evidence or the
+// documented defaults — never throws, never stalls instantly, never
+// disables a trigger silently, never pollutes evidence. Normal
+// inputs are byte-identical.
+function safeGet(obj: unknown, key: string): unknown {
+  try {
+    return obj != null && (typeof obj === "object" || typeof obj === "function")
+      ? (obj as Record<string, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function boundedStr(v: unknown, cap: number): string {
+  return typeof v === "string" ? v.slice(0, cap) : "";
+}
+function finiteCount(v: unknown, cap: number): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0
+    ? Math.min(Math.floor(v), cap)
+    : null;
+}
+function thresholdInt(v: unknown, fallback: number, min: number, max: number): number {
+  return typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+}
+function sanitizeFingerprint(v: unknown): FailureFingerprint | undefined {
+  const cls = boundedStr(safeGet(v, "cls"), 64);
+  const hash = boundedStr(safeGet(v, "hash"), 128);
+  if (!cls || !hash) return undefined; // invalid core = no fingerprint evidence
+  return { cls: cls as FailureFingerprint["cls"], hash, signature: boundedStr(safeGet(v, "signature"), 2_048) };
+}
+
 /** Stable tool-call signature: verb + hash of normalized args head. */
 export function toolSignatureOf(verb: string, argsHead: string): string {
-  const norm = argsHead.replace(/\s+/g, " ").trim().toLowerCase().slice(0, 160);
-  return `${verb.toLowerCase()}:${createHash("sha256").update(norm).digest("hex").slice(0, 10)}`;
+  const norm = boundedStr(argsHead, 4_096).replace(/\s+/g, " ").trim().toLowerCase().slice(0, 160);
+  return `${boundedStr(verb, 64).toLowerCase()}:${createHash("sha256").update(norm).digest("hex").slice(0, 10)}`;
 }
 
 export class StallTracker {
   private readonly thresholds: StallThresholds;
-  private observations: StepObservation[] = [];
+  private stepsObservedCount = 0;
   private fingerprintCounts = new Map<string, { fp: FailureFingerprint; count: number; firstStep: number; mutationsSince: number; toolSignatures: Set<string> }>();
   private noProgressCycles = 0;
   private reasoningWithoutEdits = 0;
@@ -114,14 +146,24 @@ export class StallTracker {
   private identicalSteps = 0;
 
   constructor(thresholds: Partial<StallThresholds> = {}) {
-    this.thresholds = { ...DEFAULT_STALL_THRESHOLDS, ...thresholds };
-    // Hostile stationarity bound falls back to the default; a bound
-    // under 2 would stall every second step. +Infinity is the one
-    // explicit "off" (P11.3 opt-in; never fires), not hostile.
-    const m = this.thresholds.maxIdenticalSteps;
-    if (m !== Number.POSITIVE_INFINITY && (!Number.isInteger(m) || m < 2 || m > 256)) {
-      this.thresholds.maxIdenticalSteps = DEFAULT_STALL_THRESHOLDS.maxIdenticalSteps;
-    }
+    const d = DEFAULT_STALL_THRESHOLDS;
+    const sim = safeGet(thresholds, "similarityThreshold");
+    this.thresholds = {
+      maxRepeatedFailures: thresholdInt(safeGet(thresholds, "maxRepeatedFailures"), d.maxRepeatedFailures, 1, 256),
+      maxNoProgressCycles: thresholdInt(safeGet(thresholds, "maxNoProgressCycles"), d.maxNoProgressCycles, 1, 256),
+      maxReasoningWithoutEdits: thresholdInt(safeGet(thresholds, "maxReasoningWithoutEdits"), d.maxReasoningWithoutEdits, 1, 256),
+      regressionGrowthThreshold: thresholdInt(safeGet(thresholds, "regressionGrowthThreshold"), d.regressionGrowthThreshold, 1, 1_000_000),
+      reasoningCharsThreshold: thresholdInt(safeGet(thresholds, "reasoningCharsThreshold"), d.reasoningCharsThreshold, 1, 10_000_000),
+      similarityThreshold:
+        typeof sim === "number" && Number.isFinite(sim) && sim >= 0 && sim <= 1 ? sim : d.similarityThreshold,
+      // Hostile stationarity bound falls back to the default; a bound
+      // under 2 would stall every second step. +Infinity is the one
+      // explicit "off" (P11.3 opt-in; never fires), not hostile.
+      maxIdenticalSteps:
+        safeGet(thresholds, "maxIdenticalSteps") === Number.POSITIVE_INFINITY
+          ? Number.POSITIVE_INFINITY
+          : thresholdInt(safeGet(thresholds, "maxIdenticalSteps"), d.maxIdenticalSteps, 2, 256),
+    };
   }
 
   /** All fingerprints seen (for run records / experience provenance). */
@@ -149,8 +191,18 @@ export class StallTracker {
     return fp.hash;
   }
 
-  observe(obs: StepObservation): StallVerdict {
-    this.observations.push(obs);
+  observe(rawObs: StepObservation): StallVerdict {
+    const rawStep = finiteCount(safeGet(rawObs, "step"), 1_000_000_000);
+    const sig = boundedStr(safeGet(rawObs, "toolSignature"), 512);
+    const obs: StepObservation = {
+      step: rawStep ?? this.stepsObservedCount,
+      fingerprint: sanitizeFingerprint(safeGet(rawObs, "fingerprint")),
+      toolSignature: sig || undefined,
+      mutations: finiteCount(safeGet(rawObs, "mutations"), 1_000_000) ?? 0,
+      failingTests: finiteCount(safeGet(rawObs, "failingTests"), 1_000_000_000),
+      reasoningChars: finiteCount(safeGet(rawObs, "reasoningChars"), 100_000_000) ?? 0,
+    };
+    this.stepsObservedCount += 1;
     const step = obs.step;
 
     if (obs.mutations > 0) this.lastMutationStep = step;
@@ -210,7 +262,7 @@ export class StallTracker {
       reasoningWithoutEdits: this.reasoningWithoutEdits,
       failingTestsNow: this.lastFailing,
       failingTestsBest: this.bestFailing,
-      stepsObserved: this.observations.length,
+      stepsObserved: this.stepsObservedCount,
     };
     const verdict = (trigger: StallTrigger, detail: string, fp?: FailureFingerprint): StallVerdict => ({
       stalled: true,

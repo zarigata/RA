@@ -29,6 +29,26 @@ export interface SideCallUsage {
 }
 
 const MAX_TOKENS = Number.MAX_SAFE_INTEGER;
+// W1-m entry bounds (PROVISIONAL): hostile totals/call shapes degrade
+// honestly instead of throwing into the agent loop or poisoning the
+// budget ledger with NaN/Infinity (which would never breach a cap).
+const MAX_MODEL_CHARS = 512;
+const MAX_CONTEXT_CHARS = 128;
+
+function safeGet(obj: unknown, key: string): unknown {
+  try {
+    return obj !== null && (typeof obj === "object" || typeof obj === "function")
+      ? (obj as Record<string, unknown>)[key]
+      : undefined;
+  } catch { return undefined; }
+}
+function cleanTotal(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.min(value, MAX_TOKENS) : 0;
+}
+function safeSet(obj: object, key: string, value: unknown): void {
+  try { (obj as Record<string, unknown>)[key] = value; } catch { /* frozen sink: append still reported */ }
+}
 
 function cleanTokens(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
@@ -49,17 +69,21 @@ export function appendSideCallUsage(
     contentChars: number;
   },
 ): SideCallUsage | null {
-  if (!totals) return null;
-  const reportedIn = cleanTokens(call.usage?.prompt_tokens);
-  const reportedOut = cleanTokens(call.usage?.completion_tokens);
+  if (!totals || typeof totals !== "object") return null;
+  const usage = safeGet(call, "usage");
+  const reportedIn = cleanTokens(safeGet(usage, "prompt_tokens"));
+  const reportedOut = cleanTokens(safeGet(usage, "completion_tokens"));
   const estimated = reportedIn === null || reportedOut === null;
-  const tokensIn = reportedIn ?? estimateTokensFromChars(Math.max(0, call.promptChars || 0));
-  const tokensOut = reportedOut ?? estimateTokensFromChars(Math.max(0, call.contentChars || 0));
-  const costUsd = estimateCost(call.model, tokensIn, tokensOut);
-  totals.tokensIn = Math.min(totals.tokensIn + tokensIn, MAX_TOKENS);
-  totals.tokensOut = Math.min(totals.tokensOut + tokensOut, MAX_TOKENS);
-  totals.costUsd += Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
-  if (estimated) totals.estimated = true;
+  const chars = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+  const tokensIn = reportedIn ?? estimateTokensFromChars(chars(safeGet(call, "promptChars")));
+  const tokensOut = reportedOut ?? estimateTokensFromChars(chars(safeGet(call, "contentChars")));
+  const rawModel = safeGet(call, "model");
+  const model = typeof rawModel === "string" ? rawModel.slice(0, MAX_MODEL_CHARS) : "";
+  const costUsd = estimateCost(model, tokensIn, tokensOut);
+  safeSet(totals, "tokensIn", Math.min(cleanTotal(safeGet(totals, "tokensIn")) + tokensIn, MAX_TOKENS));
+  safeSet(totals, "tokensOut", Math.min(cleanTotal(safeGet(totals, "tokensOut")) + tokensOut, MAX_TOKENS));
+  safeSet(totals, "costUsd", Math.min(cleanTotal(safeGet(totals, "costUsd")) + (Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0), MAX_TOKENS));
+  if (estimated) safeSet(totals, "estimated", true);
   return { tokensIn, tokensOut, costUsd, estimated };
 }
 
@@ -77,8 +101,9 @@ export function budgetBreachMessage(
   maxBudgetUsd: number | undefined,
   context?: string,
 ): string | null {
-  if (!totals || maxBudgetUsd === undefined || !Number.isFinite(maxBudgetUsd)) return null;
-  if (!(totals.costUsd > maxBudgetUsd)) return null;
-  const where = context ? ` during ${context}` : "";
-  return `budget exceeded${where}: run cost $${totals.costUsd.toFixed(4)} exceeds --max-budget-usd $${maxBudgetUsd} (tokens in ${totals.tokensIn}, out ${totals.tokensOut}). Next: raise the cap, or narrow the task.`;
+  if (!totals || typeof totals !== "object" || typeof maxBudgetUsd !== "number" || !Number.isFinite(maxBudgetUsd) || maxBudgetUsd < 0) return null;
+  const costUsd = cleanTotal(safeGet(totals, "costUsd"));
+  if (!(costUsd > maxBudgetUsd)) return null;
+  const where = typeof context === "string" && context ? ` during ${context.slice(0, MAX_CONTEXT_CHARS)}` : "";
+  return `budget exceeded${where}: run cost $${costUsd.toFixed(4)} exceeds --max-budget-usd $${maxBudgetUsd} (tokens in ${cleanTotal(safeGet(totals, "tokensIn"))}, out ${cleanTotal(safeGet(totals, "tokensOut"))}). Next: raise the cap, or narrow the task.`;
 }

@@ -398,6 +398,7 @@ ra/tests/chat-tool-calls.test.ts
 ra/tests/workflow-tool-calls.test.ts
 ra/tests/slash-moa-tool-calls.test.ts
 ra/tests/side-call-usage.test.ts
+ra/tests/side-call-usage-entry-bounds.test.ts
 ra/tests/chat-rate-limit-headers.test.ts
 ra/tests/websearch-offline.test.ts
 ra/tests/websearch-bounds.test.ts

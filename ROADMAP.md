@@ -7757,6 +7757,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     failure-fingerprint.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m side-call-usage.ts
+    direct entry bounds (2026-12-24 loop
+    1616Z):** pre-fix probe at a26b89f:
+    null call / throwing getters / frozen
+    totals threw into the agent loop;
+    NaN/Infinity/negative totals persisted
+    (NaN cost can never breach a budget
+    cap — invisible spend); negative cap
+    false-breached at $0; 100k-char context
+    verbatim in breach message. Fix
+    (PROVISIONAL): safeGet/safeSet entry,
+    junk totals cleaned to finite capped
+    values, model capped 512 chars, context
+    capped 128, negative/junk cap = no
+    breach claim. Normal output/message
+    byte-identical (probe diff + pin).
+    Proof: +4 tests (registered offline
+    list); scoped 15/0 (2 files); anubis
+    offline list 536 pass / 2 skip / 0
+    fail (52 files); ra offline list 6222
+    pass / 4 fail, 6226 tests, 522 files,
+    713.34s — all 4 contention 5s timeouts
+    (board-intelligence, sessions-v2 x2,
+    checkpoint mark/rewind), solo rerun
+    23/0 (3 files); every test accounted,
+    single-run ra not claimed clean. Brand
+    inventory regen. Log
+    hidden_files/verify-1616/.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    side-call-usage.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

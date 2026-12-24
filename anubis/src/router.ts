@@ -1,7 +1,7 @@
 // src/router.ts — role→model resolution (pure, testable). No model is ever locked.
 
 import { roleDisplayName } from "./ui.ts";
-import { capRenderField, renderArr, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
+import { capRenderField, renderArr, renderOmitted, safeGet, RENDER_ITEMS_MAX } from "./truncate.ts";
 
 export interface AgentConfig {
   model?: string;
@@ -31,19 +31,34 @@ export interface RoleAssignment {
   source: "flag" | "config" | "default";
 }
 
+// W1-m entry bounds (caps PROVISIONAL): role/model ids are short;
+// junk types, hostile getters, inherited prototype entries and
+// overlong ids degrade to the next tier instead of throwing or
+// routing to a non-string / truncated model.
+const ID_MAX = 512;
+const AGENT_ENTRIES_MAX = 8192;
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const validModel = (v: unknown): v is string =>
+  typeof v === "string" && v.length > 0 && v.length <= ID_MAX;
+
 // Priority: flag > config (agent.<role>.model) > global default
 export function resolveRoleModel(
   role: string,
   config: RouterConfig,
   flagModel?: string,
 ): RoleAssignment {
-  if (flagModel) return { role, model: flagModel, source: "flag" };
-  // W1-m: hostile config shape threw (null config) / passed
-  // non-string models through; degrade to empty default.
-  const cfg = config && typeof config === "object" ? config : ({} as RouterConfig);
-  const agentCfg = cfg.agent && typeof cfg.agent === "object" ? cfg.agent[role] : undefined;
-  if (agentCfg && typeof agentCfg.model === "string" && agentCfg.model) return { role, model: agentCfg.model, source: "config" };
-  return { role, model: typeof cfg.model === "string" ? cfg.model : "", source: "default" };
+  const safeRole = typeof role === "string" ? role.slice(0, ID_MAX) : "";
+  if (validModel(flagModel)) return { role: safeRole, model: flagModel, source: "flag" };
+  const agent = safeGet(config, "agent");
+  // Own-property lookup only: "__proto__"/"constructor" roles read
+  // config data when explicitly set, never the prototype chain.
+  const agentCfg = isObj(agent) && safeRole && Object.hasOwn(agent, safeRole)
+    ? safeGet(agent, safeRole) : undefined;
+  const cfgModel = safeGet(agentCfg, "model");
+  if (validModel(cfgModel)) return { role: safeRole, model: cfgModel, source: "config" };
+  const dflt = safeGet(config, "model");
+  return { role: safeRole, model: validModel(dflt) ? dflt : "", source: "default" };
 }
 
 export function resolveAll(
@@ -62,23 +77,44 @@ export function formatAssignments(
   const all = renderArr<RoleAssignment>(assignments);
   const shown = all.slice(0, RENDER_ITEMS_MAX);
   const safeEnv = env && typeof env === "object" ? env : {};
-  const names = shown.map((a) => capRenderField(roleDisplayName(capRenderField(a.role, 128), safeEnv), 128));
+  const names = shown.map((a) => {
+    const role = capRenderField(safeGet(a, "role"), 128);
+    try { return capRenderField(roleDisplayName(role, safeEnv), 128); }
+    catch { return role; } // hostile env getter: plain name, never throw
+  });
   const roleW = Math.max("ROLE".length, ...names.map((n) => n.length)) + 2;
   const header = `${"ROLE".padEnd(roleW)}${"MODEL".padEnd(31)}SOURCE`;
   const sep = "-".repeat(header.length);
   const rows = shown.map((a, i) => {
     const role = names[i]!.padEnd(roleW);
-    const model = capRenderField(a.model).padEnd(30);
-    return `${role}${model}${capRenderField(a.source, 128)}`;
+    const model = capRenderField(safeGet(a, "model")).padEnd(30);
+    return `${role}${model}${capRenderField(safeGet(a, "source"), 128)}`;
   });
   const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "assignments");
   return [header, sep, ...rows, ...(omitted ? [omitted] : [])].join("\n");
 }
 
 export function validateConfig(config: unknown): config is RouterConfig {
-  if (typeof config !== "object" || config === null) return false;
-  const c = config as Record<string, unknown>;
-  if (typeof c.model !== "string") return false;
-  if (typeof c.agent !== "object" || c.agent === null) return false;
+  // A guard must tell unreadable (hostile getter) from absent:
+  // safeGet conflates them, so reads here are try/catch explicit.
+  const read = (o: unknown, k: string): { ok: boolean; v: unknown } => {
+    try { return { ok: true, v: isObj(o) ? o[k] : undefined }; }
+    catch { return { ok: false, v: undefined }; }
+  };
+  if (!isObj(config)) return false;
+  const model = read(config, "model");
+  if (!model.ok || !validModel(model.v)) return false;
+  const agent = read(config, "agent");
+  if (!agent.ok || !isObj(agent.v)) return false;
+  let keys: string[];
+  try { keys = Object.keys(agent.v); } catch { return false; }
+  if (keys.length > AGENT_ENTRIES_MAX) return false;
+  for (const k of keys) {
+    if (k.length > ID_MAX) return false;
+    const entry = read(agent.v, k);
+    if (!entry.ok || !isObj(entry.v)) return false;
+    const m = read(entry.v, "model");
+    if (!m.ok || (m.v !== undefined && !validModel(m.v))) return false;
+  }
   return true;
 }

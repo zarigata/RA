@@ -7050,6 +7050,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (router/validation/lan/setup/intent/
     languages/thinking-budget/tool-call);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m router entry bounds
+    (2026-12-24 loop 0516Z):** next delegate
+    beyond cost; anubis router.ts is the
+    role->model delegate under agent/runner/
+    config/commands, partially bounded yet
+    own entries trusted callers. Pre-fix
+    live at 6eed9b8: junk flagModel (42/
+    object) routed as the model; null/100K
+    role and 100K model ids echoed whole;
+    hostile getters (config.agent/model,
+    agentCfg(.model)) threw; validateConfig
+    threw on getters, passed agent arrays/
+    huge models/junk entries;
+    formatAssignments threw on hostile
+    row/env getters. Fix (caps PROVISIONAL
+    id 512, agent entries 8192): validModel
+    non-empty string <=512 at every tier
+    (junk falls flag->config->default->""),
+    safeGet traversal, own-property agent
+    lookup (explicit __proto__ is data,
+    inherited never resolves), guard reads
+    distinguish unreadable from absent,
+    format safeGet + hostile-env fallback;
+    normal byte-identical. Proof: +6 tests
+    router-entry-bounds registered offline
+    (563 lines), scoped+neighbours 50/0
+    across 5 files, negative control
+    pre-fix 1/5; proof `docs/assets/w1m-
+    router-entry-bounds.txt`; brand
+    inventory regenerated. Full ra offline
+    6,179 pass / 4 fail — 3 timing timeouts
+    (session x2, checkpoint) + 1 brand
+    drift, solo reruns 26/0 across 3 files
+    -> effective 6,183/0; anubis full 515
+    pass / 2 skip / 0 fail, 51 files.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond router
+    (validation/lan/setup/intent/languages/
+    thinking-budget/tool-call);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

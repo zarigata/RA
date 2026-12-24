@@ -1,0 +1,44 @@
+W1-m router entry bounds — measured proof (2026-12-24 loop 0516Z)
+Base HEAD 6eed9b8. Delegate: anubis/src/router.ts (role->model
+resolution under agent/runner/config/commands; partially bounded
+earlier, own entries still trusted callers).
+
+Pre-fix live at 6eed9b8 (probe):
+  resolveRoleModel flag 42 / {toString} routed as the model
+    (source "flag", non-string model downstream)
+  role null echoed null; 100K role echoed whole
+  100K config model and 100K default model passed through whole
+  config.agent / config.model / agentCfg / agentCfg.model hostile
+    getters THREW
+  validateConfig hostile getter THREW; agent:[] true; 100K model
+    true; junk entries ("junk", {model:42}) true
+  formatAssignments hostile row getter THREW; hostile env
+    RA_EGYPTIAN getter THREW
+
+Fix (caps PROVISIONAL id 512 chars, agent entries 8192):
+validModel = non-empty string <=512 at every tier (junk/overlong
+falls through flag->config->default->"" instead of routing to a
+non-string or truncated id); role junk="", capped 512; safeGet
+traversal; own-property agent lookup (explicit "__proto__" config
+is data, inherited constructor/toString never resolve);
+validateConfig explicit try/catch reads (unreadable != absent),
+non-array agent, entry/model shape + caps; formatAssignments
+safeGet row fields + hostile-env fallback to plain role name.
+Normal paths byte-identical (neighbour suites green).
+
+Post-fix probe: junk flag -> config tier; getters drop a tier;
+100K ids rejected to next tier; validate junk false, normal true;
+format hostile row/env renders.
+
+Tests: +6 ra/tests/router-entry-bounds.test.ts registered offline
+(563 lines). Negative control pre-fix 1 pass / 5 fail. Scoped+
+neighbours 50/0 across 5 files (hybrid-live-lane also green in
+first batch 54 pass incl. the then-failing guard assert, fixed).
+Anubis full 515 pass / 2 skip / 0 fail, 51 files.
+Full ra offline 6,179 pass / 4 fail — 3 timing timeouts
+(session x2, checkpoint; solo reruns green) + 1 brand drift
+(regen, solo green; solo batch 26/0 across 3 files) ->
+effective 6,183/0 (6,177 + 6 new).
+Logic-only, no screenshots. Residual: next W1-m delegate beyond
+router (validation/lan/setup/intent/languages/thinking-budget/
+tool-call); CONFIG_FILE_MAX_BYTES director-gated.

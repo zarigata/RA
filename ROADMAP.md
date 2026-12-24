@@ -7969,6 +7969,40 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     589/2skip/0; effective green
     6246 ra tests, single-run clean
     NOT claimed.
+  - [x] **W1-m reasoning-history.ts
+    direct entry bounds (2026-12-24
+    loop 2046Z):** next delegate beyond
+    tier.ts. Pre-fix probe at 3312daa:
+    resolve ran foreign toString /
+    raw-threw on null-prototype value,
+    strip junk raw-threw, 20k unclosed
+    opens quadratic (1.9s; `<think `
+    x20k 4.8s), history null/junk/
+    getter entries raw-threw. Fix
+    (PROVISIONAL): typeof-only refusal
+    naming, junk content fails closed
+    to marker, >64 reasoning opens or
+    >4M markup chars fail closed to
+    marker, markup-free huge + 400K
+    normal pin byte-identical, history
+    junk identity/marker + 10k cap.
+    Proof: +4 tests (registered
+    offline list); scoped 20/0,
+    neighbours 71/0; full sharded
+    offline temp-HOME at 09f2c85
+    (verify-2046): shard-00 4301/2
+    (pack temp-HOME known-env x2),
+    shard-01 1945/2 (brand inventory
+    tracked-count drift, regen; 5s
+    contention timeout), anubis
+    589/2skip/0; all 4 solo-resolved
+    (19/0 + 5/0), effective green
+    6250 ra tests, single-run clean
+    NOT claimed. Logic-only, no
+    screenshots. Residual: next W1-m
+    delegate beyond reasoning-history.ts;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

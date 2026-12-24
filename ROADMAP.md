@@ -6732,6 +6732,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegate entry-bounds surface beyond
     anubis config trust mirror; CONFIG_FILE_
     MAX_BYTES owner call (director-gated).
+  - [x] **W1-m check-failure entry
+    null/hostile bounds (2026-12-24 loop
+    0046Z):** next delegate beyond anubis
+    trust mirror; cannot-check gate, junk
+    fails closed. Pre-fix proven live at
+    9c9fcd2: null opts/env, non-string env
+    value, hostile getters, throwing
+    onAsk/record raw-threw out of the gate;
+    truthy non-true onAsk/onAskAsync
+    GRANTED ask-approved (fail OPEN);
+    junk record lost the proceed label;
+    100k check+detail = 200,051-char label.
+    Fix (caps PROVISIONAL check 512 /
+    detail 2,048): fields read once via
+    safeGet, junk/hostile = stop by name,
+    junk mode/opts never fall through to
+    proceed env/process.env, exact-true
+    approval only, broken record sink
+    falls back to stderr (never silent),
+    named truncation incl. direct
+    CheckUnavailableError; normal labels
+    byte-identical. Proof: +6 tests
+    ra/tests/check-failure-entry-bounds.
+    test.ts registered offline (554 files),
+    scoped+neighbours 69/0 across 5 files,
+    negative control pre-fix 0/1/1 error +
+    live probe; measured proof
+    `docs/assets/w1m-check-failure-entry-
+    bounds.txt`; brand inventory
+    regenerated. Full offline temp-HOME
+    list: 6,641 pass / 2 skip / 4 fail
+    across 557 files (2 pack-inventory env
+    + brand pre-regen + 1 harness timeout,
+    same as prior); settled rerun
+    brand+harness+new+check-failure 41/0,
+    clean green NOT claimed. Logic-only,
+    no screenshots. Residual: next W1-m
+    delegate entry-bounds surface beyond
+    check-failure; CONFIG_FILE_MAX_BYTES
+    owner call (director-gated).
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

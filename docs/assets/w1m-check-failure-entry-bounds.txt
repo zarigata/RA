@@ -1,0 +1,33 @@
+W1-m check-failure entry null/hostile bounds
+2026-12-24 loop 0046Z, negative control at 9c9fcd2 (probe)
+
+Pre-fix proven live (ra/src/check-failure.ts guardCheck/
+guardCheckAsync/checkFailureMode — the cannot-check gate):
+- checkFailureMode(null env), non-string env value, hostile env
+  getter: raw TypeError/Error out of the gate
+- guardCheck null opts, hostile mode getter: raw throw, not the
+  named CheckUnavailableError stop
+- onAsk returning "yes" (truthy non-true) GRANTED ask-approved;
+  same for onAskAsync — fail OPEN, unlike canRunTool exact-true
+- throwing onAsk/onAskAsync/record: raw throw propagated;
+  junk record (42) in proceed mode: TypeError, label lost
+- 100k check + 100k detail: 200,051-char proceed label echoed
+  whole into stderr/audit
+
+Fix (PROVISIONAL caps mirror prior W1-m: check 512, detail
+2,048; unreadable = stop, normal labels byte-identical):
+- env/opts/mode read once via safeGet; junk/hostile/non-string
+  = stop; junk mode never falls through to a proceed env;
+  junk opts never reach process.env
+- only exact-true approval grants; throwing approver stops
+  by name (CheckUnavailableError)
+- broken/junk record sink falls back to stderr — a proceed
+  is never silent
+- check/detail bounded with named truncation, incl. direct
+  CheckUnavailableError construction; junk check = "check"
+
+Proof: +6 tests ra/tests/check-failure-entry-bounds.test.ts
+registered offline; scoped+neighbours 69/0 across 5 files;
+negative control pre-fix 0 pass / 1 fail / 1 error + live
+probe above. Full offline numbers in ROADMAP entry.
+Logic-only, no screenshots.

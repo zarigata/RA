@@ -551,3 +551,4 @@ ra/tests/commands-index-entry-bounds.test.ts
 ra/tests/selfheal-entry-bounds.test.ts
 ra/tests/trust-entry-bounds.test.ts
 ra/tests/anubis-trust-mirror-entry-bounds.test.ts
+ra/tests/check-failure-entry-bounds.test.ts

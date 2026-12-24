@@ -7318,6 +7318,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     multiline verb-split is grammar-
     inherent (agent-side subset gate);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m owed full ra verification
+    (2026-12-24 loop 0816Z):** full ra
+    offline list (517 files) on fb9de4c,
+    sharded under Godot-battery contention
+    (load ~3.4): A-done 74 files
+    1,109 pass / 5 fail, chunkB 258 files
+    3,092/4, remainder 185 files
+    622/3 + 724/0 + 644/5 = 6,191 pass /
+    17 fail / 0 skip, 6,208 tests.
+    16 fails timeout-class (5s), 1 real:
+    brand-inventory drift from tool-call
+    slice's 2 new tracked files — regen
+    `docs/FEVERBUG-BRAND-INVENTORY.md`
+    (4,503 files, 53,424 occurrences).
+    Solo rerun of all 13 affected files:
+    99 pass / 2 fail (brand green);
+    2 timeouts persist solo under load
+    (session listSessions, workflow-runs
+    save) — effective 6,206/2, NOT full
+    green claimed. Residual: re-run those
+    2 files on a quiet box; next delegate
+    languages/thinking-budget not started
+    (verification consumed the clock);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

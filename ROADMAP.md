@@ -7008,6 +7008,48 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Logic-only, no screenshots. Residual:
     next W1-m delegate beyond truncate;
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m cost entry bounds
+    (2026-12-24 loop 0446Z):** next delegate
+    beyond truncate; anubis cost.ts is the
+    money delegate under summary/status/
+    board/bench, partially bounded 12-22 yet
+    own entries trusted callers. Pre-fix
+    live at 14bc7b5: priceFor("__proto__"/
+    "constructor"/"toString") read prototype
+    chain, estimateCost saturated to
+    MAX_SAFE_INTEGER; hostile getters threw
+    in overrides/config/report/session/add/
+    record; Symbol price threw; token
+    estimate NaN/Infinity/negative; frozen
+    ledger threw in addUsage; bare-suffix
+    match O(overrides) (50K: 1.2s/1000
+    lookups); rows/profile unbounded;
+    negative cost rendered $-5. Fix (caps
+    PROVISIONAL entries 8192, key/profile
+    512, rows 16384): null-prototype store
+    + bare index (first-key-wins, O(1)),
+    own-property lookup, safeGet traversal,
+    Number() only number/string prices,
+    defineProperty rows, frozen ledger ->
+    returned copy, negative = unknown;
+    normal byte-identical. Proof: +6 tests
+    cost-entry-bounds registered offline
+    (562 lines), scoped+neighbours 100/0
+    across 8 files, negative control
+    pre-fix 0/6; proof `docs/assets/w1m-
+    cost-entry-bounds.txt`; brand inventory
+    regenerated (--write). Full ra offline
+    6,174 pass / 3 fail — 1 session timing
+    timeout + tmp-leak/brand-inventory
+    slice-caused (fixed, solo reruns green
+    29/0 across 4 files incl. session) ->
+    effective 6,177/0; anubis full 515
+    pass / 2 skip / 0 fail, 51 files.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond cost
+    (router/validation/lan/setup/intent/
+    languages/thinking-budget/tool-call);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

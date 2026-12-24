@@ -559,3 +559,4 @@ ra/tests/check-failure-entry-bounds.test.ts
 ra/tests/glob-match-entry-bounds.test.ts
 ra/tests/redact-entry-bounds.test.ts
 ra/tests/truncate-entry-bounds.test.ts
+ra/tests/cost-entry-bounds.test.ts

@@ -6,7 +6,31 @@ import { readJsonFileBounded } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { BRAND } from "../../ra/src/brand.ts";
-import { capRenderField, renderArr, renderNum, renderOmitted, RENDER_ITEMS_MAX } from "./truncate.ts";
+import { capRenderField, renderArr, renderNum, renderOmitted, safeGet, safeKeys, RENDER_ITEMS_MAX } from "./truncate.ts";
+
+/** Entry bounds (W1-m, 2026-12-24; PROVISIONAL): cost is the
+ *  money delegate under summary/status/board/bench, yet its own
+ *  entries trusted callers — priceFor("__proto__"/"constructor")
+ *  read the prototype chain and estimateCost saturated to
+ *  MAX_SAFE_INTEGER, hostile getters threw in overrides/config/
+ *  report/session/add/record entries, a Symbol price threw in
+ *  priceOverridesFromConfig, estimateTokensFromChars returned
+ *  NaN/Infinity/negative, a frozen ledger threw in addUsage
+ *  (accounting must never crash a run), bare-suffix price match
+ *  was O(overrides) per lookup (50K overrides: 1.2s/1000), and
+ *  report/session rows + profile echoed unbounded. Caps below;
+ *  normal paths byte-identical. */
+const COST_ENTRIES_MAX = 8192;
+const COST_KEY_MAX_CHARS = 512;
+const COST_PROFILE_MAX_CHARS = 512;
+const COST_ROWS_MAX = 16384;
+const safeEntriesCapped = (obj: unknown): Array<[string, unknown]> => {
+  const out: Array<[string, unknown]> = [];
+  for (const k of safeKeys(obj, COST_ENTRIES_MAX)) {
+    try { out.push([k, (obj as Record<string, unknown>)[k]]); } catch { /* absent */ }
+  }
+  return out;
+};
 
 export interface ModelPrice {
   in: number;
@@ -134,28 +158,37 @@ export interface PricingEntry {
   output_per_m?: number;
 }
 
-/** Registered price overrides (keyed `provider/model`); consulted before the static table. */
-let priceOverrides: Record<string, ModelPrice> = {};
+/** Registered price overrides (keyed `provider/model`); consulted
+ *  before the static table. Null-prototype store + bare-suffix
+ *  index: "__proto__" is an ordinary key, never the prototype,
+ *  and bare match is O(1) instead of O(overrides) per lookup. */
+let priceOverrides: Record<string, ModelPrice> = Object.create(null);
+let priceBareIndex = new Map<string, ModelPrice>();
 
 export function setPriceOverrides(map: Record<string, ModelPrice>): void {
   // Normalize at registration: a hostile map (null, string/NaN/
   // Infinity/negative prices) previously threw in priceFor or
   // produced NaN/Infinity costs (JSON null in cost --json).
-  const out: Record<string, ModelPrice> = {};
-  if (map && typeof map === "object" && !Array.isArray(map)) {
-    for (const [key, v] of Object.entries(map)) {
-      if (!key || !v || typeof v !== "object") continue;
-      const i = (v as ModelPrice).in, o = (v as ModelPrice).out;
-      if (typeof i === "number" && Number.isFinite(i) && i >= 0 &&
-          typeof o === "number" && Number.isFinite(o) && o >= 0) out[key] = { in: i, out: o };
+  const out: Record<string, ModelPrice> = Object.create(null);
+  const bare = new Map<string, ModelPrice>();
+  for (const [key, v] of safeEntriesCapped(map)) {
+    if (!key || key.length > COST_KEY_MAX_CHARS || !v || typeof v !== "object") continue;
+    const i = safeGet(v, "in"), o = safeGet(v, "out");
+    if (typeof i === "number" && Number.isFinite(i) && i >= 0 &&
+        typeof o === "number" && Number.isFinite(o) && o >= 0) {
+      out[key] = { in: i, out: o };
+      const b = key.slice(key.lastIndexOf("/") + 1);
+      if (b && !bare.has(b)) bare.set(b, out[key]!); // first key wins, as before
     }
   }
   priceOverrides = out;
+  priceBareIndex = bare;
 }
 
 /** Test hygiene: drop registered overrides. */
 export function clearPriceOverrides(): void {
-  priceOverrides = {};
+  priceOverrides = Object.create(null);
+  priceBareIndex = new Map();
 }
 
 /**
@@ -173,46 +206,54 @@ export function priceOverridesFromConfig(config: {
 }): Record<string, ModelPrice> {
   const out: Record<string, ModelPrice> = {};
   if (!config || typeof config !== "object" || Array.isArray(config)) return out;
+  let count = 0;
   const add = (key: string, i: unknown, o: unknown) => {
-    const inPerM = Number(i);
-    const outPerM = Number(o);
+    if (!key || key.length > COST_KEY_MAX_CHARS) return;
+    if (count >= COST_ENTRIES_MAX && !Object.hasOwn(out, key)) return;
+    // Number() only on number/string: Symbol/BigInt/hostile
+    // valueOf previously threw raw out of config parsing.
+    const num = (v: unknown): number =>
+      typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+    const inPerM = num(i);
+    const outPerM = num(o);
     if (Number.isFinite(inPerM) && inPerM >= 0 && Number.isFinite(outPerM) && outPerM >= 0 && (inPerM > 0 || outPerM > 0)) {
-      out[key] = { in: inPerM, out: outPerM };
+      // defineProperty: a "__proto__" pricing key is data, not a prototype set.
+      if (!Object.hasOwn(out, key)) count++;
+      Object.defineProperty(out, key, { value: { in: inPerM, out: outPerM }, enumerable: true, writable: true, configurable: true });
     }
   };
-  const providers = (config.provider && typeof config.provider === "object" && !Array.isArray(config.provider)
-    ? config.provider : {}) as Record<string, {
-    options?: { pricing?: PricingEntry };
-    models?: Record<string, { cost?: { input?: number; output?: number } }>;
-  }>;
-  for (const [name, def] of Object.entries(providers)) {
+  for (const [name, def] of safeEntriesCapped(safeGet(config, "provider"))) {
     if (!def || typeof def !== "object") continue;
-    const perProvider = def.options?.pricing;
-    const models = def.models && typeof def.models === "object" && !Array.isArray(def.models) ? def.models : {};
-    for (const [id, model] of Object.entries(models)) {
-      if (perProvider) add(`${name}/${id}`, perProvider.input_per_m, perProvider.output_per_m);
-      if (model?.cost) add(`${name}/${id}`, model.cost.input, model.cost.output);
+    const options = safeGet(def, "options");
+    const perProvider = options && typeof options === "object" ? safeGet(options, "pricing") : undefined;
+    const ppIn = perProvider && typeof perProvider === "object" ? safeGet(perProvider, "input_per_m") : undefined;
+    const ppOut = perProvider && typeof perProvider === "object" ? safeGet(perProvider, "output_per_m") : undefined;
+    for (const [id, model] of safeEntriesCapped(safeGet(def, "models"))) {
+      if (perProvider) add(`${name}/${id}`, ppIn, ppOut);
+      const cost = model && typeof model === "object" ? safeGet(model, "cost") : undefined;
+      if (cost && typeof cost === "object") add(`${name}/${id}`, safeGet(cost, "input"), safeGet(cost, "output"));
     }
   }
-  const pricing = config.pricing && typeof config.pricing === "object" && !Array.isArray(config.pricing) ? config.pricing : {};
-  for (const [key, p] of Object.entries(pricing)) add(key, p?.input_per_m, p?.output_per_m);
+  for (const [key, p] of safeEntriesCapped(safeGet(config, "pricing"))) {
+    if (p && typeof p === "object") add(key, safeGet(p, "input_per_m"), safeGet(p, "output_per_m"));
+    else add(key, undefined, undefined);
+  }
   return out;
 }
 
 export function priceFor(model: string): ModelPrice {
   if (typeof model !== "string" || !model) return { in: 0, out: 0 };
   if (isFree(model)) return { in: 0, out: 0 };
-  if (priceOverrides[model]) return priceOverrides[model]!;
-  const table = PRICE_TABLE[model];
-  if (table) return table;
+  // Own-property only: "__proto__"/"constructor"/"toString" are
+  // unpriced models, never prototype-chain reads (pre-fix they
+  // saturated estimateCost to MAX_SAFE_INTEGER).
+  if (Object.hasOwn(priceOverrides, model)) return priceOverrides[model]!;
+  if (Object.hasOwn(PRICE_TABLE, model)) return PRICE_TABLE[model]!;
   // ponytail: bare-suffix match so tagged usage rows (e.g. ollama-cloud/<id>,
   // recorded when a custom provider reports a bare model id) still find their
   // provider/<id> override; first key wins — two providers sharing a bare id collide.
-  const bare = model.split("/").pop()!;
-  for (const key of Object.keys(priceOverrides)) {
-    if (key === bare || key.endsWith(`/${bare}`)) return priceOverrides[key]!;
-  }
-  return { in: 0, out: 0 };
+  const bare = model.slice(model.lastIndexOf("/") + 1);
+  return priceBareIndex.get(bare) ?? { in: 0, out: 0 };
 }
 
 export function estimateCost(model: string, inputTokens: number, outputTokens: number): number {
@@ -238,7 +279,7 @@ export function isSubscriptionCovered(model: string): boolean {
 /** Format a model's cost, annotating subscription-covered usage. */
 export function formatCost(model: string, cost: number): string {
   if (isSubscriptionCovered(model)) return "subscription";
-  return typeof cost === "number" && Number.isFinite(cost) ? `$${cost.toFixed(6)}` : "cost unknown";
+  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? `$${cost.toFixed(6)}` : "cost unknown";
 }
 
 export interface UsageEntry {
@@ -261,24 +302,29 @@ export function buildReport(usage: Record<string, UsageEntry>): CostReport[] {
   // W1-m warm/status delegates (2026-12-22): hostile ledger shapes
   // (null usage/entry, string/NaN counters) threw or passed whole
   // into status/cost renders + --json. Normalize like loadUsageJson;
-  // normal ledgers byte-identical.
-  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return [];
-  return Object.entries(usage).map(([model, raw]) => {
-    const u = (raw && typeof raw === "object" ? raw : {}) as Partial<UsageEntry>;
-    const inputTokens = finiteNonNeg(u.inputTokens);
-    const outputTokens = finiteNonNeg(u.outputTokens);
+  // normal ledgers byte-identical. Entry bounds 2026-12-24:
+  // hostile getters drop their row fields, rows/profile capped.
+  return safeEntriesCapped(usage).map(([model, raw]) => {
+    const u = normalizeUsageEntry(model, raw);
     return {
       model,
-      inputTokens,
-      outputTokens,
-      cost: estimateCost(model, inputTokens, outputTokens),
-      ...(typeof u.profile === "string" && u.profile ? { profile: u.profile } : {}),
+      inputTokens: u.inputTokens,
+      outputTokens: u.outputTokens,
+      cost: estimateCost(model, u.inputTokens, u.outputTokens),
+      ...(u.profile ? { profile: u.profile } : {}),
     };
   });
 }
 
 export function formatReport(reports: CostReport[], now: number = Date.now()): string {
-  const all = renderArr<CostReport>(reports);
+  // Rows normalized through safeGet: a hostile row getter drops
+  // to absent fields instead of throwing out of the render.
+  const all = renderArr<CostReport>(reports).map((r) => ({
+    model: typeof safeGet(r, "model") === "string" ? (safeGet(r, "model") as string) : "",
+    inputTokens: renderNum(safeGet(r, "inputTokens")),
+    outputTokens: renderNum(safeGet(r, "outputTokens")),
+    cost: safeGet(r, "cost") as number,
+  }));
   if (all.length === 0) return "No usage recorded.";
   const lines = all.slice(0, RENDER_ITEMS_MAX).map(
     (r) =>
@@ -287,9 +333,9 @@ export function formatReport(reports: CostReport[], now: number = Date.now()): s
   const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "models");
   if (omitted) lines.push(omitted);
   const billable = all.filter((r) => !isSubscriptionCovered(r.model));
-  // A non-finite row cost or an overflowing sum must read unknown,
-  // never $Infinity or a silent 0 undercount (W1-m 2026-12-22).
-  const totalKnown = billable.every((r) => typeof r.cost === "number" && Number.isFinite(r.cost));
+  // A non-finite/negative row cost or an overflowing sum must read
+  // unknown, never $Infinity/$-x or a silent 0 undercount.
+  const totalKnown = billable.every((r) => typeof r.cost === "number" && Number.isFinite(r.cost) && r.cost >= 0);
   const total = billable.reduce((s, r) => s + renderNum(r.cost), 0);
   const subCount = all.length - billable.length;
   lines.push(`TOTAL: ${totalKnown && Number.isFinite(total) ? `$${total.toFixed(6)}` : "cost unknown"}${subCount ? ` (+${subCount} subscription-covered model${subCount > 1 ? "s" : ""})` : ""}`);
@@ -312,9 +358,15 @@ export function usagePath(): string {
  * old or the new JSON.
  */
 export function writeJsonAtomic(path: string, data: unknown): void {
+  // Explicit-save API: failures still throw (callers rely on the
+  // signal), but junk path/unserializable data fail by name
+  // before any filesystem touch.
+  if (typeof path !== "string" || !path) throw new TypeError("writeJsonAtomic: path must be a non-empty string");
+  const text = JSON.stringify(data, null, 2);
+  if (text === undefined) throw new TypeError("writeJsonAtomic: data is not JSON-serializable");
   mkdirSync(join(path, ".."), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+  writeFileSync(tmp, text, "utf-8");
   renameSync(tmp, path);
 }
 
@@ -352,12 +404,12 @@ export function addTokenCounts(a: number, b: number): number {
 
 /** Normalize one usage entry; wrong-typed counters become 0, never NaN/string-concat. */
 function normalizeUsageEntry(model: string, raw: unknown): UsageEntry {
-  const e = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const profile = safeGet(raw, "profile");
   return {
     model,
-    inputTokens: finiteNonNeg(e.inputTokens),
-    outputTokens: finiteNonNeg(e.outputTokens),
-    ...(typeof e.profile === "string" ? { profile: e.profile } : {}),
+    inputTokens: finiteNonNeg(safeGet(raw, "inputTokens")),
+    outputTokens: finiteNonNeg(safeGet(raw, "outputTokens")),
+    ...(typeof profile === "string" ? { profile: profile.slice(0, COST_PROFILE_MAX_CHARS) } : {}),
   };
 }
 
@@ -367,6 +419,7 @@ function normalizeUsageEntry(model: string, raw: unknown): UsageEntry {
 export const USAGE_LEDGER_MAX_BYTES = 16 * 1024 * 1024;
 
 export function loadUsageJson(path: string): Record<string, UsageEntry> {
+  if (typeof path !== "string" || !path) return {};
   const bounded = readJsonFileBounded(path, USAGE_LEDGER_MAX_BYTES);
   if (!bounded.ok) {
     if (bounded.reason === "missing") return {};
@@ -378,8 +431,8 @@ export function loadUsageJson(path: string): Record<string, UsageEntry> {
       return backupCorrupt(path, `top-level ${Array.isArray(parsed) ? "array" : typeof parsed}`);
     }
     const out: Record<string, UsageEntry> = {};
-    for (const [model, entry] of Object.entries(parsed as Record<string, unknown>)) {
-      out[model] = normalizeUsageEntry(model, entry);
+    for (const [model, entry] of safeEntriesCapped(parsed)) {
+      Object.defineProperty(out, model, { value: normalizeUsageEntry(model, entry), enumerable: true, writable: true, configurable: true });
     }
     return out;
   } catch (e) {
@@ -407,8 +460,9 @@ function saveLedgerBestEffort(path: string, data: unknown, label: string): void 
     writeJsonAtomic(path, data);
   } catch (e) {
     if (!saveWarned.has(path)) {
+      if (saveWarned.size >= 128) saveWarned.clear();
       saveWarned.add(path);
-      console.warn(`${BRAND.proseName} ${label}: cannot write ${path} (${e instanceof Error ? e.message : String(e)}) — accounting continues in-memory; fix permissions to persist.`);
+      console.warn(`${BRAND.proseName} ${label}: cannot write ${capRenderField(path)} (${capRenderField(e instanceof Error ? e.message : String(e))}) — accounting continues in-memory; fix permissions to persist.`);
     }
   }
 }
@@ -435,10 +489,9 @@ export interface SessionUsage {
  */
 export function sessionUsage(data: Record<string, Record<string, UsageEntry>> = loadSessionUsage()): SessionUsage[] {
   const out: SessionUsage[] = [];
-  if (!data || typeof data !== "object") return out;
-  for (const [session, perModel] of Object.entries(data)) {
-    if (!perModel || typeof perModel !== "object" || Array.isArray(perModel)) continue;
-    for (const [model, raw] of Object.entries(perModel)) {
+  for (const [session, perModel] of safeEntriesCapped(data)) {
+    for (const [model, raw] of safeEntriesCapped(perModel)) {
+      if (out.length >= COST_ROWS_MAX) return out;
       const u = normalizeUsageEntry(model, raw);
       out.push({
         session,
@@ -454,14 +507,20 @@ export function sessionUsage(data: Record<string, Record<string, UsageEntry>> = 
 
 /** Format a per-session/per-model cost dashboard. */
 export function formatSessionUsage(rows: SessionUsage[], now: number = Date.now()): string {
-  const all = renderArr<SessionUsage>(rows);
+  const all = renderArr<SessionUsage>(rows).map((r) => ({
+    session: typeof safeGet(r, "session") === "string" ? (safeGet(r, "session") as string) : "",
+    model: typeof safeGet(r, "model") === "string" ? (safeGet(r, "model") as string) : "",
+    inputTokens: renderNum(safeGet(r, "inputTokens")),
+    outputTokens: renderNum(safeGet(r, "outputTokens")),
+    cost: safeGet(r, "cost") as number,
+  }));
   if (!all.length) return "No usage recorded.";
   const lines = all.slice(0, RENDER_ITEMS_MAX).map(
-    (r) => `${capRenderField(r.session)} · ${capRenderField(r.model)}: ${renderNum(r.inputTokens)} in / ${renderNum(r.outputTokens)} out — ${typeof r.cost === "number" && Number.isFinite(r.cost) ? `$${r.cost.toFixed(6)}` : "cost unknown"}`,
+    (r) => `${capRenderField(r.session)} · ${capRenderField(r.model)}: ${renderNum(r.inputTokens)} in / ${renderNum(r.outputTokens)} out — ${typeof r.cost === "number" && Number.isFinite(r.cost) && r.cost >= 0 ? `$${r.cost.toFixed(6)}` : "cost unknown"}`,
   );
   const omitted = renderOmitted(all.length, RENDER_ITEMS_MAX, "rows");
   if (omitted) lines.push(omitted);
-  const totalKnown = all.every((r) => typeof r.cost === "number" && Number.isFinite(r.cost));
+  const totalKnown = all.every((r) => typeof r.cost === "number" && Number.isFinite(r.cost) && r.cost >= 0);
   const total = all.reduce((s, r) => s + renderNum(r.cost), 0);
   lines.push(`TOTAL: ${totalKnown && Number.isFinite(total) ? `$${total.toFixed(6)}` : "cost unknown"}`);
   lines.push(`Costs are ${priceTableFreshness(now).label}; your provider bill is the source of truth.`);
@@ -470,7 +529,7 @@ export function formatSessionUsage(rows: SessionUsage[], now: number = Date.now(
 
 /** Tag bare model id with provider for free/paid classification */
 export function tagModel(model: string, cloud: boolean): string {
-  if (typeof model !== "string" || !model) return "";
+  if (typeof model !== "string" || !model || model.length > COST_KEY_MAX_CHARS) return "";
   if (model.includes("/")) return model;
   return cloud ? `ollama-cloud/${model}` : `ollama-lan/${model}`;
 }
@@ -483,19 +542,34 @@ export function addUsage(
   profile?: string,
 ): Record<string, UsageEntry> {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) usage = {};
-  if (typeof model !== "string" || !model) return usage;
-  const cur = normalizeUsageEntry(model, usage[model]);
+  if (typeof model !== "string" || !model || model.length > COST_KEY_MAX_CHARS) return usage;
+  const cur = normalizeUsageEntry(model, safeGet(usage, model));
   cur.inputTokens = addTokenCounts(cur.inputTokens, inputTokens);
   cur.outputTokens = addTokenCounts(cur.outputTokens, outputTokens);
-  if (typeof profile === "string" && profile) cur.profile = profile;
-  usage[model] = cur;
+  if (typeof profile === "string" && profile) cur.profile = profile.slice(0, COST_PROFILE_MAX_CHARS);
+  try {
+    // defineProperty: "__proto__" model is a ledger row, not a
+    // prototype set; a frozen/hostile ledger degrades to the
+    // returned copy — accounting never crashes a run.
+    Object.defineProperty(usage, model, { value: cur, enumerable: true, writable: true, configurable: true });
+  } catch {
+    const copy: Record<string, UsageEntry> = {};
+    for (const [k, v] of safeEntriesCapped(usage)) {
+      Object.defineProperty(copy, k, { value: v, enumerable: true, writable: true, configurable: true });
+    }
+    Object.defineProperty(copy, model, { value: cur, enumerable: true, writable: true, configurable: true });
+    saveUsage(copy);
+    return copy;
+  }
   saveUsage(usage);
   return usage;
 }
 
 /** ~4 chars/token heuristic when a provider omits usage (shared with the context ledger). */
 export function estimateTokensFromChars(chars: number): number {
-  return Math.ceil(chars / 4);
+  // Junk/NaN/Infinity/negative read as 0, never NaN/Infinity/
+  // negative token counts into the ledgers.
+  return Math.min(Math.ceil(finiteNonNeg(chars) / 4), Number.MAX_SAFE_INTEGER);
 }
 
 export function recordChatUsage(
@@ -509,15 +583,14 @@ export function recordChatUsage(
 ): void {
   const tagged = tagModel(model, cloud);
   if (!tagged) return;
-  const u = usage && typeof usage === "object" ? usage : null;
-  let inn = sanitiseTokenCount(u?.prompt_tokens);
-  let out = sanitiseTokenCount(u?.completion_tokens);
+  let inn = sanitiseTokenCount(safeGet(usage, "prompt_tokens"));
+  let out = sanitiseTokenCount(safeGet(usage, "completion_tokens"));
   if (!inn && !out && approxChars && typeof approxChars === "object") {
-    inn = sanitiseTokenCount(estimateTokensFromChars(finiteNonNeg(approxChars.in)));
-    out = sanitiseTokenCount(estimateTokensFromChars(finiteNonNeg(approxChars.out)));
+    inn = sanitiseTokenCount(estimateTokensFromChars(finiteNonNeg(safeGet(approxChars, "in"))));
+    out = sanitiseTokenCount(estimateTokensFromChars(finiteNonNeg(safeGet(approxChars, "out"))));
   }
   if (inn || out) addUsage(tagged, inn, out, loadUsage(), profileId);
-  if (typeof session === "string" && session && (inn || out)) recordSessionUsage(session, tagged, inn, out);
+  if (typeof session === "string" && session && session.length <= COST_KEY_MAX_CHARS && (inn || out)) recordSessionUsage(session, tagged, inn, out);
 }
 
 const SESSION_USAGE_PATH = () => join(homedir(), ".ra", "session-usage.json");
@@ -537,13 +610,17 @@ export function loadSessionUsage(): Record<string, Record<string, UsageEntry>> {
       return {};
     }
     const out: Record<string, Record<string, UsageEntry>> = {};
-    for (const [session, perModel] of Object.entries(parsed as Record<string, unknown>)) {
+    let total = 0;
+    for (const [session, perModel] of safeEntriesCapped(parsed)) {
       if (!perModel || typeof perModel !== "object" || Array.isArray(perModel)) continue;
       const rows: Record<string, UsageEntry> = {};
-      for (const [model, entry] of Object.entries(perModel as Record<string, unknown>)) {
-        rows[model] = normalizeUsageEntry(model, entry);
+      for (const [model, entry] of safeEntriesCapped(perModel)) {
+        if (total >= COST_ROWS_MAX) break;
+        total++;
+        Object.defineProperty(rows, model, { value: normalizeUsageEntry(model, entry), enumerable: true, writable: true, configurable: true });
       }
-      out[session] = rows;
+      Object.defineProperty(out, session, { value: rows, enumerable: true, writable: true, configurable: true });
+      if (total >= COST_ROWS_MAX) break;
     }
     return out;
   } catch (e) {
@@ -558,11 +635,11 @@ export function saveSessionUsage(data: Record<string, Record<string, UsageEntry>
 
 function recordSessionUsage(session: string, model: string, inputTokens: number, outputTokens: number): void {
   const data = loadSessionUsage();
-  const perModel = data[session] ?? {};
-  const cur = perModel[model] ?? { model, inputTokens: 0, outputTokens: 0 };
+  const perModel = (Object.hasOwn(data, session) ? data[session] : undefined) ?? {};
+  const cur = normalizeUsageEntry(model, Object.hasOwn(perModel, model) ? perModel[model] : undefined);
   cur.inputTokens = addTokenCounts(cur.inputTokens, inputTokens);
   cur.outputTokens = addTokenCounts(cur.outputTokens, outputTokens);
-  perModel[model] = cur;
-  data[session] = perModel;
+  Object.defineProperty(perModel, model, { value: cur, enumerable: true, writable: true, configurable: true });
+  Object.defineProperty(data, session, { value: perModel, enumerable: true, writable: true, configurable: true });
   saveSessionUsage(data);
 }

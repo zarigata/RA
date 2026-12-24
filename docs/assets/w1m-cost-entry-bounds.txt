@@ -1,0 +1,48 @@
+W1-m cost entry bounds — measured proof (2026-12-24 loop 0446Z)
+Base HEAD 14bc7b5. Delegate: anubis/src/cost.ts (money accounting
+under summary/status/board/bench; partially bounded 2026-12-22,
+own entries still trusted callers).
+
+Pre-fix live at 14bc7b5 (probe, RA_USAGE_PATH isolated):
+  priceFor("__proto__") => {} (prototype chain)
+  estimateCost("__proto__"/"constructor"/"toString",1e6,1e6)
+    => 9007199254740991 (MAX_SAFE_INTEGER, fail-open money)
+  setPriceOverrides hostile in-getter THREW
+  setPriceOverrides {"__proto__":{999,999}} set the store prototype
+  priceOverridesFromConfig provider-getter THREW; Symbol price
+    THREW TypeError; 1e308 price accepted whole
+  buildReport inputTokens-getter THREW; 100K-char profile echoed
+  formatReport model-getter THREW; formatCost(-5) => "$-5.000000"
+  estimateTokensFromChars NaN/Infinity/-100 => NaN/Infinity/-25
+  sessionUsage getter THREW; addUsage frozen ledger THREW
+  recordChatUsage prompt_tokens-getter THREW
+  writeJsonAtomic junk path/circular raw TypeError (unnamed)
+  loadUsageJson(null) warned "null was corrupt"
+  bare-match: 50K overrides, 1000 miss lookups = 1202ms
+  buildReport 100K rows materialised whole
+
+Fix (caps PROVISIONAL: entries 8192, key/profile 512 chars,
+rows 16384): null-prototype override store + bare-suffix index
+(first-key-wins preserved, O(1) lookup), own-property price
+lookup, safeGet/safeEntries traversal everywhere, Number()
+only on number/string prices (string-numeric config kept),
+defineProperty ledger/config rows ("__proto__" is data),
+frozen ledger degrades to returned copy, negative cost reads
+unknown, token estimate junk=0, junk load path = {}, explicit-
+save writeJsonAtomic still throws but by name before fs touch.
+Normal paths byte-identical (neighbour suites green).
+
+Post-fix probe: proto names {0,0}/cost 0; getters drop fields;
+Symbol price {}; profile 512; frozen addUsage returns copy;
+bare-match 1ms/1000; buildReport capped 8192.
+
+Tests: +6 ra/tests/cost-entry-bounds.test.ts registered offline
+(562 lines). Negative control pre-fix 0/6. Scoped+neighbours
+100/0 across 8 files (cost-entry, cli-summary-timings-cost,
+price-table-freshness, truncate-entry, anubis cost, pricing-
+permutations, store-bounded, store-corruption-w2).
+Brand inventory regenerated (--write).
+Full ra offline 6174 pass / 3 fail (1 session timing timeout;
+tmp-leak + brand-inventory slice-caused, fixed, solo 29/0
+across 4 files) -> effective 6177/0. Anubis full 515/2skip/0.
+Logic-only slice, no screenshots.

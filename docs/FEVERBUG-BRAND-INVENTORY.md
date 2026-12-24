@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4508 tracked text files (plus filename matches);
-53440 total RA / Relic / Anubis / Egyptian occurrences.
+53444 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -21,7 +21,7 @@ single count.
 |---|---:|
 | brand-label | 9509 |
 | internal-id | 7602 |
-| historical | 36293 |
+| historical | 36297 |
 | gated | 36 |
 
 - **brand-label** — display copy safe to restyle in P12.5 (README/docs
@@ -41,7 +41,7 @@ single count.
 
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
-| readme-docs-wiki | 845 | 717 | 528 | 10 | 2100 |
+| readme-docs-wiki | 845 | 717 | 531 | 10 | 2103 |
 | cli-help-version-startup | 768 | 421 | 0 | 4 | 1193 |
 | prompts-agents | 38 | 20 | 0 | 0 | 58 |
 | board-browser | 102 | 104 | 0 | 0 | 206 |
@@ -49,7 +49,7 @@ single count.
 | theme | 8 | 16 | 0 | 0 | 24 |
 | install-update-release | 119 | 186 | 0 | 1 | 306 |
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
-| social-release-assets | 2473 | 2637 | 378 | 0 | 5488 |
+| social-release-assets | 2473 | 2637 | 379 | 0 | 5489 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
 | tests | 3711 | 1756 | 0 | 11 | 5478 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
@@ -66,13 +66,13 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34592 |
+| ra | 34595 |
 | anubis | 4902 |
 | legacyPath | 4492 |
 | raEnv | 4191 |
 | egyptian | 3138 |
 | anubisEnv | 1341 |
-| filename | 509 |
+| filename | 510 |
 | relicAgent | 145 |
 | relic | 130 |
 

@@ -7512,7 +7512,13 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     gemini/helium claim no checkpoint, migration
     sampling-param drops in notes. Proof:
     harness-matrix+legion scoped 54/0; anubis full
-    534/5skip/0 (54 files). GPT-Ada still
+    534/5skip/0 (54 files); full ra 6189/5
+    (6194 tests, 517 files, 601.5s) — 3 contention
+    timeouts solo-resolved, 2 count/inventory pins
+    fixed, solo 51/0 + brand 12/0, every test
+    accounted, single-run not claimed clean.
+    Capture docs/assets/ra-board-daily-2026-12-24.png
+    (logic-only day, Board unchanged). GPT-Ada still
     invite-only — no profile until public
     access/price.
   - [ ] **Matrix-refresh 2026-12-24 (meta-watch):**

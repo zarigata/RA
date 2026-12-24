@@ -184,4 +184,45 @@ describe("teams/board entry bounds", () => {
       expect(b.board.status).toBe("completed");
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
+
+  test("cyclic/hostile flush refuses fast, file untouched; normal format unchanged", () => {
+    const d = dir();
+    try {
+      const b = new TeamBoard("crew", d);
+      b.addCard("x", "t");
+      const p = join(b.dir, "board.json");
+      const before = readFileSync(p, "utf8");
+      // Normal boards keep the exact 2-space pretty format.
+      expect(before).toBe(JSON.stringify(JSON.parse(before), null, 2));
+      expect(before).toContain('\n  "name": "crew"');
+      // Cyclic external mutation: indented stringify stalls seconds in
+      // Bun before throwing; flush must refuse in well under that.
+      (b.board as Record<string, unknown>).self = b.board;
+      const t0 = performance.now();
+      expect(() => b.finish("completed")).toThrow(/serialis/);
+      expect(performance.now() - t0).toBeLessThan(2_000);
+      expect(readFileSync(p, "utf8")).toBe(before);
+      delete (b.board as Record<string, unknown>).self;
+      // Hostile toJSON that turns cyclic on a second call must not stall
+      // or corrupt: it runs once, against the compact pass only.
+      let calls = 0;
+      (b.board as Record<string, unknown>).toJSON = () => {
+        calls++;
+        if (calls > 1) { const o: Record<string, unknown> = {}; o.self = o; return o; }
+        return { name: "crew", mission: "", status: "active", createdAt: "c", updatedAt: "u", cards: [] };
+      };
+      const t1 = performance.now();
+      b.finish("completed");
+      expect(performance.now() - t1).toBeLessThan(2_000);
+      expect(calls).toBe(1);
+      expect(JSON.parse(readFileSync(p, "utf8")).name).toBe("crew");
+      delete (b.board as Record<string, unknown>).toJSON;
+      // toJSON returning undefined refuses by name, file untouched.
+      const mid = readFileSync(p, "utf8");
+      (b.board as Record<string, unknown>).toJSON = () => undefined;
+      expect(() => b.finish("completed")).toThrow(/serialis/);
+      expect(readFileSync(p, "utf8")).toBe(mid);
+      delete (b.board as Record<string, unknown>).toJSON;
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
 });

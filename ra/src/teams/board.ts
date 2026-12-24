@@ -197,7 +197,17 @@ export class TeamBoard {
   private flush(): void {
     this.data.updatedAt = now();
     let body: string;
-    try { body = JSON.stringify(this.data, null, 2); }
+    try {
+      // Compact first, pretty-print the parsed plain copy: Bun's
+      // indented stringify stalls ~6-11 s before throwing on a cyclic
+      // graph (externally mutated board state), while compact throws
+      // in ms. Parsing also means hostile toJSON/getters run exactly
+      // once and cannot turn cyclic on a second pass. Normal boards
+      // serialise byte-identically (key order/number repr preserved).
+      const compact = JSON.stringify(this.data);
+      if (typeof compact !== "string") throw new Error("unserialisable board state");
+      body = JSON.stringify(JSON.parse(compact), null, 2);
+    }
     catch { throw new Error(`team board ${this.dir} could not be serialised (circular or hostile state) — left untouched`); }
     // Never write a board the bounded loader would refuse to read back.
     if (Buffer.byteLength(body) > TEAM_BOARD_MAX_BYTES) {

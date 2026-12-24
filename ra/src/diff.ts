@@ -29,8 +29,10 @@ export const DIFF_MAX_LINE_PRODUCT = 4_000_000;
  * above the cap already refuse/null upstream (checkpoint, board-undo).
  */
 export function diffLines(oldText: string, newText: string): DiffLine[] {
-  const a = oldText.split("\n");
-  const b = newText.split("\n");
+  // Direct-entry bounds (W1-m, PROVISIONAL 2026-12-24): null/foreign
+  // texts raw-threw; junk reads as empty text, foreign code never runs.
+  const a = (typeof oldText === "string" ? oldText : "").split("\n");
+  const b = (typeof newText === "string" ? newText : "").split("\n");
 
   let start = 0;
   const maxStart = Math.min(a.length, b.length);
@@ -96,20 +98,76 @@ export const DIFF_RENDER_LINE_MAX_CHARS = 2_048;
 export const DIFF_RENDER_ROWS_MAX = 1_000;
 const DIFF_RENDER_TRUNCATED_RE = /… \[[^\]]*truncated[^\]]*\]$/;
 function boundDiffLineText(text: string): string {
-  if (typeof text !== "string") text = String(text ?? "");
+  // Only strings + primitive number/boolean (pinned legacy coercion,
+  // no foreign code) render; a foreign text ran its toString.
+  if (typeof text === "number" || typeof text === "boolean") text = String(text);
+  if (typeof text !== "string") text = "";
   if (text.length <= DIFF_RENDER_LINE_MAX_CHARS) return text;
   if (text.length <= DIFF_RENDER_LINE_MAX_CHARS + 128 && DIFF_RENDER_TRUNCATED_RE.test(text)) return text;
   return `${text.slice(0, DIFF_RENDER_LINE_MAX_CHARS)}… [line truncated in diff render: ${text.length} chars exceeds the ${DIFF_RENDER_LINE_MAX_CHARS}-char cap]`;
 }
 
+
+/** Direct-entry bounds (W1-m, PROVISIONAL 2026-12-24): every export
+ *  raw-threw on junk/hostile line containers or entries (null lines,
+ *  null entries, throwing type/text getters, proxy traps), a foreign
+ *  line text ran its toString in the renderers, null/throwing style
+ *  and opts escaped, and NaN context produced an empty hunk. Entries
+ *  are snapshot element-isolated: a hostile entry becomes an empty
+ *  context line (positions/line numbers preserved), a hostile
+ *  container reads empty, junk type reads context, junk text reads
+ *  empty (primitive number/boolean keep pinned legacy coercion).
+ *  Scan cap mirrors render caps' order of magnitude; the declared
+ *  length still names formatDiff omissions. Normal diffs
+ *  byte-identical. */
+export const DIFF_ENTRY_LINES_MAX = 100_000;
+function safeDeclaredLength(value: unknown): number {
+  try {
+    if (!Array.isArray(value)) return 0;
+    const n = value.length;
+    return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch { return 0; }
+}
+function snapshotLines(lines: unknown): { lines: DiffLine[]; declared: number } {
+  const declared = safeDeclaredLength(lines);
+  const count = Math.min(declared, DIFF_ENTRY_LINES_MAX);
+  const out: DiffLine[] = [];
+  for (let i = 0; i < count; i++) {
+    let type: unknown; let text: unknown;
+    try {
+      const entry: unknown = Array.isArray(lines) ? lines[i] : undefined;
+      if (entry !== null && typeof entry === "object") {
+        try { type = (entry as DiffLine).type; } catch { type = undefined; }
+        try { text = (entry as DiffLine).text; } catch { text = undefined; }
+      }
+    } catch { /* hostile container element: empty context line */ }
+    out.push({
+      type: type === "add" || type === "remove" ? type : "context",
+      text: typeof text === "string" ? text
+        : typeof text === "number" || typeof text === "boolean" ? String(text) : "",
+    });
+  }
+  return { lines: out, declared };
+}
+const saneCount = (value: unknown, fallback: number, max: number): number =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.min(max, Math.max(0, Math.floor(value))) : fallback;
+function safeOpt(opts: unknown, key: string): unknown {
+  try {
+    return opts !== null && typeof opts === "object"
+      ? (opts as Record<string, unknown>)[key] : undefined;
+  } catch { return undefined; }
+}
+
 /** Render a diff with +/- prefixes. */
 export function formatDiff(lines: DiffLine[]): string {
-  const shown = lines.slice(0, DIFF_RENDER_ROWS_MAX);
+  const snap = snapshotLines(lines);
+  const shown = snap.lines.slice(0, DIFF_RENDER_ROWS_MAX);
   const out = shown.map((l) => {
     const text = boundDiffLineText(l.text);
     return l.type === "add" ? `+ ${text}` : l.type === "remove" ? `- ${text}` : `  ${text}`;
   });
-  if (lines.length > shown.length) out.push(`Showing ${shown.length} of ${lines.length} diff lines (${lines.length - shown.length} more omitted in diff render: exceeds the ${DIFF_RENDER_ROWS_MAX}-row cap).`);
+  if (snap.declared > shown.length) out.push(`Showing ${shown.length} of ${snap.declared} diff lines (${snap.declared - shown.length} more omitted in diff render: exceeds the ${DIFF_RENDER_ROWS_MAX}-row cap).`);
   return out.join("\n");
 }
 
@@ -127,6 +185,10 @@ export interface DiffHunk {
 }
 
 export function intoHunks(lines: DiffLine[], context = 3): DiffHunk[] {
+  return intoHunksCore(snapshotLines(lines).lines, saneCount(context, 3, DIFF_ENTRY_LINES_MAX));
+}
+
+function intoHunksCore(lines: DiffLine[], context: number): DiffHunk[] {
   const interesting = lines.map((l, i) => (l.type === "context" ? -1 : i)).filter((i) => i >= 0);
   if (!interesting.length) return [];
   const keep = new Set<number>();
@@ -171,16 +233,29 @@ export function intoHunks(lines: DiffLine[], context = 3): DiffHunk[] {
 
 /** ANSI-styled unified diff for the TUI (ra.76 diff viewer). */
 export function renderDiffStyled(lines: DiffLine[], style: DiffStyle, maxLines = 400): string[] {
+  // A null/throwing/non-function style entry falls back to plain text;
+  // a throwing style call or junk result degrades to the plain line.
+  const styler = (key: keyof DiffStyle) => (text: string): string => {
+    try {
+      const fn: unknown = style !== null && typeof style === "object" ? style[key] : undefined;
+      if (typeof fn !== "function") return text;
+      const result: unknown = (fn as (s: string) => unknown)(text);
+      return typeof result === "string" ? result
+        : typeof result === "number" || typeof result === "boolean" ? String(result) : text;
+    } catch { return text; }
+  };
+  const add = styler("add"), remove = styler("remove"), context = styler("context"), hunkStyle = styler("hunk");
+  const cap = saneCount(maxLines, 400, DIFF_ENTRY_LINES_MAX);
   const out: string[] = [];
-  for (const hunk of intoHunks(lines)) {
-    if (out.length >= maxLines) { out.push(style.hunk("… diff truncated")); break; }
-    out.push(style.hunk(hunk.header));
+  for (const hunk of intoHunksCore(snapshotLines(lines).lines, 3)) {
+    if (out.length >= cap) { out.push(hunkStyle("… diff truncated")); break; }
+    out.push(hunkStyle(hunk.header));
     for (const l of hunk.lines) {
-      if (out.length >= maxLines) { out.push(style.hunk("… diff truncated")); break; }
+      if (out.length >= cap) { out.push(hunkStyle("… diff truncated")); break; }
       const text = boundDiffLineText(l.text);
-      if (l.type === "add") out.push(style.add(`+ ${text}`));
-      else if (l.type === "remove") out.push(style.remove(`- ${text}`));
-      else out.push(style.context(`  ${text}`));
+      if (l.type === "add") out.push(add(`+ ${text}`));
+      else if (l.type === "remove") out.push(remove(`- ${text}`));
+      else out.push(context(`  ${text}`));
     }
   }
   return out;
@@ -205,9 +280,11 @@ export interface NumberedDiffOptions {
  * Side-by-side pairs removed/added runs in two columns.
  */
 export function formatDiffWithLines(lines: DiffLine[], opts: NumberedDiffOptions = {}): string {
-  const maxLines = opts.maxLines ?? 400;
-  if (opts.style === "side-by-side") return formatDiffSideBySide(lines, maxLines);
-  const hunks = intoHunks(lines, opts.context ?? 3);
+  const snap = snapshotLines(lines).lines;
+  const maxLines = saneCount(safeOpt(opts, "maxLines"), 400, DIFF_ENTRY_LINES_MAX);
+  if (safeOpt(opts, "style") === "side-by-side") return formatDiffSideBySide(snap, maxLines);
+  const hunks = intoHunksCore(snap, saneCount(safeOpt(opts, "context"), 3, DIFF_ENTRY_LINES_MAX));
+  lines = snap;
   if (!hunks.length) return "(no changes)";
   const out: string[] = [];
   // Line numbers must track the full diff, not the hunk slice: walk
@@ -276,8 +353,9 @@ function formatDiffSideBySide(lines: DiffLine[], maxLines: number): string {
 
 /** Summary counts for chips and board cards. */
 export function diffStats(lines: DiffLine[]): { added: number; removed: number } {
+  const snap = snapshotLines(lines).lines;
   return {
-    added: lines.filter((l) => l.type === "add").length,
-    removed: lines.filter((l) => l.type === "remove").length,
+    added: snap.filter((l) => l.type === "add").length,
+    removed: snap.filter((l) => l.type === "remove").length,
   };
 }

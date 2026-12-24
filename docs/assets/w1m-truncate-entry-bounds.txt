@@ -1,0 +1,27 @@
+W1-m truncate entry bounds — proof (2026-12-24 loop 0416Z)
+Logic-only slice, no visible surface changed, no screenshots.
+
+Pre-fix live at 739eee5 (probe):
+  truncate(null) THROW; truncate(123) THROW
+  truncate(100K, NaN) -> 100,046 chars, "NaN chars elided"
+  truncate(5K, 100, -50, -50) -> 4,997 chars kept
+  truncateJson circular/BigInt/undefined/function/hostile-toJSON THROW
+  capRenderField(5K, Infinity) -> 5,000 chars whole
+  capRenderList(100 items, 100K-char sep) -> 9,900,100 chars
+  capRenderList/renderArr hostile element getter THROW
+  renderOmitted(Infinity) -> "+Infinity more"; huge noun echoed whole
+  safeKeys({a,b,c}, -1) -> ["a","b"]; safeEntries(100K map) -> 100,000
+  safeErrText(100K message) -> 100,000 chars
+
+Fix (caps PROVISIONAL): invalid bounds fall back to documented
+defaults (threshold 20000, head 2000, tail 1000, field 512,
+items 100, keys/entries 4096, sep 64, noun 64, err 8192);
+junk text reads as absent; unserializable JSON named
+"[unserializable value]"; hostile rows drop individually;
+normal paths byte-identical (existing truncate/redact/render
+suites unchanged green).
+
+Proof: +6 tests ra/tests/truncate-entry-bounds.test.ts
+(registered scripts/offline-tests.txt), negative control
+pre-fix 0 pass / 6 fail. Scoped+neighbours 42/0 across 7 files.
+Full numbers in ROADMAP W1-m truncate entry.

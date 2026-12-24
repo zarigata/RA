@@ -6970,6 +6970,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshots. Residual: next W1-m
     delegate beyond redact;
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m truncate entry bounds
+    (2026-12-24 loop 0416Z):** next delegate
+    beyond redact; anubis truncate.ts is the
+    render-bounds delegate under cost/router/
+    validation/lan/ping/setup/tui/which, yet
+    its own entries trusted callers. Pre-fix
+    live at 739eee5: junk text raw-threw; NaN
+    threshold kept 100K whole ("NaN chars
+    elided"); negative head/tail kept ~all;
+    circular/BigInt/undefined/hostile-toJSON
+    threw; Infinity field cap echoed 5K whole;
+    100K-char separator made a 9.9M-char list
+    render; hostile element getters threw;
+    safeEntries materialised 100K entries;
+    safeErrText echoed 100K. Fix (caps
+    PROVISIONAL): invalid bounds fall back to
+    documented defaults (20000/2000/1000/512/
+    100/4096, sep 64, noun 64, err 8192),
+    junk text absent, unserializable JSON
+    named, hostile rows drop individually,
+    safeEntries keys-first capped (callers
+    slice <=4096); normal byte-identical.
+    Proof: +6 tests truncate-entry-bounds
+    registered offline (561 lines), scoped+
+    neighbours 42/0 across 7 files, negative
+    control pre-fix 0/6; proof `docs/assets/
+    w1m-truncate-entry-bounds.txt`; brand
+    inventory regenerated. Full ra offline
+    6,165 pass / 6 fail — 5 timing timeouts
+    (session x2, cli-mcp, checkpoint,
+    workflow-runs; settled solo reruns in
+    claim bank) + 1 brand drift (regen, solo
+    green) -> effective 6,171/0, discharging
+    the 0346 full-suite debt; anubis full
+    515 pass / 2 skip / 0 fail, 51 files.
+    Logic-only, no screenshots. Residual:
+    next W1-m delegate beyond truncate;
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

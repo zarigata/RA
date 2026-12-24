@@ -18,8 +18,34 @@ import { readTextFileTail } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+/** W1-m entry bounds (PROVISIONAL, 2026-12-24): direct entry trusted
+ *  caller shapes — null/getter/numeric opts raw-threw out of
+ *  skillUsagePath/skillUsageCounts (Board/CLI surface), an empty
+ *  home (opts or RA_PLUGIN_HOME="") resolved to a cwd-relative
+ *  `.ra/` store, NAME_RE.test coerced null/undefined to the skill
+ *  names "null"/"undefined", and a 1 MB valid-shaped name / 100k-char
+ *  clock string were persisted whole (counts retained a 500k-char
+ *  key). Unreadable/junk opts read as absent, empty/NUL home falls
+ *  back to the real home, names cap at 128 chars (scaffold/frontmatter
+ *  law is 64), timestamps cap at 64 chars; normal behaviour
+ *  byte-identical. */
+export const SKILL_USAGE_NAME_MAX_CHARS = 128;
+export const SKILL_USAGE_AT_MAX_CHARS = 64;
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const safeGet = (v: unknown, key: string): unknown => {
+  try { return isRecord(v) ? v[key] : undefined; } catch { return undefined; }
+};
+const saneHome = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length > 0 && !v.includes("\0") ? v : undefined;
+
 // ponytail: RA_PLUGIN_HOME seam shared with skills.ts — prod callers never set it.
-const userHome = () => process.env.RA_PLUGIN_HOME ?? homedir();
+const userHome = () => saneHome(process.env.RA_PLUGIN_HOME) ?? homedir();
+const resolveHome = (opts: unknown): string => saneHome(safeGet(opts, "home")) ?? userHome();
+const saneName = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= SKILL_USAGE_NAME_MAX_CHARS && NAME_RE.test(v);
+const saneAt = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= SKILL_USAGE_AT_MAX_CHARS && !Number.isNaN(Date.parse(v));
 
 export type SkillUseSurface = "cli" | "agent" | "slash" | "board";
 
@@ -56,22 +82,29 @@ export const USAGE_ROTATE_BYTES = 8 * 1024 * 1024;
 export const USAGE_READ_MAX_BYTES = 16 * 1024 * 1024;
 
 export function skillUsagePath(opts: SkillUsageOptions = {}): string {
-  return join(opts.home ?? userHome(), ".ra", "skill-usage.jsonl");
+  return join(resolveHome(opts), ".ra", "skill-usage.jsonl");
 }
 
 /** Record one real invocation. Fire-and-forget: never throws. */
 export function recordSkillUse(name: string, surface: SkillUseSurface, opts: SkillUsageOptions = {}): void {
   try {
     if (process.env.RA_NO_TELEMETRY === "1") return;
-    if (!NAME_RE.test(name) || !SURFACES.has(surface)) return;
+    if (!saneName(name) || typeof surface !== "string" || !SURFACES.has(surface)) return;
     const path = skillUsagePath(opts);
-    mkdirSync(join(opts.home ?? userHome(), ".ra"), { recursive: true });
+    mkdirSync(join(resolveHome(opts), ".ra"), { recursive: true });
     try {
       if (existsSync(path) && statSync(path).size > USAGE_ROTATE_BYTES) {
         renameSync(path, `${path}.old`); // one generation kept; counts restart honestly
       }
     } catch { /* rotation failure must not lose the append below */ }
-    const at = (opts.now?.() ?? new Date()).toISOString();
+    const nowFn = safeGet(opts, "now");
+    let at: string;
+    try {
+      const raw = typeof nowFn === "function" ? (nowFn as () => unknown)() : undefined;
+      const iso = isRecord(raw) && typeof raw.toISOString === "function"
+        ? (raw.toISOString as () => unknown).call(raw) : undefined;
+      at = saneAt(iso) ? iso : new Date().toISOString();
+    } catch { at = new Date().toISOString(); }
     appendFileSync(path, `${JSON.stringify({ skill: name, surface, at })}\n`, "utf-8");
   } catch { /* telemetry never breaks a run */ }
 }
@@ -87,9 +120,9 @@ export function skillUsageCounts(opts: SkillUsageOptions = {}): SkillUsageReport
     if (!line.trim()) continue;
     try {
       const row = JSON.parse(line) as { skill?: unknown; surface?: unknown; at?: unknown };
-      if (typeof row.skill !== "string" || !NAME_RE.test(row.skill)) { skippedLines++; continue; }
+      if (!saneName(row.skill)) { skippedLines++; continue; }
       if (typeof row.surface !== "string" || !SURFACES.has(row.surface)) { skippedLines++; continue; }
-      if (typeof row.at !== "string" || Number.isNaN(Date.parse(row.at))) { skippedLines++; continue; }
+      if (!saneAt(row.at)) { skippedLines++; continue; }
       const cur = counts.get(row.skill) ?? { total: 0, lastAt: row.at, bySurface: {} };
       cur.total++;
       if (row.at > cur.lastAt) cur.lastAt = row.at;

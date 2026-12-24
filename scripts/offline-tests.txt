@@ -5,6 +5,7 @@ ra/tests/escalation.test.ts
 ra/tests/stall-stationarity.test.ts
 ra/tests/stall-detector-entry-bounds.test.ts
 ra/tests/stationarity-entry-bounds.test.ts
+ra/tests/skills-usage-entry-bounds.test.ts
 ra/tests/stationarity-ablation.test.ts
 ra/tests/experience.test.ts
 ra/tests/tribunal.test.ts

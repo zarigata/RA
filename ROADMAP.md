@@ -7899,6 +7899,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: next W1-m delegate beyond
     stationarity.ts; CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m skills-usage.ts direct
+    entry bounds (2026-12-24 loop
+    1916Z):** next delegate beyond
+    stationarity.ts. Pre-fix probe at
+    002591e: null/getter/numeric opts
+    raw-threw out of skillUsagePath/
+    skillUsageCounts (Board/CLI), empty
+    home (opts or RA_PLUGIN_HOME="")
+    resolved cwd-relative `.ra/` store,
+    NAME_RE.test coerced null/undefined
+    to skill names "null"/"undefined",
+    1 MB valid-shaped name + 100k-char
+    clock persisted whole (1.1 MB store),
+    counts retained a 500k-char key.
+    Fix (PROVISIONAL): safeGet opts,
+    empty/NUL/non-string home falls back
+    to real home, name cap 128 chars
+    (scaffold law 64), timestamp cap 64,
+    hostile clock falls back to sane now.
+    Normal row byte-identical (pin).
+    Proof: +4 tests (registered offline
+    list); scoped+neighbours 57/1
+    contention timeout, solo rerun
+    24/0; brand inventory regen.
+    Logic-only, no screenshots.
+    Residual: next W1-m delegate beyond
+    skills-usage.ts; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

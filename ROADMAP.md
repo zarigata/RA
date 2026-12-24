@@ -7440,6 +7440,25 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     models-list); CONFIG_FILE_MAX_BYTES
     director-gated; teams-board test near
     5s cap known residual.
+  - [x] **W1-m owed full verification on
+    b7cb312 (2026-12-24 loop 1016Z):**
+    full ra offline 6211 pass / 3 fail /
+    0 skip, 6214 tests, 520 files,
+    704.94s, load 2.87->1.75 contention.
+    Fails: stress-w2 + sessions-v2
+    timeouts solo-resolved 19/0 + 9/0;
+    brand-inventory doc drift real,
+    regenerated, 12/0. Every test
+    accounted green; single-run ra not
+    claimed clean. Proof
+    `docs/assets/w1m-full-verification-
+    b7cb312-2026-12-24.txt`. Residual:
+    next delegate model-id/models-list
+    (scouted: isClaudeModel junk throws,
+    small_model non-string includes
+    throws, hostile getters);
+    CONFIG_FILE_MAX_BYTES director-
+    gated. Logic-only, no screenshots.
   - [ ] **Matrix-refresh 2026-12-23 (meta-watch):**
     dated `gemini-helium` profile (public Dec 18,
     $1.50/$7.50, 1M ctx [vendor via secondary]),

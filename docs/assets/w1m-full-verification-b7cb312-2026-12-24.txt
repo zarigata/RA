@@ -1,0 +1,15 @@
+W1-m owed full verification on b7cb312 (loop 1016Z, 2026-12-24)
+Slice verified: languages/thinking-budget entry bounds (+6 tests, anubis full 530/5skip/0 at 0946Z close).
+Full ra offline list (scripts/offline-tests.txt ra/tests entries, 517 files):
+  6211 pass / 3 fail / 0 skip, 6214 tests across 520 files, 704.94s, exit 1.
+  Load 2.87 at start (other loops contending), 1.75 at end.
+Fails: stress-w2 board narrow-render timeout 14.88s; sessions-v2 fork
+  timeout 27.83s; brand-inventory doc drift (fast, 13.84ms).
+Solo reruns: stress-w2 19/0 (3.17s), sessions-v2 9/0 (5.72s) — timeouts
+  contention-resolved. Brand inventory was real doc drift (counts off by
+  1-2, regen after tick/proof ordering): regenerated
+  docs/FEVERBUG-BRAND-INVENTORY.md, brand-inventory 12/0.
+Every test accounted green at b7cb312 + inventory regen; single-run ra
+  not claimed clean. Runner note: first systemd attempt lacked PATH
+  (mass spawn fails, discarded, not a code defect); rerun with PATH+HOME.
+Logs: hidden_files/verify-1016/ (goal workspace).

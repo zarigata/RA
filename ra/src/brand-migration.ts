@@ -52,15 +52,44 @@ export type MigrationResult =
   | { status: "applied"; markerPath: string }
   | { status: "already-applied"; markerPath: string }
   | { status: "refused-no-opt-in"; markerPath: string }
+  | { status: "refused-invalid-state-dir"; markerPath: string }
+  | { status: "refused-unwritable"; markerPath: string; detail: string }
   | { status: "refused-foreign-marker"; markerPath: string; detail: string };
 
 export type RollbackResult =
   | { status: "rolled-back"; markerPath: string }
   | { status: "nothing-to-roll-back"; markerPath: string }
+  | { status: "refused-invalid-state-dir"; markerPath: string }
+  | { status: "refused-unwritable"; markerPath: string; detail: string }
   | { status: "refused-foreign-marker"; markerPath: string; detail: string };
+
+/** W1-m entry bounds (PROVISIONAL): a state dir is a bounded,
+ * NUL-free, non-empty path string. Anything else is refused before
+ * it can resolve to a cwd-relative marker or raw-throw in join(). */
+const STATE_DIR_MAX_CHARS = 4096;
+const MARKER_VERSION_MAX_CHARS = 128;
+
+function validStateDir(stateDir: unknown): stateDir is string {
+  return (
+    typeof stateDir === "string" &&
+    stateDir.length > 0 &&
+    stateDir.length <= STATE_DIR_MAX_CHARS &&
+    !stateDir.includes("\0")
+  );
+}
 
 function markerPath(stateDir: string): string {
   return join(stateDir, BRAND_MARKER_FILE);
+}
+
+/** Bounded, echo-free failure detail: error code only, never paths. */
+function failureDetail(action: string, err: unknown): string {
+  let code = "error";
+  try {
+    const raw = (err as { code?: unknown } | null)?.code;
+    if (typeof raw === "string" && /^[A-Z0-9_]{1,32}$/.test(raw)) code = raw;
+  } catch { /* hostile error object: generic detail */ }
+  return `marker could not be ${action} (${code})`;
 }
 
 function expectedMarker(): BrandMarker {
@@ -89,7 +118,26 @@ function readMarker(
     return { kind: "foreign", detail: "marker is not an object" };
   }
   const m = parsed as Record<string, unknown>;
-  if (m.brand !== BRAND.displayName || m.command !== BRAND.command || m.optedIn !== true) {
+  // W1-m: "ours" is the exact shape expectedMarker() writes — five
+  // keys, registry identity, bounded printable version. A loose
+  // mimic (extra/secret fields, missing formerly/version, hostile
+  // version) is foreign: never adopted, never deleted by rollback.
+  const keys = Object.keys(m).sort();
+  const exactShape =
+    keys.length === 5 &&
+    keys[0] === "brand" && keys[1] === "command" && keys[2] === "formerly" &&
+    keys[3] === "optedIn" && keys[4] === "version";
+  const versionOk =
+    typeof m.version === "string" &&
+    m.version.length > 0 &&
+    m.version.length <= MARKER_VERSION_MAX_CHARS &&
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control chars is the point
+    !/[\u0000-\u001f\u007f]/.test(m.version);
+  if (
+    !exactShape || !versionOk ||
+    m.brand !== BRAND.displayName || m.command !== BRAND.command ||
+    m.formerly !== BRAND.formerly || m.optedIn !== true
+  ) {
     return { kind: "foreign", detail: "marker was not written by FEVERBUG migration" };
   }
   return { kind: "ours", marker: m as unknown as BrandMarker };
@@ -104,8 +152,17 @@ export function applyBrandMigration(
   stateDir: string,
   opts: { optIn: boolean },
 ): MigrationResult {
+  if (!validStateDir(stateDir)) {
+    return { status: "refused-invalid-state-dir", markerPath: "" };
+  }
   const path = markerPath(stateDir);
-  if (!opts.optIn) return { status: "refused-no-opt-in", markerPath: path };
+  // W1-m: opt-in is exactly boolean true, read once behind getter
+  // isolation. Truthy impostors ("yes", 1, {}) never write.
+  let optIn: unknown;
+  try {
+    optIn = (opts as { optIn?: unknown } | null)?.optIn;
+  } catch { optIn = undefined; }
+  if (optIn !== true) return { status: "refused-no-opt-in", markerPath: path };
   const existing = readMarker(path);
   if (existing.kind === "foreign") {
     return { status: "refused-foreign-marker", markerPath: path, detail: existing.detail };
@@ -115,24 +172,44 @@ export function applyBrandMigration(
     // if the recorded version is older (history is maintained).
     return { status: "already-applied", markerPath: path };
   }
-  // "wx": fail rather than overwrite if something appeared meanwhile.
-  writeFileSync(path, `${JSON.stringify(expectedMarker(), null, 2)}\n`, { flag: "wx" });
+  try {
+    // "wx": fail rather than overwrite if something appeared meanwhile.
+    writeFileSync(path, `${JSON.stringify(expectedMarker(), null, 2)}\n`, { flag: "wx" });
+  } catch (err) {
+    // W1-m: unwritable/missing state dir (or a marker that raced in)
+    // is a result, never a raw throw echoing the path. Re-classify a
+    // raced-in marker so idempotence/foreign rules still hold.
+    const raced = readMarker(path);
+    if (raced.kind === "ours") return { status: "already-applied", markerPath: path };
+    if (raced.kind === "foreign") {
+      return { status: "refused-foreign-marker", markerPath: path, detail: raced.detail };
+    }
+    return { status: "refused-unwritable", markerPath: path, detail: failureDetail("written", err) };
+  }
   return { status: "applied", markerPath: path };
 }
 
 /** Rollback removes only our marker; legacy state is never touched. */
 export function rollbackBrandMigration(stateDir: string): RollbackResult {
+  if (!validStateDir(stateDir)) {
+    return { status: "refused-invalid-state-dir", markerPath: "" };
+  }
   const path = markerPath(stateDir);
   const existing = readMarker(path);
   if (existing.kind === "absent") return { status: "nothing-to-roll-back", markerPath: path };
   if (existing.kind === "foreign") {
     return { status: "refused-foreign-marker", markerPath: path, detail: existing.detail };
   }
-  rmSync(path);
+  try {
+    rmSync(path);
+  } catch (err) {
+    return { status: "refused-unwritable", markerPath: path, detail: failureDetail("removed", err) };
+  }
   return { status: "rolled-back", markerPath: path };
 }
 
 /** True when the user has opted in (our marker present and valid). */
 export function brandOptedIn(stateDir: string): boolean {
+  if (!validStateDir(stateDir)) return false;
   return readMarker(markerPath(stateDir)).kind === "ours";
 }

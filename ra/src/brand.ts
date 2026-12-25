@@ -252,7 +252,12 @@ export const BRAND: BrandRegistry = Object.freeze({
  * callers must treat null as legacy behaviour, never guess FEVERBUG.
  */
 export function invokedCommand(argv1: string | undefined): string | null {
-  if (!argv1) return null;
+  // W1-m entry bounds (PROVISIONAL): non-strings and oversize paths
+  // fail closed to legacy behaviour — never throw, never copy an
+  // unbounded argv string. Real argv[1] paths sit far under 4096.
+  if (typeof argv1 !== "string" || argv1.length === 0 || argv1.length > 4096) {
+    return null;
+  }
   const base = argv1.replace(/\\/g, "/").split("/").pop() ?? "";
   const name = base.replace(/\.(cmd|bat|exe|sh)$/i, "").toLowerCase();
   if (name === BRAND.command) return BRAND.command;

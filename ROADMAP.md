@@ -9605,6 +9605,49 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory live-tree fails owed a
     quiet-tree run.
+  - [x] **W1-m delegate beyond long-horizon:
+    brand entry bounds DONE 2026-12-25
+    (loop 1916Z):** hostile probe broke the
+    brand delegates' own contracts —
+    truthy optIn impostors ("yes", 1)
+    wrote the migration marker, null/
+    throwing opts raw-threw with ESC+5k
+    echoes, empty stateDir resolved to a
+    cwd-relative marker, missing/file
+    state dirs raw-threw path-echoing
+    ENOENT/ENOTDIR, a loose marker mimic
+    (extra secret field, object formerly,
+    60k version) counted as ours and
+    rollback DELETED it, and
+    invokedCommand threw on non-strings
+    and copied unbounded argv paths. Now
+    PROVISIONAL: opt-in is exactly boolean
+    true behind getter isolation, state
+    dir bounded/NUL-free/non-empty or
+    refused-invalid-state-dir (no cwd
+    marker), marker "ours" is the exact
+    five-key shape with registry identity
+    and bounded printable version (loose
+    mimics foreign: never adopted, never
+    deleted; older exact markers still
+    ours), write/remove failures are
+    refused-unwritable results with
+    code-only detail (raced-in marker
+    re-classified), invokedCommand fails
+    closed to legacy null on non-strings
+    and >4096-char paths; valid flows and
+    marker bytes identical. Proof: +8
+    tests brand-entry-bounds, scoped with
+    brand-registry/config-readers 31/0;
+    negative control pre-fix 1/8.
+    Logic-only, no screenshots.
+    Verification numbers banked in claim
+    file ra-loop-2026-12-25-1916. Residual:
+    W1-m delegate queue beyond brand
+    (next unbounded entry delegate);
+    CONFIG_FILE_MAX_BYTES director-gated;
+    pack-inventory live-tree fails owed a
+    quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

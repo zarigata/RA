@@ -371,6 +371,7 @@ ra/tests/installer-bun-bootstrap.test.ts
 ra/tests/installer-commit-pin.test.ts
 ra/tests/brand-inventory.test.ts
 ra/tests/brand-registry.test.ts
+ra/tests/brand-entry-bounds.test.ts
 ra/tests/board-feverbug.test.ts
 ra/tests/cli-feverbug.test.ts
 ra/tests/feverbug-checklist.test.ts

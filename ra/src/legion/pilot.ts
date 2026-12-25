@@ -117,14 +117,30 @@ export function renderProfileEntry(c: CandidateProfile): string {
   return `  profile(${JSON.stringify(c.id)}, ${JSON.stringify(c.model)}, ${JSON.stringify(c.family)}, ${JSON.stringify(c.tier)}, [${c.aliases.map((a) => JSON.stringify(a)).join(", ")}], {\n${fields}\n  }),`;
 }
 
+/**
+ * Insert rendered entries before the HARNESS_PROFILES array close,
+ * preserving whatever follows it. Anchored on the array close itself
+ * (first `  }),\n];` at/after HARNESS_PROFILES), NOT on the following
+ * comment: the W1-m bounds block landed between the close and the
+ * Bare-model-id comment (2026-12-25) and the old comment-anchored
+ * marker silently stopped matching the real matrix. Returns null
+ * when no such close exists.
+ */
+export function insertMatrixEntries(source: string, entries: string[]): string | null {
+  const marker = "  }),\n];\n";
+  const start = source.indexOf("HARNESS_PROFILES");
+  const idx = source.indexOf(marker, start >= 0 ? start : 0);
+  if (idx < 0) return null;
+  return source.slice(0, idx) + `  }),\n${entries.join("\n")}\n];\n` + source.slice(idx + marker.length);
+}
+
 /** Insert entries before the HARNESS_PROFILES array close. Idempotent per id. */
 export function applyCandidatesToMatrix(source: string, candidates: CandidateProfile[]): { source: string; inserted: string[] } {
   if (typeof source !== "string") throw new Error("legion pilot: matrix source must be a string — refusing");
   if (!Array.isArray(candidates) || candidates.length > PILOT_MAX_CANDIDATES) {
     throw new Error(`legion pilot: candidates must be an array (max ${PILOT_MAX_CANDIDATES}) — refusing`);
   }
-  const marker = "  }),\n];\n\n/** Bare model id";
-  if (!source.includes(marker)) throw new Error("matrix insertion marker not found");
+  if (insertMatrixEntries(source, []) === null) throw new Error("matrix insertion marker not found");
   const inserted: string[] = [];
   const entries: string[] = [];
   for (const c of candidates) {
@@ -133,7 +149,7 @@ export function applyCandidatesToMatrix(source: string, candidates: CandidatePro
     inserted.push(c.id);
   }
   if (!entries.length) return { source, inserted };
-  return { source: source.replace(marker, `  }),\n${entries.join("\n")}\n];\n\n/** Bare model id`), inserted };
+  return { source: insertMatrixEntries(source, entries)!, inserted };
 }
 
 /** Update the harness test's profile-count pins after an expansion,

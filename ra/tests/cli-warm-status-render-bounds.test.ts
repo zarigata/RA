@@ -60,7 +60,7 @@ describe("cli warm/status delegate render bounds (W1-m residual)", () => {
     expect(normal.selectionReason).not.toContain("truncated");
     expect(normal.contextBudget).toBeGreaterThan(0);
     const hostile = profileSummary(resolveRunHarness(H));
-    expect(hostile.candidateId).toContain("[candidate truncated in status render: 100000 chars exceeds the 512-char cap]");
+    expect(hostile.candidateId).toContain("[truncated: 100000 chars exceeds the 512-char cap]"); // upstream boundProfileId names it within the cap; render preserves
     expect(hostile.selectionReason).toContain("[truncated: 100000 chars exceeds the 512-char cap]"); // selector bounds the reason before render (0716Z)
     expect(JSON.stringify(hostile).length).toBeLessThan(4_000);
     for (const bad of [null, "x", {}, { profile: null, selection: null }, { profile: { toolCall: null, contextBudget: H } }]) {

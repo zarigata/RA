@@ -307,6 +307,11 @@ describe("reuse ladder + pilot machinery", () => {
     expect(once.inserted.length).toBe(2);
     const twice = applyCandidatesToMatrix(once.source, CANDIDATES_51_75.slice(0, 2));
     expect(twice.inserted.length).toBe(0);
+    const shifted = `export const HARNESS_PROFILES = [\n  profile("qwen3-8b", "Q", "qwen", "local-small", [], {\n  }),\n];\n\n// bounds block\ndeepFreeze(HARNESS_PROFILES);\n\n/** Bare model id */`;
+    const shiftedOnce = applyCandidatesToMatrix(shifted, CANDIDATES_51_75.slice(0, 1));
+    expect(shiftedOnce.inserted.length).toBe(1);
+    expect(shiftedOnce.source.indexOf(CANDIDATES_51_75[0]!.id)).toBeLessThan(shiftedOnce.source.indexOf("deepFreeze"));
+    expect(() => applyCandidatesToMatrix("no array close here", CANDIDATES_51_75.slice(0, 1))).toThrow("matrix insertion marker not found");
     const pins = updateCountPins('expect(HARNESS_PROFILES.length).toBe(50); test("all 50 carry smoke-passed"', 75);
     expect(pins).toContain("toBe(75)");
     expect(pins).toContain("all 75 carry");
@@ -346,7 +351,7 @@ describe("pilot dry shape", () => {
     // builders like genericProfile() also call profile() outside the array.
     const registryCount = (src: string) => {
       const start = src.indexOf("HARNESS_PROFILES");
-      const end = src.indexOf("];\n\n/** Bare model id", start);
+      const end = src.indexOf("\n];\n", start); // array close; following comment may change (W1-m block)
       return (src.slice(start, end).match(/profile\("/g) ?? []).length;
     };
     const before = registryCount(matrix);

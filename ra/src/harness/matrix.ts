@@ -1238,7 +1238,15 @@ export const PROFILE_ALIASES_MAX = 100;
 export const PROFILE_NOTES_MAX_CHARS = 8_192;
 const PROFILE_SCAN_MAX = 1_000;
 function boundProfileId(v: unknown): string {
-  return typeof v === "string" ? v.slice(0, PROFILE_ID_MAX_CHARS) : "";
+  if (typeof v !== "string") return "";
+  if (v.length <= PROFILE_ID_MAX_CHARS) return v;
+  // Named truncation WITHIN the cap (2026-12-25 defect fix): a silent
+  // slice made a 100k model id look like a real 512-char candidate id
+  // in selection/status renders. Marker rides inside the 512 cap so
+  // inferred id/model/alias still pass validateProfile and the marker
+  // survives profileSummary's 512 cap untouched.
+  const marker = `\u2026 [truncated: ${v.length} chars exceeds the ${PROFILE_ID_MAX_CHARS}-char cap]`;
+  return v.slice(0, PROFILE_ID_MAX_CHARS - marker.length) + marker;
 }
 function deepFreeze<T>(v: T): T {
   if (v && typeof v === "object") {

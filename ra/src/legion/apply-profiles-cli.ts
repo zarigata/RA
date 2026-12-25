@@ -12,7 +12,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { readDirNamesOrRefuse } from "../server/bounded-dir.ts";
 import { join } from "node:path";
-import { updateCountPins, MATRIX_SOURCE_MAX_BYTES, DRAFT_MAX_BYTES, MATRIX_TEST_MAX_BYTES, DRAFTS_DIR_SCAN_MAX, DraftsDirTooLargeError } from "./pilot.ts";
+import { insertMatrixEntries, updateCountPins, MATRIX_SOURCE_MAX_BYTES, DRAFT_MAX_BYTES, MATRIX_TEST_MAX_BYTES, DRAFTS_DIR_SCAN_MAX, DraftsDirTooLargeError } from "./pilot.ts";
 import { readTextFileBounded } from "../server/bounded-json.ts";
 
 
@@ -32,8 +32,7 @@ if (!matrixPath || !testPath || !draftsDir) {
 }
 
 let source = readOrRefuse(matrixPath, MATRIX_SOURCE_MAX_BYTES, "matrix");
-const marker = "  }),\n];\n\n/** Bare model id";
-if (!source.includes(marker)) {
+if (insertMatrixEntries(source, []) === null) {
   console.error("matrix insertion marker not found");
   process.exit(1);
 }
@@ -67,7 +66,7 @@ for (const draft of drafts) {
 }
 
 if (entries.length) {
-  source = source.replace(marker, `  }),\n${entries.join("\n")}\n];\n\n/** Bare model id`);
+  source = insertMatrixEntries(source, entries)!;
   writeFileSync(matrixPath, source);
 }
 

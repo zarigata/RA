@@ -496,6 +496,9 @@ describe("W1-m matrix entry bounds (2026-12-25)", () => {
   test("junk/giant model ids degrade bounded, never throw or echo whole", () => {
     expect(bareModelId(null as never)).toBe("");
     expect(bareModelId(giant).length).toBe(PROFILE_ID_MAX_CHARS);
+    expect(bareModelId(giant)).toContain("[truncated: 100000 chars exceeds the 512-char cap]");
+    expect(bareModelId("x".repeat(512))).toBe("x".repeat(512)); // at-cap unchanged, no marker
+    expect(bareModelId("x".repeat(513))).toContain("[truncated: 513 chars exceeds the 512-char cap]");
     expect(resolveHarness(null as never).id).toBe("unknown");
     const inferred = resolveHarness(giant);
     expect(inferred.id.length).toBeLessThanOrEqual(PROFILE_ID_MAX_CHARS);

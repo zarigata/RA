@@ -9468,6 +9468,49 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-
     tree run.
+  - [x] **W1-m delegate beyond
+    validity: provider-compat.ts
+    entry bounds DONE 2026-12-25
+    (loop 1746Z):** audit first —
+    completions.ts generateCompletions
+    is strict-equality dispatch,
+    already safe for hostile shapes;
+    provider-compat's exported mutable
+    PROVIDER_COMPAT/COMPAT_FEATURES
+    made its formatters entry
+    delegates: null row / throwing
+    getter raw-threw masking every
+    valid adapter, unknown support
+    rendered "undefined", ESC +
+    50k-char evidence smuggled into
+    terminal/docs (252k chars). Now
+    PROVISIONAL: known features only
+    deduped (canonical fallback),
+    row scan 64 collecting ≤32, junk
+    rows skipped, unknown/missing/
+    unreadable cell = UNSUPPORTED
+    with no evidence (support never
+    claimed on unreadable data),
+    labels string-only control-
+    stripped ≤128, evidence ≤512,
+    providers ≤16, markdown pipes
+    escaped; valid matrix byte-
+    unchanged (sha-pinned). Proof:
+    +8 tests provider-compat-entry-
+    bounds, scoped+neighbours 21/0 +
+    intelligence 41/0; negative
+    control pre-fix throw/undefined/
+    ESC proof. Logic-only, no
+    screenshots. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-1746.
+    Residual: W1-m delegate queue
+    beyond provider-compat (next
+    unbounded entry delegate);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-
+    tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

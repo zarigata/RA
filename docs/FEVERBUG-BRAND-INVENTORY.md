@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4528 tracked text files (plus filename matches);
-53581 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4529 tracked text files (plus filename matches);
+53582 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -20,7 +20,7 @@ single count.
 | Category | Occurrences |
 |---|---:|
 | brand-label | 9571 |
-| internal-id | 7675 |
+| internal-id | 7676 |
 | historical | 36299 |
 | gated | 36 |
 
@@ -55,7 +55,7 @@ single count.
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1201 | 1106 | 0 | 2 | 2309 |
-| other | 92 | 617 | 0 | 0 | 709 |
+| other | 92 | 618 | 0 | 0 | 710 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34674 |
+| ra | 34675 |
 | anubis | 4904 |
 | legacyPath | 4501 |
 | raEnv | 4229 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 541 |
+| `scripts/offline-tests.txt` | 542 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

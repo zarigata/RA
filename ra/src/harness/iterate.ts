@@ -60,6 +60,25 @@ export const GATE_STATE_MAX_BYTES = 4 * 1024 * 1024;
 export const PROPOSAL_MAX_BYTES = 4 * 1024 * 1024;
 export const MATRIX_SOURCE_MAX_BYTES = 8 * 1024 * 1024;
 export const CHANGELOG_MAX_BYTES = 8 * 1024 * 1024;
+/** PROVISIONAL entry caps (W1-m delegate beyond smoke, 2026-12-25):
+ * ids that become filenames are basename-only; gate flipped/degraded
+ * lists are capped with the omission named in the reason. */
+export const ITERATE_ID_MAX_CHARS = 512;
+export const GATE_TASK_LIST_MAX = 1_000;
+
+/** An id that will be joined into a path must be a plain basename:
+ * no separators, no dot-segments, no NUL — a planted summary runId
+ * or a CLI proposal id must never read/write outside its dir. */
+function assertBasenameId(id: unknown, what: string): string {
+  if (typeof id !== "string" || !id || id.length > ITERATE_ID_MAX_CHARS ||
+      id.includes("/") || id.includes("\\") || id.includes("\0") || id === "." || id === "..") {
+    throw new IterateError(`${what} id is not a plain basename (empty, over ${ITERATE_ID_MAX_CHARS} chars, or contains a path separator) — refusing`, 3);
+  }
+  return id;
+}
+function isRecord(v: unknown): v is Record<string, any> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
 
 function readNamedText(path: string, cap: number, what: string): string {
   const r = readTextFileBounded(path, cap);
@@ -124,7 +143,7 @@ export function loadBenchSummaries(runsDir: string): { summaries: BenchSummary[]
 
 /** JSONL rows for one run (empty when the rows file is absent). */
 export function loadSummaryRows(runsDir: string, runId: string): BenchRow[] {
-  const path = join(runsDir, `${runId}.jsonl`);
+  const path = join(runsDir, `${assertBasenameId(runId, "bench run")}.jsonl`);
   if (!existsSync(path)) return [];
   // Oversize rows refused by name: returning []/partial would
   // fabricate failure evidence. Missing stays empty (above).
@@ -148,8 +167,10 @@ interface ScoredSummary {
 
 function scoredFor(profileId: string, summaries: BenchSummary[]): ScoredSummary[] {
   const out: ScoredSummary[] = [];
+  if (!Array.isArray(summaries)) return out;
   for (const summary of summaries) {
-    const score = summary.scores.find((s) => s.profileId === profileId);
+    if (!isRecord(summary) || !Array.isArray(summary.scores)) continue;
+    const score = summary.scores.find((s) => isRecord(s) && s.profileId === profileId);
     if (score) out.push({ summary, score });
   }
   return out;
@@ -194,7 +215,17 @@ export interface GateOptions {
  * (writeGateState), so dry checks never touch disk.
  */
 export function evaluateGate(profileId: string, summaries: BenchSummary[], opts: GateOptions = {}): GateVerdict {
-  const tolerance = opts.tolerance ?? 0;
+  const tolerance = (opts as GateOptions | null)?.tolerance ?? 0;
+  if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0 || tolerance > 1) {
+    // NaN/Infinity tolerance used to PASS any regression
+    // (-delta > NaN is false); config gate_tolerance reaches here
+    // unvalidated. Invalid tolerance refuses, never passes.
+    return {
+      profileId: typeof profileId === "string" ? profileId : "",
+      status: "refused", exitCode: 3, tolerance: 0, flipped: [], degraded: [], tokenWarning: false,
+      reason: "gate tolerance is not a finite number in 0..1 — refusing to judge (an invalid tolerance can never earn a pass)",
+    };
+  }
   const base: GateVerdict = {
     profileId,
     status: "refused",
@@ -262,15 +293,18 @@ export function evaluateGate(profileId: string, summaries: BenchSummary[], opts:
       reason: `model changed (${previous.summary.model} → ${latest.summary.model}): hidden routing — summaries are incomparable, re-baseline on one served model`,
     };
   }
-  const latestTasks = Object.keys(latest.score.perTask).sort();
-  const previousTasks = Object.keys(previous.score.perTask).sort();
-  if (latestTasks.join(",") !== previousTasks.join(",")) {
+  const latestPerTask = isRecord(latest.score.perTask) ? latest.score.perTask : {};
+  const previousPerTask = isRecord(previous.score.perTask) ? previous.score.perTask : {};
+  const latestTasks = Object.keys(latestPerTask).sort();
+  const previousTasks = Object.keys(previousPerTask).sort();
+  if (latestTasks.length !== previousTasks.length || latestTasks.some((t, i) => t !== previousTasks[i])) {
+    const shown = (ts: string[]) => ts.slice(0, 20).join(", ") + (ts.length > 20 ? `, … ${ts.length - 20} more` : "");
     return {
       ...base,
       suite,
       latestRunId: latest.summary.runId,
       previousRunId: previous.summary.runId,
-      reason: `task set changed (baseline [${previousTasks.join(", ")}] vs latest [${latestTasks.join(", ")}]): unmatched fixtures — summaries are incomparable`,
+      reason: `task set changed (baseline [${shown(previousTasks)}] vs latest [${shown(latestTasks)}]): unmatched fixtures — summaries are incomparable`,
     };
   }
   // P10.2: both legs must be valid evidence before any verdict. The
@@ -308,17 +342,19 @@ export function evaluateGate(profileId: string, summaries: BenchSummary[], opts:
   }
 
   const delta = latest.score.passAt1 - previous.score.passAt1;
-  const flipped: string[] = [];
-  const degraded: string[] = [];
-  for (const [taskId, prev] of Object.entries(previous.score.perTask)) {
-    const prevRate = prev.n ? prev.c / prev.n : 0;
-    const cur = latest.score.perTask[taskId];
-    const curRate = cur && cur.n ? cur.c / cur.n : 0;
-    if (curRate < prevRate) degraded.push(taskId);
-    if (prevRate === 1 && curRate < 1) flipped.push(taskId);
+  const flippedAll: string[] = [];
+  const degradedAll: string[] = [];
+  for (const [taskId, prev] of Object.entries(previousPerTask)) {
+    const prevRate = isRecord(prev) && prev.n ? prev.c / prev.n : 0;
+    const cur = latestPerTask[taskId];
+    const curRate = isRecord(cur) && cur.n ? cur.c / cur.n : 0;
+    if (curRate < prevRate) degradedAll.push(taskId);
+    if (prevRate === 1 && curRate < 1) flippedAll.push(taskId);
   }
-  flipped.sort();
-  degraded.sort();
+  flippedAll.sort();
+  degradedAll.sort();
+  const flipped = flippedAll.slice(0, GATE_TASK_LIST_MAX);
+  const degraded = degradedAll.slice(0, GATE_TASK_LIST_MAX);
 
   const tokenGrowth =
     previous.score.medianTokens > 0 ? latest.score.medianTokens / previous.score.medianTokens - 1 : 0;
@@ -344,7 +380,7 @@ export function evaluateGate(profileId: string, summaries: BenchSummary[], opts:
       ...common,
       status: "fail",
       exitCode: 1,
-      reason: `pass@1 dropped ${(previous.score.passAt1 * 100).toFixed(1)}% → ${(latest.score.passAt1 * 100).toFixed(1)}% (tolerance ${(tolerance * 100).toFixed(1)}%)${flipped.length ? `; flipped pass→fail: ${flipped.join(", ")}` : ""}`,
+      reason: `pass@1 dropped ${(previous.score.passAt1 * 100).toFixed(1)}% → ${(latest.score.passAt1 * 100).toFixed(1)}% (tolerance ${(tolerance * 100).toFixed(1)}%)${flippedAll.length ? `; flipped pass→fail: ${flippedAll.slice(0, 20).join(", ")}${flippedAll.length > 20 ? `, … ${flippedAll.length - 20} more flipped task(s)` : ""}` : ""}`,
     };
   }
   return {
@@ -430,14 +466,19 @@ export interface GateStateStore {
 export function loadGateState(path = defaultGateStatePath()): GateStateStore {
   if (!existsSync(path)) return { version: 1, profiles: {} };
   const parsed = readNamedJson(path, GATE_STATE_MAX_BYTES, "gate state store") as GateStateStore;
-  if (parsed.version !== 1 || typeof parsed.profiles !== "object" || parsed.profiles === null) {
+  if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.profiles)) {
     throw new IterateError(`gate state store ${path}: unsupported shape (expected {version:1, profiles:{...}})`, 3);
   }
   return parsed;
 }
 
 export function recordGateVerdict(store: GateStateStore, v: GateVerdict, date: string): GateStateStore {
-  store.profiles[v.profileId] = {
+  if (!isRecord(store) || !isRecord(store.profiles) || !isRecord(v) || typeof v.profileId !== "string" || !v.profileId) {
+    throw new IterateError("gate state record: store/verdict shape unsupported — refusing", 3);
+  }
+  // defineProperty: a "__proto__" profile id must become an own
+  // entry, not silently set the prototype and vanish from JSON.
+  Object.defineProperty(store.profiles, v.profileId, { enumerable: true, writable: true, configurable: true, value: {
     verdict: v.status,
     deltaPassAt1: v.deltaPassAt1 ?? null,
     date,
@@ -447,13 +488,19 @@ export function recordGateVerdict(store: GateStateStore, v: GateVerdict, date: s
     tolerance: v.tolerance,
     tokenWarning: v.tokenWarning,
     reason: v.reason,
-  };
+  } });
   return store;
 }
 
 export function saveGateState(store: GateStateStore, path = defaultGateStatePath()): void {
+  let text: string;
+  try { text = JSON.stringify(store, null, 2) + "\n"; }
+  catch { throw new IterateError("gate state store is not serializable — refusing, file left untouched", 3); }
+  if (text.length > GATE_STATE_MAX_BYTES) {
+    throw new IterateError(`gate state store would be ${text.length} bytes, over the ${GATE_STATE_MAX_BYTES}-byte cap — refusing, file left untouched`, 3);
+  }
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(store, null, 2) + "\n");
+  writeFileSync(path, text);
 }
 
 // ------------------------------------------------------------ delta report
@@ -487,18 +534,21 @@ export interface DeltaRow {
  */
 export function deltaReport(summaries: BenchSummary[]): DeltaRow[] {
   const rows: DeltaRow[] = [];
-  const suites = [...new Set(summaries.map((s) => s.suite))];
+  const clean = (Array.isArray(summaries) ? summaries : []).filter(
+    (s) => isRecord(s) && Array.isArray(s.scores),
+  ) as BenchSummary[];
+  const suites = [...new Set(clean.map((s) => s.suite))];
   for (const suite of suites) {
-    const paired = summaries.filter(
-      (s) => s.suite === suite && s.scores.some((x) => x.profileId === "generic"),
+    const paired = clean.filter(
+      (s) => s.suite === suite && s.scores.some((x) => isRecord(x) && x.profileId === "generic"),
     );
-    const profileIds = [...new Set(paired.flatMap((s) => s.scores.map((x) => x.profileId)))].filter((id) => id !== "generic");
+    const profileIds = [...new Set(paired.flatMap((s) => s.scores.filter(isRecord).map((x) => x.profileId)))].filter((id) => typeof id === "string" && id !== "generic");
     for (const profileId of profileIds) {
-      const withProfile = paired.filter((s) => s.scores.some((x) => x.profileId === profileId));
+      const withProfile = paired.filter((s) => s.scores.some((x) => isRecord(x) && x.profileId === profileId));
       const latest = withProfile[withProfile.length - 1];
       if (!latest) continue;
-      const generic = latest.scores.find((x) => x.profileId === "generic")!;
-      const score = latest.scores.find((x) => x.profileId === profileId)!;
+      const generic = latest.scores.find((x) => isRecord(x) && x.profileId === "generic")!;
+      const score = latest.scores.find((x) => isRecord(x) && x.profileId === profileId)!;
       rows.push({
         profileId,
         suite,
@@ -595,14 +645,17 @@ export interface Proposal {
 }
 
 export function profileHash(p: HarnessProfile): string {
-  return createHash("sha256").update(JSON.stringify(p)).digest("hex").slice(0, 16);
+  let text: string | undefined;
+  try { text = JSON.stringify(p); } catch { text = undefined; }
+  if (typeof text !== "string") throw new IterateError("profile is not serializable — refusing to hash", 3);
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
 export function countFailures(rows: BenchRow[], profileId: string): { counts: Partial<Record<FailureClass, number>>; total: number } {
   const counts: Partial<Record<FailureClass, number>> = {};
   let total = 0;
-  for (const r of rows) {
-    if (r.profileId !== profileId || r.pass) continue;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!isRecord(r) || r.profileId !== profileId || r.pass) continue;
     total++;
     const cls = classifyFailure({
       failureClass: r.failureClass,
@@ -631,6 +684,10 @@ export function buildProposal(
   rows: BenchRow[],
   opts: BuildProposalOptions = {},
 ): Proposal {
+  assertBasenameId((profile as HarnessProfile | null)?.id, "profile");
+  if (!isRecord(summary) || !Array.isArray(summary.scores)) {
+    throw new IterateError("bench summary shape unsupported — refusing to build a proposal", 3);
+  }
   const now = (opts.now ?? (() => new Date()))();
   const { counts, total } = countFailures(rows, profile.id);
   const { edits, notes } = proposeEdits(profile, counts, total);
@@ -685,7 +742,7 @@ export function buildProposal(
 }
 
 export function loadProposal(id: string, proposalsDir = defaultProposalsDir()): Proposal {
-  const path = join(proposalsDir, `${id}.json`);
+  const path = join(proposalsDir, `${assertBasenameId(id, "proposal")}.json`);
   if (!existsSync(path)) throw new IterateError(`proposal '${id}' not found in ${proposalsDir} (run \`ra harness iterate <profile>\` first)`, 2);
   const parsed = readNamedJson(path, PROPOSAL_MAX_BYTES, "proposal file") as Proposal;
   if (!parsed || typeof parsed.id !== "string" || typeof parsed.profileId !== "string" || !parsed.candidate) {
@@ -695,8 +752,15 @@ export function loadProposal(id: string, proposalsDir = defaultProposalsDir()): 
 }
 
 export function saveProposal(p: Proposal, proposalsDir = defaultProposalsDir()): void {
+  const path = join(proposalsDir, `${assertBasenameId((p as Proposal | null)?.id, "proposal")}.json`);
+  let text: string;
+  try { text = JSON.stringify(p, null, 2) + "\n"; }
+  catch { throw new IterateError("proposal is not serializable — refusing, file left untouched", 3); }
+  if (text.length > PROPOSAL_MAX_BYTES) {
+    throw new IterateError(`proposal would be ${text.length} bytes, over the ${PROPOSAL_MAX_BYTES}-byte cap — refusing, file left untouched`, 3);
+  }
   mkdirSync(proposalsDir, { recursive: true });
-  writeFileSync(join(proposalsDir, `${p.id}.json`), JSON.stringify(p, null, 2) + "\n");
+  writeFileSync(path, text);
 }
 
 
@@ -768,7 +832,7 @@ export function applyProposal(id: string, opts: ApplyOptions = {}): Proposal {
       3,
     );
   }
-  const profiles = opts.profiles ?? listHarnessProfiles();
+  const profiles = Array.isArray(opts.profiles) ? opts.profiles : listHarnessProfiles();
   const base = profiles.find((p) => p.id === proposal.profileId);
   if (!base) throw new IterateError(`profile '${proposal.profileId}' not in the matrix`, 3);
   if (profileHash(base) !== proposal.baseProfileHash) {

@@ -9116,6 +9116,48 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (iterate/repair entry delegates);
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m delegate beyond smoke:
+    iterate/repair entry bounds DONE
+    2026-12-25 (loop 1416Z):** hostile
+    probe found REAL defects: pythonic
+    comma split quadratic (read(a,a,…
+    400k chars hung >30 s; now linear
+    quote-aware split, 4 ms, args cap
+    64), unknown repair strategy/edit
+    format failed OPEN to aggressive/
+    diff (now named fail-closed), reply/
+    edit over 16 Mi-char cap refused
+    never truncated, edit blocks/hunks
+    cap 1,000; gate NaN/Infinity/string
+    tolerance PASSed a regression (now
+    refused exit 3; config
+    gate_tolerance reaches it
+    unvalidated), proposal/run ids
+    traversed out of their dirs on read
+    AND write (basename-only refusal),
+    "__proto__" gate record vanished
+    (defineProperty own entry), junk
+    summaries/rows/profiles threw raw
+    (degrade/refuse by name), flipped/
+    degraded lists + task-set reason
+    capped, gate-state/proposal saves
+    bounded by their read caps, circular
+    profileHash named. Proof: +10 tests
+    harness-iterate-repair-bounds 10/0,
+    scoped iterate/smoke/workflow 53/0,
+    neighbours wiring/matrix/render/
+    tool-call 90/0 temp-HOME; negative
+    control pre-fix probe (hang, PASS,
+    traversal write) + import fail.
+    Logic-only, no screenshots. Brand
+    inventory regen (4522 files).
+    Residual: full sharded verification
+    at slice HEAD OWED (owner next run
+    if shards do not land this run);
+    next W1-m delegate beyond
+    iterate/repair (failures.ts entry
+    delegates); CONFIG_FILE_MAX_BYTES
+    director-gated.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

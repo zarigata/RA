@@ -13,6 +13,16 @@ export const REPAIR_RANK: Record<RepairStrategy, number> = {
   aggressive: 2,
 };
 
+/** PROVISIONAL entry caps (W1-m delegate beyond smoke, 2026-12-25):
+ * repair/edit inputs align with the provider body cap (16 MiB,
+ * anubis tool-call args) — over-cap is a named refusal, never a
+ * truncated tool call that could execute the wrong thing. Arg/block
+ * counts bound the per-item scans a hostile reply can force. */
+export const REPAIR_INPUT_MAX_CHARS = 16_777_216;
+export const REPAIR_ARGS_MAX = 64;
+export const EDIT_CONTENT_MAX_CHARS = 16_777_216;
+export const EDIT_BLOCKS_MAX = 1_000;
+
 const RA_VERBS = new Set([
   "READ", "WRITE", "EDIT", "MULTIEDIT", "BASH", "GLOB", "GREP", "WEBFETCH",
   "WEBSEARCH", "TODO", "TASK", "MCP", "SKILL", "REPOMAP", "TEST", "OUTPUT",
@@ -216,9 +226,12 @@ function normalizeDialects(input: string, level: number): { text: string; repair
   const fnTag = text.match(/<function=([A-Za-z0-9_-]+)>([\s\S]*?)<\/function>/i);
   if (fnTag) {
     const args: Record<string, string> = {};
+    let paramCount = 0;
     for (const p of fnTag[2]!.matchAll(/<parameter=([A-Za-z0-9_-]+)>([\s\S]*?)<\/parameter>/gi)) {
+      if (++paramCount > REPAIR_ARGS_MAX) break;
       args[p[1]!] = p[2]!;
     }
+    if (paramCount > REPAIR_ARGS_MAX) return { text, repairs };
     if (Object.keys(args).length) {
       const ra = toolCallText(fnTag[1]!, args);
       if (!ra.startsWith("UNSUPPORTED_TOOL")) return { text: ra, repairs: [...repairs, "function-tag"] };
@@ -265,7 +278,20 @@ function normalizeDialects(input: string, level: number): { text: string; repair
       let ok = true;
       const body = py[2]!.trim();
       if (body) {
-        for (const part of body.split(/,(?![^"']*["'])/)) {
+        // Linear quote-aware comma split. The old lookahead split
+        // was quadratic: read(a,a,a,… at 400k chars hung >30 s.
+        const parts: string[] = [];
+        let cur = "", quote = "";
+        for (let i = 0; i < body.length; i++) {
+          const c = body[i]!;
+          if (quote) { cur += c; if (c === quote && body[i - 1] !== "\\") quote = ""; continue; }
+          if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+          if (c === ",") { parts.push(cur); cur = ""; if (parts.length > REPAIR_ARGS_MAX) break; continue; }
+          cur += c;
+        }
+        if (parts.length <= REPAIR_ARGS_MAX) parts.push(cur);
+        if (parts.length > REPAIR_ARGS_MAX) ok = false;
+        for (const part of ok ? parts : []) {
           const kv = part.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/s);
           if (!kv) { ok = false; break; }
           const rawVal = kv[2]!.trim();
@@ -298,8 +324,20 @@ function normalizeDialects(input: string, level: number): { text: string; repair
  * (close braces), lowercase RA verbs, unclosed thinking tags.
  */
 export function repairToolCall(raw: string, profile: HarnessProfile): RepairResult {
-  const level = rank(profile.toolCall.repair);
-  const input = raw ?? "";
+  if (typeof raw !== "string") {
+    return { ok: false, repairs: [], error: "repair: model reply is not text — refusing" };
+  }
+  if (raw.length > REPAIR_INPUT_MAX_CHARS) {
+    return { ok: false, repairs: [], error: `repair: model reply is ${raw.length} chars, over the ${REPAIR_INPUT_MAX_CHARS}-char cap — refusing, never truncating a tool call` };
+  }
+  const strategy = (profile as HarnessProfile | null)?.toolCall?.repair;
+  if (strategy !== "strict" && strategy !== "lenient" && strategy !== "aggressive") {
+    // Fail closed: an unknown strategy used to fall through to the
+    // aggressive transforms (level undefined fails every === check).
+    return { ok: false, repairs: [], error: "repair: unknown repair strategy on profile — refusing (fail closed, never aggressive by default)" };
+  }
+  const level = rank(strategy);
+  const input = raw;
   const dialect = normalizeDialects(input, level);
   if (dialect.repairs.length) {
     const inner = repairCore(dialect.text, profile, level);
@@ -421,6 +459,8 @@ function stripFence(s: string): string {
 
 /** Detect an edit payload that belongs to a different format (corruption guard). */
 export function looksLikeOtherFormat(editText: string, format: EditFormat): boolean {
+  if (typeof editText !== "string") return true;
+  if (format !== "whole-file" && format !== "diff" && format !== "search-replace") return true;
   const s = editText.trim();
   const isDiff = /^@@ -\d+/m.test(s) || /^\+\+\+ /m.test(s);
   const isSearchReplace = s.includes("<<<<<<< OLD");
@@ -431,6 +471,16 @@ export function looksLikeOtherFormat(editText: string, format: EditFormat): bool
 }
 
 export function applyEdit(content: string, editText: string, format: EditFormat): EditResult {
+  if (typeof content !== "string" || typeof editText !== "string") {
+    return { ok: false, error: "edit: content and payload must be text — refusing" };
+  }
+  if (format !== "whole-file" && format !== "diff" && format !== "search-replace") {
+    // Unknown format used to fall through to the diff applier.
+    return { ok: false, error: "edit: unknown edit format — refusing (fail closed, never diff by default)" };
+  }
+  if (content.length > EDIT_CONTENT_MAX_CHARS || editText.length > EDIT_CONTENT_MAX_CHARS) {
+    return { ok: false, error: `edit: content/payload over the ${EDIT_CONTENT_MAX_CHARS}-char cap — refusing, file left untouched` };
+  }
   if (looksLikeOtherFormat(editText, format)) {
     return { ok: false, error: `format mismatch: payload is not ${format}` };
   }
@@ -446,6 +496,7 @@ export function applyEdit(content: string, editText: string, format: EditFormat)
 function applySearchReplace(content: string, editText: string): EditResult {
   const blocks = [...editText.matchAll(/<<<<<<< OLD\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>> NEW/g)];
   if (!blocks.length) return { ok: false, error: "no <<<<<<< OLD / >>>>>>> NEW block found" };
+  if (blocks.length > EDIT_BLOCKS_MAX) return { ok: false, error: `edit: ${blocks.length} search-replace blocks exceeds the ${EDIT_BLOCKS_MAX}-block cap — refusing, file left untouched` };
   let next = content;
   for (const b of blocks) {
     const oldText = b[1]!;
@@ -469,6 +520,7 @@ function applyDiff(content: string, editText: string): EditResult {
   const starts: Array<{ index: number; start: number }> = [];
   while ((m = hunkRe.exec(editText)) !== null) starts.push({ index: m.index, start: Number(m[1]) });
   if (!starts.length) return { ok: false, error: "no @@ hunks found" };
+  if (starts.length > EDIT_BLOCKS_MAX) return { ok: false, error: `edit: ${starts.length} diff hunks exceeds the ${EDIT_BLOCKS_MAX}-hunk cap — refusing, file left untouched` };
   for (let i = 0; i < starts.length; i++) {
     const from = editText.indexOf("\n", starts[i]!.index) + 1;
     const to = i + 1 < starts.length ? starts[i + 1]!.index : editText.length;

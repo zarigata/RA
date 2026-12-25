@@ -9048,15 +9048,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     +1 regression test, regen deterministic.
     NOT single-run clean. Residual: full sharded
     verification OWED at new HEAD next run.
-  - [ ] **Skill supply-chain audit (meta-watch
-    2026-12-25):** top skills.sh skill reportedly
-    delivered a credential stealer Dec 25
-    [secondary, single source]. Verify skill
-    install/import paths pin provenance (source,
-    hash, named approval), never execute
-    unreviewed skill code; hostile probe first.
-    PROVISIONAL priority above W1-m delegates
-    until probe verdict. Watch: 5.6 rows, GPT-6.3
+  - [x] **Skill supply-chain audit (meta-watch
+    2026-12-25) DONE 2026-12-25 (loop 1246Z):**
+    import paths already pinned provenance
+    (hash-before-install, named confirmation,
+    inert scripts, collision rule — re-verified
+    in neighbours). Hostile probe found REAL
+    gaps beyond import: (1) catalog descriptions
+    of project/imported skills auto-injected
+    every turn with no untrusted framing;
+    (2) SKILL tool + slash load presented
+    imported and even CHANGED-SINCE-IMPORT
+    skills under a bare "follow it"; (3) project
+    symlinked skill dir/SKILL.md followed
+    outside the repo (import refused, discovery
+    did not); (4) planted .ra-import.json could
+    point tamper check at "../../" paths, with
+    unbounded files/scripts/source echoed.
+    Fix: skillTrustFrame on every model-facing
+    load (bundled plain; project/imported
+    third-party + secret/exfil/script guard;
+    tampered named WARNING), catalog/search
+    third-party framing line, SKILL list
+    imported-untrusted/CHANGED tags, project
+    symlink refusal by name (user/bundled
+    symlinks unchanged, PROVISIONAL), manifest
+    entry validation (invalid flagged tampered,
+    never read; caps 128 files/scripts).
+    Proof: +10 tests skills-supply-chain 10/0,
+    neighbours 8 files 219/0 temp-HOME,
+    brand-inventory regen; shard-0 of full
+    offline list (lines 1-195, 198 files)
+    2955/4 — 2 pack-inventory temp-HOME known
+    artifact + 2 manifest-fixture compat fixed
+    same run, solo board-skills-show+supply
+    27/0. Logic/model-facing only, no
+    screenshots. Residual: full sharded
+    verification (shards 1-2 + anubis) OWED at
+    new HEAD next run; next W1-m delegate
+    beyond smoke; CONFIG_FILE_MAX_BYTES
+    director-gated. Watch: 5.6 rows, GPT-6.3
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

@@ -81,6 +81,32 @@ export function sha256Hex(data: Buffer | string): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
+/** Supply-chain audit (2026-12-25): manifest entries are untrusted
+ * input too — a hand-planted .ra-import.json listed "../../secret.md"
+ * and the tamper check stat/read outside the skill dir, and unbounded
+ * files/scripts/source echoed whole to every surface. Entries are
+ * validated before any path is touched; invalid ones are flagged as
+ * tampered (never silently dropped, which would dress the skill up
+ * as verified) and never read. PROVISIONAL caps mirror import caps
+ * (<=64 files, <=1 MiB/file) with headroom. */
+export const PROVENANCE_MAX_FILES = 128;
+export const PROVENANCE_MAX_SCRIPTS = 128;
+const PROVENANCE_TEXT_MAX = 4096;
+function validManifestRelPath(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0 && v.length <= 512 &&
+    !v.includes("\0") && !v.includes("\\") && !v.startsWith("/") &&
+    !/^[A-Za-z]:/.test(v) &&
+    v.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+}
+function validFileRecord(v: unknown): v is ImportedFileRecord {
+  if (!v || typeof v !== "object") return false;
+  const f = v as Record<string, unknown>;
+  return validManifestRelPath(f.path) &&
+    typeof f.sha256 === "string" && /^[0-9a-f]{64}$/i.test(f.sha256) &&
+    (f.bytes === undefined || (typeof f.bytes === "number" && Number.isInteger(f.bytes) &&
+    f.bytes >= 0 && f.bytes <= PROVENANCE_VERIFY_MAX_BYTES));
+}
+
 /** Read + shape-check a manifest; null when absent or not ours. Never throws. */
 export function readImportManifest(skillDir: string): SkillImportManifest | null {
   try {
@@ -88,8 +114,10 @@ export function readImportManifest(skillDir: string): SkillImportManifest | null
     if (!bounded.ok) return null;
     const m = bounded.value as Partial<SkillImportManifest>;
     if (m.kind !== "ra-skill-import" || m.version !== 1) return null;
-    if (typeof m.name !== "string" || typeof m.source !== "string" || typeof m.importedAt !== "string") return null;
-    if (m.finalUrl !== undefined && typeof m.finalUrl !== "string") return null;
+    if (typeof m.name !== "string" || m.name.length > 256 ||
+        typeof m.source !== "string" || m.source.length > PROVENANCE_TEXT_MAX ||
+        typeof m.importedAt !== "string" || m.importedAt.length > 128) return null;
+    if (m.finalUrl !== undefined && (typeof m.finalUrl !== "string" || m.finalUrl.length > PROVENANCE_TEXT_MAX)) return null;
     if (!Array.isArray(m.files) || !Array.isArray(m.scripts)) return null;
     return m as SkillImportManifest;
   } catch {
@@ -108,7 +136,15 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
   const m = readImportManifest(skillDir);
   if (!m) return undefined;
   const tampered: string[] = [];
-  for (const f of m.files) {
+  if (m.files.length > PROVENANCE_MAX_FILES)
+    tampered.push(`.ra-import.json (lists ${m.files.length} files, over the ${PROVENANCE_MAX_FILES} verification cap — unverifiable since import)`);
+  for (const f of m.files.slice(0, PROVENANCE_MAX_FILES)) {
+    if (!validFileRecord(f)) {
+      const shown = f && typeof f === "object" && typeof (f as {path?:unknown}).path === "string"
+        ? String((f as {path:string}).path).slice(0, 128) : "(entry)";
+      tampered.push(`${shown} (invalid manifest entry — not verified, never read outside the skill)`);
+      continue;
+    }
     const p = join(skillDir, ...f.path.split("/"));
     let size: number;
     try {
@@ -119,18 +155,18 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
       tampered.push(`${f.path} (missing since import)`);
       continue;
     }
-    if (size !== f.bytes) { tampered.push(`${f.path} (changed since import)`); continue; }
+    if (f.bytes !== undefined && size !== f.bytes) { tampered.push(`${f.path} (changed since import)`); continue; }
     if (size > PROVENANCE_VERIFY_MAX_BYTES) { tampered.push(`${f.path} (too large to verify since import)`); continue; }
     const bounded = readFileBounded(p, PROVENANCE_VERIFY_MAX_BYTES);
     if (!bounded.ok) tampered.push(`${f.path} (unreadable since import)`);
     else if (sha256Hex(bounded.buf) !== f.sha256) tampered.push(`${f.path} (changed since import)`);
   }
-  const known = new Set(m.files.map((f) => f.path));
+  const known = new Set(m.files.filter(validFileRecord).map((f) => f.path));
   try {
     const scan = readDirEntriesBounded(join(skillDir, "scripts"), PROVENANCE_SCRIPTS_MAX_ENTRIES);
     for (const entry of scan.entries) {
       const rel = `scripts/${entry.name}`;
-      if (entry.isFile() && !known.has(rel)) tampered.push(`${rel} (added after import)`);
+      if ((entry.isFile() || entry.isSymbolicLink()) && !known.has(rel)) tampered.push(`${rel} (added after import)`);
     }
     if (scan.truncated) tampered.push(`scripts/ (more than ${PROVENANCE_SCRIPTS_MAX_ENTRIES} entries — too many to verify since import)`);
   } catch { /* no scripts dir: nothing added */ }
@@ -139,7 +175,7 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
     ...(m.finalUrl ? { finalUrl: m.finalUrl } : {}),
     importedAt: m.importedAt,
     untrusted: true,
-    scripts: m.scripts,
+    scripts: m.scripts.filter((x): x is string => validManifestRelPath(x)).slice(0, PROVENANCE_MAX_SCRIPTS),
     tampered,
     ...(typeof m.editedAt === "string" ? { editedAt: m.editedAt } : {}),
   };

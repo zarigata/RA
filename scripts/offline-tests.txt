@@ -55,6 +55,7 @@ ra/tests/skills-native.test.ts
 ra/tests/skills-import.test.ts
 ra/tests/skills-import-url.test.ts
 ra/tests/skills-remove.test.ts
+ra/tests/skills-supply-chain.test.ts
 ra/tests/tui-p9.test.ts
 ra/tests/tui-skill-view.test.ts
 ra/tests/tui-skill-edit.test.ts

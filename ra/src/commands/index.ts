@@ -873,7 +873,7 @@ ${listing}`, [{ tool: "list", status: listing.startsWith("Error:") ? "error" : "
       return runFullDev(arg, c.config.pipeline?.stages ?? DEFAULT_PIPELINE_STAGES, c);
     default: {
       // P8 W1-M11: skills are slash-invocable with $ARGUMENTS.
-      const { listSkills, loadSkillBody } = await import("../skills.ts");
+      const { listSkills, loadSkillBody, skillTrustFrame } = await import("../skills.ts");
       const skill = listSkills(c.ctx.cwd).find((s) => s.name === slashCmd);
       if (skill) {
         const body = loadSkillBody(skill.name, c.ctx.cwd);
@@ -882,7 +882,7 @@ ${listing}`, [{ tool: "list", status: listing.startsWith("Error:") ? "error" : "
           const { recordSkillUse } = await import("../skills-usage.ts");
           recordSkillUse(skill.name, "slash");
           const words = arg.split(/\s+/).filter(Boolean);
-          const prompt = body.replace(/\$ARGUMENTS/g, arg).replace(/\$(\d+)/g, (_, n) => words[Number(n) - 1] ?? "");
+          const prompt = `${skillTrustFrame(skill)}\n\n${body.replace(/\$ARGUMENTS/g, arg).replace(/\$(\d+)/g, (_, n) => words[Number(n) - 1] ?? "")}`;
           const skillCalls: CollectedToolCall[] = [];
           const result = await runCollecting(skillCalls, "anubis", prompt, c);
           c.reply(`## /${boundCommandEcho(skill.name, "skill")}

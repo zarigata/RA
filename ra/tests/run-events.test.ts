@@ -12,7 +12,11 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRunEventSink, newRunId, type RunEvent } from "../src/run-events.ts";
+import {
+  createRunEventSink, newRunId, sanitizeToolCalls, toolCallsFromError,
+  attachToolCalls, collectToolCallEvent, SESSION_TOOL_CALLS_MAX,
+  SESSION_TOOL_FILES_MAX, type RunEvent, type CollectedToolCall,
+} from "../src/run-events.ts";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
@@ -31,6 +35,74 @@ describe("run-event sink", () => {
       expect(line).not.toContain("\n");
     }
     expect(sink.totals()).toEqual({ tokensIn: 150, tokensOut: 30, costUsd: 0.015 });
+  });
+});
+
+describe("run-events entry bounds (W1-m)", () => {
+  const evil = (key: string) => {
+    const o: Record<string, unknown> = { tool: "read", status: "done" };
+    Object.defineProperty(o, key, { get() { throw new Error("boom"); } });
+    return o;
+  };
+
+  test("sanitize drops unreadable entries, never raw-throws", () => {
+    expect(sanitizeToolCalls([{ tool: "Read", status: "done", files: ["a.ts"], observation: "ok" }]))
+      .toEqual([{ tool: "read", status: "done", files: ["a.ts"], observation: "ok" }]);
+    for (const key of ["tool", "status", "files", "observation"]) {
+      expect(sanitizeToolCalls([evil(key), { tool: "read", status: "done" }]))
+        .toEqual([{ tool: "read", status: "done" }]);
+    }
+    expect(sanitizeToolCalls([new Proxy({}, { get() { throw new Error("boom"); } })])).toEqual([]);
+    expect(sanitizeToolCalls(new Proxy([], { get() { throw new Error("boom"); } }))).toEqual([]);
+    expect(sanitizeToolCalls(null)).toEqual([]);
+    // control-char file names drop; scan is bounded, cap holds
+    expect(sanitizeToolCalls([{ tool: "read", status: "done", files: ["a\nb.ts", "c\rd", "e\0f", "ok.ts"] }])[0]?.files)
+      .toEqual(["ok.ts"]);
+    const huge = sanitizeToolCalls([{ tool: "read", status: "done", files: Array(100_000).fill("x.ts") }]);
+    expect(huge[0]?.files?.length).toBe(SESSION_TOOL_FILES_MAX);
+  });
+
+  test("error salvage is best-effort, never replaces the throw", () => {
+    expect(toolCallsFromError(evil("toolCalls"))).toBeUndefined();
+    expect(toolCallsFromError(null)).toBeUndefined();
+    const frozen = Object.freeze(new Error("x"));
+    expect(() => attachToolCalls(frozen, [{ tool: "read", status: "done" }])).not.toThrow();
+    expect(() => attachToolCalls(new Proxy({}, { set() { throw new Error("boom"); } }),
+      [{ tool: "read", status: "done" }])).not.toThrow();
+    const e = new Error("x") as Error & { toolCalls?: CollectedToolCall[] };
+    attachToolCalls(e, null as unknown as CollectedToolCall[]);
+    expect(e.toolCalls).toBeUndefined();
+    attachToolCalls(e, [{ tool: "read", status: "done" }]);
+    expect(toolCallsFromError(e)).toEqual([{ tool: "read", status: "done" }]);
+  });
+
+  test("collect drops junk and caps growth at record caps", () => {
+    const list: CollectedToolCall[] = [];
+    collectToolCallEvent(list, null as never);
+    collectToolCallEvent(list, { type: "step.tool", step: 0, tool: "read", status: "bogus" } as never);
+    collectToolCallEvent(list, { type: "step.tool", step: 0, tool: "read", status: "done", observation: "hi" });
+    collectToolCallEvent(list, { type: "step.edit", step: 0, tool: "read", files: "nope" } as never);
+    collectToolCallEvent(list, { type: "step.edit", step: 0, tool: "read", files: Array(100_000).fill("x.ts") });
+    expect(list).toEqual([{ tool: "read", status: "done", observation: "hi", files: Array(SESSION_TOOL_FILES_MAX).fill("x.ts") }]);
+    const many: CollectedToolCall[] = [];
+    for (let i = 0; i < SESSION_TOOL_CALLS_MAX + 50; i++) {
+      collectToolCallEvent(many, { type: "step.tool", step: i, tool: "read", status: "done" });
+    }
+    expect(many.length).toBe(SESSION_TOOL_CALLS_MAX);
+  });
+
+  test("sink totals cannot be poisoned; junk events drop", () => {
+    expect(() => createRunEventSink(null as never)).toThrow("write must be a function");
+    const lines: string[] = [];
+    const sink = createRunEventSink((l) => lines.push(l));
+    sink.emit(null as never);
+    const cyclic: Record<string, unknown> = { type: "run.start" };
+    cyclic.self = cyclic;
+    sink.emit(cyclic as never);
+    sink.emit({ type: "step.done", tokensIn: NaN, tokensOut: Infinity, costUsd: -5 } as never);
+    sink.emit({ type: "step.done", tokensIn: 10, tokensOut: 2, costUsd: 0.5 } as never);
+    expect(sink.totals()).toEqual({ tokensIn: 10, tokensOut: 2, costUsd: 0.5 });
+    expect(lines.length).toBe(2);
   });
 });
 

@@ -8443,6 +8443,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     profile-overrides;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m profile-overrides full
+    verification closed (2026-12-25 loop
+    0246Z):** owed sharded verification at
+    b0554da — shard-00 4608/2skip/3 (333
+    files), shard-01 2209/0 (252), 2 pack
+    temp-HOME + 1 contention timeout solo
+    real-HOME 10/0 -> effective ra
+    6820/2skip/0; anubis 545/5skip/0 (54).
+    Single-run clean NOT claimed. Log:
+    hidden_files/verify-0246/.
+  - [x] **W1-m run-events entry bounds
+    (2026-12-25 loop 0246Z):** sanitize
+    raw-threw on throwing getters/proxy
+    entries+array, walked hostile files
+    arrays whole, kept control-char file
+    names; toolCallsFromError raw-threw on
+    throwing getter; attachToolCalls
+    raw-threw on frozen/proxy errors +
+    junk calls (replacing the original
+    throw); collectToolCallEvent raw-threw
+    on null event, spread junk files
+    char-by-char, grew list/files
+    unbounded; sink totals poisoned by
+    NaN/Infinity/negative spend, null/
+    cyclic events raw-threw (proven live
+    at b0554da). Fix: guarded reads drop
+    by shape, bounded files scan +
+    control-char drop, best-effort
+    salvage, collect caps at record caps
+    (64/32), finite-non-negative spend
+    only, junk/cyclic events drop, sink
+    write refused by name. Normal values
+    byte-identical. Proof: +4 tests,
+    negative control pre-fix 5/4, scoped
+    9/0, neighbours session/chat
+    tool-calls + profile-overrides 26/0.
+    Logic-only, no screenshots. Residual:
+    full sharded verification owed next
+    run; next W1-m delegate beyond
+    run-events (shared-surface/resume/
+    skills-portable/promptup-project/
+    system-instruction/provider-compat/
+    completions); CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

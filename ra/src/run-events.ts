@@ -66,11 +66,36 @@ export interface CollectedToolCall {
  * redaction and caps happen at record time (session.ts).
  */
 export function collectToolCallEvent(list: CollectedToolCall[], e: AgentRunEvent): void {
-  if (e.type === "step.tool") {
-    list.push({ tool: e.tool, status: e.status, ...(e.observation ? { observation: e.observation } : {}) });
-  } else {
+  // W1-m entry bounds (PROVISIONAL): junk events/lists drop, growth
+  // caps at the same record caps sanitizeToolCalls enforces, so a
+  // hostile or runaway emitter cannot grow memory unbounded before
+  // record time. Normal agent-loop events are byte-identical.
+  if (!Array.isArray(list) || !e || typeof e !== "object") return;
+  let type: unknown, tool: unknown, status: unknown, observation: unknown, files: unknown;
+  try {
+    type = e.type; tool = e.tool;
+    status = (e as { status?: unknown }).status;
+    observation = (e as { observation?: unknown }).observation;
+    files = (e as { files?: unknown }).files;
+  } catch { return; }
+  if (typeof tool !== "string" || !tool) return;
+  if (type === "step.tool") {
+    if (status !== "done" && status !== "error") return;
+    if (list.length >= SESSION_TOOL_CALLS_MAX) return;
+    list.push({ tool, status, ...(typeof observation === "string" && observation ? { observation } : {}) });
+  } else if (type === "step.edit") {
+    if (!Array.isArray(files)) return;
     const last = list[list.length - 1];
-    if (last && last.tool === e.tool) last.files = [...(last.files ?? []), ...e.files];
+    if (last && last.tool === tool) {
+      const merged = [...(last.files ?? [])];
+      try {
+        for (const f of files) {
+          if (merged.length >= SESSION_TOOL_FILES_MAX) break;
+          if (typeof f === "string" && f) merged.push(f);
+        }
+      } catch { /* unreadable tail drops; collected prefix stands */ }
+      last.files = merged;
+    }
   }
 }
 
@@ -87,28 +112,48 @@ const TOOL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/i;
  * coerce; observations are redacted here so no path can persist a
  * secret-shaped note. Single source — session.ts re-exports it.
  */
+const FILE_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+// PROVISIONAL scan bound: hostile files arrays are not walked whole
+// to fill a 32-entry cap.
+const SESSION_TOOL_FILES_SCAN_MAX = SESSION_TOOL_FILES_MAX * 16;
+
 export function sanitizeToolCalls(raw: unknown): CollectedToolCall[] {
   if (!Array.isArray(raw)) return [];
   const out: CollectedToolCall[] = [];
-  for (const entry of raw.slice(0, SESSION_TOOL_CALLS_MAX)) {
+  let entries: unknown[];
+  try { entries = raw.slice(0, SESSION_TOOL_CALLS_MAX); } catch { return []; }
+  for (const entry of entries) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const e = entry as Record<string, unknown>;
-    if (typeof e.tool !== "string" || !TOOL_NAME_RE.test(e.tool)) continue;
-    if (e.status !== "done" && e.status !== "error") continue;
-    const files = Array.isArray(e.files)
-      ? e.files.filter((f): f is string => typeof f === "string" && f.length > 0 && f.length <= 512)
-        .slice(0, SESSION_TOOL_FILES_MAX)
-      : [];
+    // W1-m entry bounds: unreadable entries (throwing getters/
+    // proxies) drop by shape like any malformed entry — this seam
+    // never raw-throws into session/record paths.
+    let tool: unknown, status: unknown, rawFiles: unknown, rawObservation: unknown;
+    try {
+      const e = entry as Record<string, unknown>;
+      tool = e.tool; status = e.status; rawFiles = e.files; rawObservation = e.observation;
+    } catch { continue; }
+    if (typeof tool !== "string" || !TOOL_NAME_RE.test(tool)) continue;
+    if (status !== "done" && status !== "error") continue;
+    const files: string[] = [];
+    if (Array.isArray(rawFiles)) {
+      try {
+        let scanned = 0;
+        for (const f of rawFiles) {
+          if (files.length >= SESSION_TOOL_FILES_MAX || scanned++ >= SESSION_TOOL_FILES_SCAN_MAX) break;
+          if (typeof f === "string" && f.length > 0 && f.length <= 512 && !FILE_CONTROL_RE.test(f)) files.push(f);
+        }
+      } catch { /* unreadable tail drops; collected prefix stands */ }
+    }
     let observation: string | undefined;
-    if (typeof e.observation === "string" && e.observation) {
-      const safe = redact(e.observation).text.replace(/__VIBEGUARD_\d+__/g, "[redacted]");
+    if (typeof rawObservation === "string" && rawObservation) {
+      const safe = redact(rawObservation).text.replace(/__VIBEGUARD_\d+__/g, "[redacted]");
       observation = safe.length > SESSION_TOOL_OBSERVATION_MAX
         ? `${safe.slice(0, SESSION_TOOL_OBSERVATION_MAX)}…[truncated at ${SESSION_TOOL_OBSERVATION_MAX} chars]`
         : safe;
     }
     out.push({
-      tool: e.tool.toLowerCase(),
-      status: e.status,
+      tool: tool.toLowerCase(),
+      status,
       ...(files.length ? { files } : {}),
       ...(observation ? { observation } : {}),
     });
@@ -124,16 +169,18 @@ export function sanitizeToolCalls(raw: unknown): CollectedToolCall[] {
  * the error carries none — never invented.
  */
 export function toolCallsFromError(e: unknown): CollectedToolCall[] | undefined {
-  const raw = (e as { toolCalls?: unknown } | null)?.toolCalls;
+  let raw: unknown;
+  try { raw = (e as { toolCalls?: unknown } | null)?.toolCalls; } catch { return undefined; }
   const clean = sanitizeToolCalls(raw);
   return clean.length ? clean : undefined;
 }
 
 /** Attach collected calls to a thrown error for salvage upstream. */
 export function attachToolCalls(e: unknown, calls: CollectedToolCall[]): void {
-  if (calls.length && e && typeof e === "object") {
-    (e as { toolCalls?: CollectedToolCall[] }).toolCalls = calls;
-  }
+  // Best-effort salvage: a frozen/proxy error or junk calls must
+  // never replace the original throw with a raw TypeError here.
+  if (!Array.isArray(calls) || !calls.length || !e || typeof e !== "object") return;
+  try { (e as { toolCalls?: CollectedToolCall[] }).toolCalls = calls; } catch { /* salvage drops */ }
 }
 
 export interface RunEventSink {
@@ -148,17 +195,28 @@ export interface RunEventSink {
  * even when the runner throws mid-stage.
  */
 export function createRunEventSink(write: (line: string) => void): RunEventSink {
+  if (typeof write !== "function") {
+    throw new Error("Invalid run-event sink: write must be a function");
+  }
   let tokensIn = 0;
   let tokensOut = 0;
   let costUsd = 0;
+  // Totals are the honest currency for run.end: only finite,
+  // non-negative spend accumulates — a NaN/Infinity/negative
+  // provider figure can never poison every later total.
+  const spend = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
   return {
     emit(event) {
+      if (!event || typeof event !== "object" || typeof event.type !== "string") return;
       if (event.type === "step.done") {
-        tokensIn += event.tokensIn;
-        tokensOut += event.tokensOut;
-        costUsd += event.costUsd;
+        tokensIn += spend(event.tokensIn);
+        tokensOut += spend(event.tokensOut);
+        costUsd += spend(event.costUsd);
       }
-      write(JSON.stringify(event));
+      let line: string;
+      try { line = JSON.stringify(event); } catch { return; }
+      write(line);
     },
     totals: () => ({ tokensIn, tokensOut, costUsd }),
   };

@@ -20,11 +20,29 @@ export type SharedSurface = "board-remote" | "chat-bridge";
 
 export const SHARED_SURFACES: readonly SharedSurface[] = ["board-remote", "chat-bridge"];
 
-/** Refuse an unknown surface by name — never coerce to a known one. */
+/** Guarded own/inherited field read: a throwing getter/proxy
+ * reads as absent-by-shape, never as a raw throw (W1-m). */
+function readField(obj: unknown, key: string): { ok: boolean; value?: unknown } {
+  try {
+    return { ok: true, value: (obj as Record<string, unknown>)[key] };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Refuse an unknown surface by name — never coerce to a known one.
+ * The refusal echoes a bounded slice of a string only; junk shapes
+ * are named by type, never stringified (a hostile toString must
+ * not run, and a huge string must not be serialised whole). */
 export function resolveSharedSurface(value: unknown): SharedSurface {
   if (value === "board-remote" || value === "chat-bridge") return value;
+  const shown = typeof value === "string" ? JSON.stringify(value.slice(0, 80)) : value === null ? "null" : typeof value;
   throw new Error(
-    `shared-surface: unknown surface ${JSON.stringify(String(value)).slice(0, 80)} — expected one of ${SHARED_SURFACES.join(", ")}`,
+    `shared-surface: unknown surface ${shown} — expected one of ${SHARED_SURFACES.join(", ")}`,
   );
 }
 
@@ -36,7 +54,9 @@ export interface ServiceIdentity {
 }
 
 export function serviceIdentityFor(surface: SharedSurface): ServiceIdentity {
-  return Object.freeze({ kind: "service" as const, id: `svc:${surface}`, surface });
+  // Resolve first: a junk surface must never mint a service id.
+  const resolved = resolveSharedSurface(surface);
+  return Object.freeze({ kind: "service" as const, id: `svc:${resolved}`, surface: resolved });
 }
 
 export const STEERER_MAX_CHARS = 64;
@@ -54,11 +74,27 @@ const RESERVED_STEERER_RE = /^(?:service|system|svc(?::.*)?|ra-service|feverbug-
  * "user" is also refused — shared-surface attribution must name
  * the actual human.
  */
+/** Bounded scan for a steerer name: the cleaned result caps at
+ * STEERER_MAX_CHARS, so cleaning a hostile megabyte whole is waste. */
+export const STEERER_SCAN_CHARS = 8_192;
+
 export function normalizeSteerer(raw: unknown, opts: { requireHuman?: boolean } = {}): string {
   if (typeof raw !== "string") {
     throw new Error(`shared-surface: steerer name must be a string, got ${raw === null ? "null" : typeof raw}`);
   }
+  if (!isRecord(opts)) {
+    throw new Error("shared-surface: steerer options must be an object");
+  }
+  const requireHuman = readField(opts, "requireHuman");
+  if (!requireHuman.ok) {
+    throw new Error("shared-surface: steerer options are unreadable");
+  }
   const cleaned = raw
+    .slice(0, STEERER_SCAN_CHARS)
+    // Controls, label brackets, and bidi/zero-width format chars:
+    // a name must not visually spoof a reserved identity either
+    // ("serv\u200Bice", bidi-reversed labels).
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "")
     .replace(/[\u0000-\u001f\u007f[\]]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -68,7 +104,7 @@ export function normalizeSteerer(raw: unknown, opts: { requireHuman?: boolean } 
   if (RESERVED_STEERER_RE.test(cleaned)) {
     throw new Error(`shared-surface: steerer name "${cleaned}" is reserved for the service identity and cannot be claimed by a human`);
   }
-  if (opts.requireHuman && cleaned.toLowerCase() === "user") {
+  if (requireHuman.value && cleaned.toLowerCase() === "user") {
     throw new Error('shared-surface: steerer name "user" is the legacy local label — shared-surface attribution requires the actual human name');
   }
   return cleaned;
@@ -95,26 +131,56 @@ export interface ScrubbedEnv {
  * `serviceEnvNames` (operator-declared service credentials for the
  * surface). The input object is never mutated.
  */
+/** Hostile-entry caps (W1-m): a real process env is far below
+ * these; beyond them the input is refused by name, never walked
+ * or copied whole. */
+export const ENV_ENTRY_CAP = 4_096;
+export const SERVICE_ENV_NAME_CAP = 256;
+
 export function scrubPersonalSecretEnv(
   env: Record<string, string | undefined>,
   serviceEnvNames: readonly string[] = [],
 ): ScrubbedEnv {
+  if (!isRecord(env)) {
+    throw new Error(`shared-surface: env must be an object, got ${env === null ? "null" : Array.isArray(env) ? "array" : typeof env}`);
+  }
+  if (!Array.isArray(serviceEnvNames)) {
+    throw new Error("shared-surface: service env names must be an array of env var names");
+  }
+  if (serviceEnvNames.length > SERVICE_ENV_NAME_CAP) {
+    throw new Error(`shared-surface: service env names exceed the ${SERVICE_ENV_NAME_CAP}-name cap`);
+  }
   const service = new Set<string>();
   for (const name of serviceEnvNames) {
-    if (!ENV_NAME_RE.test(name)) {
-      throw new Error(`shared-surface: service env name ${JSON.stringify(String(name)).slice(0, 80)} is not a valid env var name`);
+    if (typeof name !== "string" || !ENV_NAME_RE.test(name)) {
+      const shown = typeof name === "string" ? JSON.stringify(name.slice(0, 80)) : name === null ? "null" : typeof name;
+      throw new Error(`shared-surface: service env name ${shown} is not a valid env var name`);
     }
     service.add(name);
   }
+  let keys: string[];
+  try {
+    keys = Object.keys(env);
+  } catch {
+    throw new Error("shared-surface: env is unreadable");
+  }
+  if (keys.length > ENV_ENTRY_CAP) {
+    throw new Error(`shared-surface: env exceeds the ${ENV_ENTRY_CAP}-entry cap`);
+  }
   const out: Record<string, string> = {};
   const removedNames: string[] = [];
-  for (const [name, value] of Object.entries(env)) {
-    if (value === undefined) continue;
+  for (const name of keys) {
+    const read = readField(env, name);
+    // Throwing getter / non-string junk: dropped by shape, never
+    // copied into the run env and never a raw throw.
+    if (!read.ok || typeof read.value !== "string") continue;
     if (PERSONAL_SECRET_ENV_RE.test(name) && !service.has(name)) {
       removedNames.push(name);
       continue;
     }
-    out[name] = value;
+    // defineProperty so a "__proto__" entry is stored as data,
+    // not swallowed by the prototype setter.
+    Object.defineProperty(out, name, { value: read.value, enumerable: true, writable: true, configurable: true });
   }
   removedNames.sort();
   return { env: out, removedNames };
@@ -154,12 +220,24 @@ export function beginSharedSurfaceRun(
   opts: SharedSurfaceRunOptions,
   env: Record<string, string | undefined>,
 ): { stamp: SharedRunStamp; env: Record<string, string> } {
-  const surface = resolveSharedSurface(opts.surface);
-  const scrubbed = scrubPersonalSecretEnv(env, opts.serviceEnvNames ?? []);
+  if (!isRecord(opts)) {
+    throw new Error("shared-surface: run options must be an object");
+  }
+  const surfaceField = readField(opts, "surface");
+  const launchedByField = readField(opts, "launchedBy");
+  const serviceEnvField = readField(opts, "serviceEnvNames");
+  if (!surfaceField.ok || !launchedByField.ok || !serviceEnvField.ok) {
+    throw new Error("shared-surface: run options are unreadable");
+  }
+  const surface = resolveSharedSurface(surfaceField.value);
+  const scrubbed = scrubPersonalSecretEnv(
+    env,
+    (serviceEnvField.value ?? []) as readonly string[],
+  );
   const stamp: SharedRunStamp = Object.freeze({
     identity: serviceIdentityFor(surface),
-    ...(opts.launchedBy !== undefined
-      ? { launchedBy: normalizeSteerer(opts.launchedBy, { requireHuman: true }) }
+    ...(launchedByField.value !== undefined
+      ? { launchedBy: normalizeSteerer(launchedByField.value, { requireHuman: true }) }
       : {}),
     personalSecretEnvRemoved: Object.freeze([...scrubbed.removedNames]),
     steering: Object.freeze([]),
@@ -174,17 +252,47 @@ export function beginSharedSurfaceRun(
  * earlier attribution cannot be overwritten or re-attributed.
  * Beyond the cap, inputs are counted in `steeringOverflow`.
  */
+/** Latest steering timestamp accepted (9999-12-31): finite alone
+ * admits 1e308, which no clock produced. */
+export const STEERING_TS_MAX = 253_402_300_799_999;
+
 export function attributeSteering(stamp: SharedRunStamp, steerer: unknown, ts: number = Date.now()): SharedRunStamp {
   const name = normalizeSteerer(steerer, { requireHuman: true });
-  if (!Number.isFinite(ts) || ts < 0) {
+  if (!Number.isFinite(ts) || ts < 0 || ts > STEERING_TS_MAX) {
     throw new Error(`shared-surface: steering timestamp must be a finite non-negative number, got ${String(ts)}`);
   }
-  if (stamp.steering.length >= STEERING_ATTRIBUTION_CAP) {
-    return Object.freeze({ ...stamp, steeringOverflow: stamp.steeringOverflow + 1 });
+  if (!isRecord(stamp)) {
+    throw new Error("shared-surface: steering stamp must be an object");
+  }
+  const steeringField = readField(stamp, "steering");
+  const overflowField = readField(stamp, "steeringOverflow");
+  const identityField = readField(stamp, "identity");
+  if (!steeringField.ok || !overflowField.ok || !identityField.ok) {
+    throw new Error("shared-surface: steering stamp is unreadable");
+  }
+  if (!Array.isArray(steeringField.value)) {
+    throw new Error("shared-surface: steering stamp attribution must be an array");
+  }
+  const overflow = overflowField.value;
+  if (typeof overflow !== "number" || !Number.isSafeInteger(overflow) || overflow < 0) {
+    throw new Error("shared-surface: steering stamp overflow must be a non-negative integer");
+  }
+  // The stamp must carry a real service identity: attribution
+  // never launders a forged/junk identity into a frozen stamp.
+  const identity = identityField.value;
+  const identitySurface = isRecord(identity) ? readField(identity, "surface") : { ok: false as const };
+  const identityId = isRecord(identity) ? readField(identity, "id") : { ok: false as const };
+  const surface = resolveSharedSurface(identitySurface.ok ? identitySurface.value : undefined);
+  if (!identityId.ok || identityId.value !== `svc:${surface}`) {
+    throw new Error("shared-surface: steering stamp identity is not a service identity");
+  }
+  const steering = steeringField.value as readonly SteeringAttribution[];
+  if (steering.length >= STEERING_ATTRIBUTION_CAP) {
+    return Object.freeze({ ...stamp, steeringOverflow: overflow + 1 });
   }
   const entry: SteeringAttribution = Object.freeze({ steerer: name, ts });
   return Object.freeze({
     ...stamp,
-    steering: Object.freeze([...stamp.steering, entry]),
+    steering: Object.freeze([...steering, entry]),
   });
 }

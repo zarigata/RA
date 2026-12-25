@@ -8487,6 +8487,49 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     system-instruction/provider-compat/
     completions); CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m shared-surface entry bounds
+    (2026-12-25 loop 0316Z):** junk surface
+    minted a service identity
+    (svc:evil / object toString), unknown-
+    surface refusal ran hostile toString
+    and serialised huge strings whole;
+    steerer junk opts raw-threw, bidi/
+    zero-width format chars survived
+    (serv\u200Bice spoofed past reserved);
+    env scrub raw-threw on null/getter
+    env, copied non-string junk values,
+    accepted a string/null service-name
+    list by coercion, swallowed
+    __proto__; begin junk opts raw-threw;
+    attribute spread junk steering
+    string char-by-char, NaN/negative
+    overflow poisoned, 1e308 ts accepted,
+    forged identity laundered (proven
+    live at 9393bf4). Fix: resolve-first
+    identity, type-named bounded refusal,
+    format-char strip + bounded steerer
+    scan, guarded env reads dropping junk
+    by shape with entry/name caps and
+    __proto__ as data, guarded opts/stamp
+    refused by name, overflow/ts/identity
+    validated. Normal values unchanged.
+    Proof: owed full verification at
+    9393bf4 first (ra shard-00 4329/2
+    pack temp-HOME pair, shard-01
+    1957/0, solo pack real-HOME 7/0 ->
+    effective ra 6288/0, anubis
+    545/5skip/0; single-run clean NOT
+    claimed); +4 tests, negative control
+    pre-fix 18/4, scoped 22/0, neighbours
+    board-run + run-events 54/0 total.
+    Logic-only, no screenshots. Residual:
+    full sharded verification owed next
+    run; next W1-m delegate beyond
+    shared-surface (resume/skills-
+    portable/promptup-project/system-
+    instruction/provider-compat/
+    completions); CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

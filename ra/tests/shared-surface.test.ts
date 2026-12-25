@@ -345,3 +345,56 @@ describe("Board remote surface wiring", () => {
     expect(remote.snapshot().status).toBe("idle");
   });
 });
+
+describe("shared-surface entry bounds (W1-m)", () => {
+  test("junk surface never mints a service identity; refusal never runs hostile toString", () => {
+    expect(() => serviceIdentityFor("evil" as never)).toThrow(/unknown surface/);
+    expect(() => serviceIdentityFor({ toString: () => "svc:board-remote" } as never)).toThrow(/unknown surface object/);
+    expect(() =>
+      resolveSharedSurface({ toString() { throw new Error("boom-raw"); } }),
+    ).toThrow(/unknown surface object/);
+    expect(() => resolveSharedSurface(Symbol("x"))).toThrow(/unknown surface symbol/);
+    expect(serviceIdentityFor("chat-bridge").id).toBe("svc:chat-bridge");
+  });
+
+  test("steerer: junk opts refused by name, bidi/zero-width spoof stripped, reserved still refused", () => {
+    expect(() => normalizeSteerer("ana", null as never)).toThrow(/options must be an object/);
+    expect(normalizeSteerer("ana\u202Eecivres")).toBe("anaecivres");
+    expect(() => normalizeSteerer("serv\u200Bice")).toThrow(/reserved/);
+    expect(normalizeSteerer("ana maria")).toBe("ana maria");
+  });
+
+  test("env scrub: junk env/names refused by name, junk values dropped, __proto__ stored as data", () => {
+    expect(() => scrubPersonalSecretEnv(null as never)).toThrow(/env must be an object/);
+    expect(() => scrubPersonalSecretEnv({ PATH: "/bin" }, "PATH" as never)).toThrow(/must be an array/);
+    expect(() => scrubPersonalSecretEnv({}, [null] as never)).toThrow(/not a valid env var name/);
+    const getterEnv = Object.defineProperty({ OK: "v" }, "PATH", {
+      enumerable: true,
+      get() { throw new Error("getter-raw"); },
+    });
+    expect(scrubPersonalSecretEnv(getterEnv).env).toEqual({ OK: "v" });
+    expect(scrubPersonalSecretEnv({ PATH: 123, HOME: { x: 1 }, OK: "v" } as never).env).toEqual({ OK: "v" });
+    const protoEnv = JSON.parse('{"__proto__":"polluted","PATH":"/bin"}') as Record<string, string>;
+    const scrubbed = scrubPersonalSecretEnv(protoEnv);
+    expect(Object.keys(scrubbed.env).sort()).toEqual(["PATH", "__proto__"]);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  test("begin/attribute: junk opts/stamp refused by name, overflow/ts poison refused, normal stamp unchanged", () => {
+    expect(() => beginSharedSurfaceRun(null as never, {})).toThrow(/run options must be an object/);
+    expect(() =>
+      beginSharedSurfaceRun(Object.defineProperty({}, "surface", { get() { throw new Error("surf-raw"); } }), {}),
+    ).toThrow(/run options are unreadable/);
+    const { stamp } = beginSharedSurfaceRun({ surface: "board-remote", launchedBy: "ana" }, { PATH: "/bin" });
+    expect(() => attributeSteering(null as never, "ana", 1)).toThrow(/stamp must be an object/);
+    expect(() => attributeSteering({ ...stamp, steering: "nope" } as never, "ana", 1)).toThrow(/attribution must be an array/);
+    expect(() =>
+      attributeSteering({ ...stamp, steering: Array(256).fill({ steerer: "ana", ts: 1 }), steeringOverflow: Number.NaN }, "ana", 1),
+    ).toThrow(/overflow must be a non-negative integer/);
+    expect(() => attributeSteering(stamp, "ana", 1e308)).toThrow(/timestamp/);
+    expect(() =>
+      attributeSteering({ ...stamp, identity: { kind: "service", id: "svc:evil", surface: "evil" } } as never, "ana", 1),
+    ).toThrow(/unknown surface|not a service identity/);
+    expect(attributeSteering(stamp, "ana", 1000).steering).toEqual([{ steerer: "ana", ts: 1000 }]);
+  });
+});

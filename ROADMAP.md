@@ -8568,6 +8568,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     AGENTS.md dir/binary blocking RA.md
     left as design; CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m resume entry bounds +
+    brand-inventory drift fix (2026-12-25
+    loop 0416Z):** owed verification at
+    08ccca8 found brand-inventory doc
+    drift REAL (ra 34626 doc vs 34624
+    scan, solo-confirmed; pack temp-HOME
+    pair solo-passed real-HOME) — doc
+    regenerated. Resume probe proven at
+    08ccca8: buildHandoff hostile input
+    500,948,818 chars, junk TypeErrors,
+    saveHandoff role ../../escape wrote
+    outside handoffs/<slug>, budget
+    NaN/Infinity, notice NaN/negative.
+    Fix: junk-safe bounded text/labels/
+    numbers (objective 16k, files 50x300
+    omitted named, todos 100, recent
+    role/content capped, format chars
+    stripped, normal byte-identical),
+    continuation objective/handoff capped
+    named, budget/notice finite-floored,
+    saveHandoff role filename-sanitised
+    (no traversal), content capped.
+    Proof: owed full verification at
+    08ccca8 first (shard-00 4337/2 pack
+    temp-HOME, shard-01 1956/1 brand
+    drift, solo pack+brand 18/1 ->
+    effective ra 6295/1-real, anubis
+    545/5skip/0; single-run clean NOT
+    claimed); +4 tests, negative control
+    pre-fix 3 fail/10 pass, scoped
+    adaptive+context-watermark 45/0.
+    Logic-only, no screenshots. Residual:
+    full sharded verification owed next
+    run; next W1-m delegate beyond resume
+    (skills-portable/system-instruction/
+    provider-compat/completions);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

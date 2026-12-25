@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { runTaskAgent, getLiveContextState } from "../src/agent.ts";
-import { resumeStepBudget, buildHandoff, buildContinuationTask, lowContextNotice } from "../src/resume.ts";
+import { resumeStepBudget, buildHandoff, buildContinuationTask, lowContextNotice, saveHandoff } from "../src/resume.ts";
 import { contextPolicy, ContextLedger } from "../../anubis/src/context-limits.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
 import { slugifyCwd } from "../../anubis/src/config.ts";
@@ -55,6 +55,57 @@ describe("handoff packet", () => {
     expect(task).toContain("Fix the off-by-one bug");
     expect(task).toContain("# RA handoff — ptah");
     expect(task).toContain("Do NOT redo");
+  });
+
+  test("hostile handoff is bounded, format chars stripped, omissions named (W1-m)", () => {
+    const huge = "x".repeat(100_000);
+    const h = buildHandoff({
+      role: "r\u202E" + huge, objective: huge + "\u200B", reason: "low-context",
+      continuation: Number.NaN, model: "m\u200B" + huge,
+      windowTokens: Number.POSITIVE_INFINITY, usedTokens: -5,
+      filesWritten: Array.from({ length: 5_000 }, (_, i) => `f${i}-` + huge),
+      todos: [], lastAssistant: huge,
+      recent: Array.from({ length: 100 }, () => ({ role: "u\u202E" + huge, content: huge })),
+    } as never);
+    expect(h.length).toBeLessThan(40_000);
+    expect(h).not.toContain("\u202E");
+    expect(h).not.toContain("\u200B");
+    expect(h).toContain("4950 more files omitted");
+    expect(h).toContain("truncated:");
+    expect(() => buildHandoff(null as never)).not.toThrow();
+    expect(buildHandoff({ objective: null, filesWritten: "nope", recent: "nope" } as never)).toContain("(none yet)");
+  });
+
+  test("junk continuation/budget/notice degrade to finite bounded values (W1-m)", () => {
+    const huge = "y".repeat(100_000);
+    const t = buildContinuationTask(huge + "\u202E", huge, Number.NaN, Number.POSITIVE_INFINITY);
+    expect(t.length).toBeLessThan(55_000);
+    expect(t).toContain("CONTINUATION 0/0");
+    expect(t).not.toContain("\u202E");
+    expect(() => buildContinuationTask(null as never, undefined as never, "x" as never, null as never)).not.toThrow();
+    expect(resumeStepBudget(Number.NaN, 0)).toBe(2);
+    expect(resumeStepBudget(Number.POSITIVE_INFINITY, 0)).toBe(2);
+    expect(resumeStepBudget(16, -1)).toBe(16);
+    expect(resumeStepBudget(16, 0.5)).toBe(16);
+    expect(lowContextNotice(Number.NaN)).toContain("~0 tokens");
+    expect(lowContextNotice(-1e20)).toContain("~0 tokens");
+  });
+
+  test("saveHandoff role cannot traverse out of the handoffs dir (W1-m)", () => {
+    const p = saveHandoff("/tmp/proj", "../../escape\u202E", Number.NaN, "hello");
+    try {
+      expect(p).toContain("/handoffs/");
+      expect(p.split("/").pop()).not.toContain("..");
+      expect(p).not.toContain("\u202E");
+      expect(readFileSync(p, "utf-8")).toBe("hello");
+    } finally { rmSync(p, { force: true }); }
+  });
+
+  test("normal resume surfaces stay byte-identical in shape (W1-m)", () => {
+    expect(buildContinuationTask("Fix the off-by-one bug", "# RA handoff \u2014 ptah", 1, 3))
+      .toContain("CONTINUATION 1/3 of an interrupted agent run");
+    expect(lowContextNotice(1200)).toContain("(~1200 tokens of headroom left)");
+    expect(resumeStepBudget(16, 1)).toBe(12);
   });
 
   test("the low-context notice asks for objective + TODO restatement", () => {

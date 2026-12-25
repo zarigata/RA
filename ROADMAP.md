@@ -9151,9 +9151,16 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     traversal write) + import fail.
     Logic-only, no screenshots. Brand
     inventory regen (4522 files).
-    Residual: full sharded verification
-    at slice HEAD OWED (owner next run
-    if shards do not land this run);
+    Verification at 5df22cf NOT
+    single-run clean: shard0 2776/0,
+    shard1 2256/2skip/1 (tmp-leak: new
+    test mkdtemp without rmSync — real
+    slice defect, fixed same run),
+    shard2 1523/1 (CLI spawn timeout
+    under contention, solo 5/0),
+    anubis 536/2skip/0; ra effective
+    6557/0 after fix solo re-runs.
+    Residual: none owed;
     next W1-m delegate beyond
     iterate/repair (failures.ts entry
     delegates); CONFIG_FILE_MAX_BYTES

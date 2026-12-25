@@ -9,7 +9,7 @@
 // refusals, fail-closed, caps, valid paths unchanged.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -120,6 +120,7 @@ describe("W1-m iterate entry bounds", () => {
     expect(() => saveProposal({ id: "../escaped" } as never, join(dir, "props"))).toThrow(IterateError);
     expect(existsSync(join(dir, "escaped.json"))).toBe(false);
     expect(() => loadProposal("a/b", dir)).toThrow("basename");
+    rmSync(dir, { recursive: true, force: true });
   });
 
   test("__proto__ gate record is stored, not swallowed", () => {
@@ -140,5 +141,6 @@ describe("W1-m iterate entry bounds", () => {
     const huge = { version: 1 as const, profiles: { x: { reason: "y".repeat(5_000_000) } } } as never;
     expect(() => saveGateState(huge, join(dir, "gate.json"))).toThrow("cap");
     expect(existsSync(join(dir, "gate.json"))).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

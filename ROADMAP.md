@@ -9865,6 +9865,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond tui
+    history: tui/markdown.ts entry
+    bounds DONE 2026-12-25 (loop
+    2246Z):** render bounds capped
+    widths/shapes, but hostile probe
+    raw-threw on partial style (only
+    accent checked) and throwing
+    style getter, coerced junk style
+    returns to "[object Object]",
+    echoed model ANSI/OSC/control
+    verbatim (OSC-8 link, CSI clear
+    in code fence, BEL, NUL), and
+    renderTable split/validated all
+    200k rows before its 200 cap.
+    Now PROVISIONAL: each style fn
+    validated/wrapped alone (junk/
+    throwing/non-string degrades to
+    default or plain), source escape/
+    control stripped (newline/tab
+    survive; wrap/truncateVisible
+    stay ANSI-aware), table scan
+    stops at row cap with omission
+    count from array length, cells
+    pre-cut 1024 before width math;
+    valid output byte-identical
+    (50-case old-vs-new compare 0
+    diffs). Proof: +4 tests
+    tui-markdown-entry-bounds (602
+    offline entries), negative
+    control pre-fix 0 pass/1 fail
+    import (caps absent). Logic-only,
+    no screenshots. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-2246. Residual:
+    W1-m delegate queue beyond tui
+    markdown (next unbounded entry
+    delegate, e.g. tui/palette.ts);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

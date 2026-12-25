@@ -33,6 +33,44 @@ const clampMdWidth = (w: unknown, fallback = 100): number =>
     : fallback;
 const mdStr = (v: unknown): string => (typeof v === "string" ? v : "");
 
+/** Entry bounds (W1-m delegate beyond tui/history, PROVISIONAL):
+ *  render bounds above capped widths/shapes, but entry delegates
+ *  still leaked: a partial style object (only accent checked) or a
+ *  throwing getter raw-threw, junk style returns coerced to
+ *  "[object Object]", model text echoed ANSI/OSC/control sequences
+ *  verbatim into the terminal (OSC-8 links, CSI clear, BEL, NUL —
+ *  incl. inside code fences), and renderTable split/validated every
+ *  row before its 200-row cap (200k rows scanned to show 200).
+ *  Now: each style fn is validated/wrapped alone (junk/throwing/
+ *  non-string return degrades to default or plain text), source
+ *  escape/control sequences are stripped before rendering (newline/
+ *  tab survive; wrap/truncateVisible stay ANSI-aware for already-
+ *  styled strings), table scan stops at the row cap with the
+ *  omission count taken from the array length, cells are pre-cut
+ *  before width math (display already truncates to <=28). Valid
+ *  markdown + valid style render byte-identical. */
+export const MD_CELL_MAX_CHARS = 1024;
+const stripMdControls = (s: string): string =>
+  s
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-Z\\-_]/g, "")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, " ");
+function safeStyle(st: unknown): MdStyle {
+  const pick = (key: keyof MdStyle): ((s: string) => string) => {
+    let fn: unknown;
+    try { fn = (st as Record<string, unknown> | null)?.[key]; } catch { fn = undefined; }
+    const use = typeof fn === "function" ? (fn as (s: string) => unknown) : defaultMdStyle[key];
+    return (s: string) => {
+      try {
+        const r = use(s);
+        return typeof r === "string" ? r : s;
+      } catch { return s; }
+    };
+  };
+  return { accent: pick("accent"), muted: pick("muted"), strong: pick("strong"), error: pick("error") };
+}
+
 function inline(s: string, st: MdStyle): string {
   let out = s;
   out = out.replace(/`([^`]+)`/g, (_, c) => st.accent(c));
@@ -47,9 +85,9 @@ function inline(s: string, st: MdStyle): string {
  */
 export function renderMarkdown(md: string, st: MdStyle = defaultMdStyle, width = 100): string[] {
   width = clampMdWidth(width);
-  if (!st || typeof st.accent !== "function") st = defaultMdStyle;
+  st = safeStyle(st);
   const lines: string[] = [];
-  const src = mdStr(md).replace(/\r\n/g, "\n").split("\n");
+  const src = stripMdControls(mdStr(md).replace(/\r\n?/g, "\n")).split("\n");
   let inCode = false;
   let codeLang = "";
   let code: string[] = [];
@@ -128,16 +166,30 @@ export function renderMarkdown(md: string, st: MdStyle = defaultMdStyle, width =
  * not a GFM table.
  */
 export function renderTable(rows: string[], st: MdStyle = defaultMdStyle, width: number): string[] | null {
-  if (!Array.isArray(rows) || rows.length < 2 || !rows.every((r) => typeof r === "string")) return null;
-  if (!st || typeof st.strong !== "function") st = defaultMdStyle;
+  if (!Array.isArray(rows)) return null;
+  let totalRows = 0;
+  try { totalRows = rows.length; } catch { return null; }
+  if (!Number.isFinite(totalRows) || totalRows < 2) return null;
+  st = safeStyle(st);
   width = clampMdWidth(width);
-  const cells = rows.map((r) => r.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim()));
+  // Scan only what can render (header + separator + capped body);
+  // rows past the cap are counted for the omission note, not split.
+  const scanned: string[] = [];
+  for (let i = 0; i < Math.min(totalRows, MD_TABLE_ROWS_MAX + 2); i++) {
+    let r: unknown;
+    try { r = rows[i]; } catch { return null; }
+    if (typeof r !== "string") return null;
+    scanned.push(r);
+  }
+  const cells = scanned.map((r) =>
+    stripMdControls(r).replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|")
+      .map((c) => c.trim().slice(0, MD_CELL_MAX_CHARS)));
   if (!cells.every((c) => c.length === cells[0].length && c.length > 0)) return null;
   if (!cells[1].every((c) => /^:?-{2,}:?$/.test(c))) return null;
   const totalCols = cells[0].length;
   const cols = Math.min(totalCols, MD_TABLE_COLS_MAX);
-  const allBody = [cells[0], ...cells.slice(2)];
-  const body = allBody.slice(0, MD_TABLE_ROWS_MAX + 1).map((r) => r.slice(0, cols));
+  const allBodyCount = totalRows - 1;
+  const body = [cells[0], ...cells.slice(2)].slice(0, MD_TABLE_ROWS_MAX + 1).map((r) => r.slice(0, cols));
   const sizes = Array.from({ length: cols }, (_, i) =>
     Math.min(28, body.reduce((m, r) => Math.max(m, visibleWidth(r[i])), 0)));
   const total = sizes.reduce((a, b) => a + b, 0) + (cols + 1) * 3 - 2;
@@ -160,7 +212,7 @@ export function renderTable(rows: string[], st: MdStyle = defaultMdStyle, width:
     ...body.slice(1).map((r) => fmt(r, (s) => s)),
     bot,
   ];
-  if (allBody.length > body.length) out.push(`… [+${allBody.length - body.length} more table rows omitted in render]`);
+  if (allBodyCount > body.length) out.push(`… [+${allBodyCount - body.length} more table rows omitted in render]`);
   if (totalCols > cols) out.push(`… [+${totalCols - cols} more table columns omitted in render]`);
   return out;
 }

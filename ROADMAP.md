@@ -8318,6 +8318,56 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     verification owed next run;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m tool-output full
+    verification CLOSED 2026-12-25
+    loop 0116Z at 9ee2bf3:** sharded
+    offline temp-HOME shard-00
+    4602 pass/2 skip/2 fail (333
+    files), shard-01 2206/1 (252);
+    all 3 fails solo-proven outside
+    slice (pack-inventory temp-HOME
+    x2, solo real-HOME 7/0; cli
+    harness render-bounds load
+    timeout, solo temp-HOME 5/0)
+    -> effective ra 6811 pass/2
+    skip/0; anubis 545/5skip/0
+    (54 files). Single-run clean
+    NOT claimed. Logic-only, no
+    screenshots. Residual: next
+    W1-m delegate beyond
+    tool-output;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
+  - [x] **W1-m permissions-view
+    entry bounds (2026-12-25 loop
+    0116Z):** throwing getters/
+    proxies on permission/tool/
+    rule/mode/edit_review/sandbox
+    raw-threw despite safe
+    delegates (proven live at
+    9ee2bf3), blank/non-string
+    mode/edit-review/sandbox
+    fields rendered blank, falsy
+    explicit/wildcard rules
+    misattributed to default.
+    Fix: safe reads throughout,
+    unreadable fields degrade to
+    named defaults (ask/auto/
+    workspace-write/deny),
+    present-but-falsy rules stay
+    config-sourced. Proof: +2
+    tests in
+    ra/tests/permission-escalation-core-bounds.test.ts
+    (already offline-registered),
+    negative control pre-fix
+    14 pass/2 fail, scoped+
+    neighbours 35/0 (3 files),
+    brand inventory regen 12/0.
+    Logic-only, no screenshots.
+    Residual: full sharded
+    verification owed next run;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

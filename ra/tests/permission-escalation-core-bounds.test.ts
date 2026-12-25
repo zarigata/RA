@@ -103,6 +103,31 @@ describe("permission core bounds", () => {
     expect(formatPermissions(N, THROWER)).toContain("mode: ask");
     expect(formatPermissions({ permission: "x" } as never, "/tmp/ra.json")).toContain("persisted bash prefixes");
   });
+
+  test("permissions viewer: throwing getters/proxies never crash, defaults named", () => {
+    const proxy = { permission: { tool: new Proxy({}, { get() { throw new Error("boom"); } }) } } as never;
+    for (const bad of [getter("permission"), getter("edit_review"), getter("sandbox"),
+      { permission: getter("mode") }, { sandbox: getter("mode") },
+      { permission: getter("tool") }, { permission: { tool: getter("bash") } }, proxy] as never[]) {
+      expect(() => formatPermissions(bad, "/tmp/ra.json")).not.toThrow();
+      expect(formatPermissions(bad, "/tmp/ra.json")).toContain("mode: ask");
+      expect(() => permissionRows(bad, "/tmp/ra.json")).not.toThrow();
+    }
+    expect(permissionRows(getter("permission"), "/x").every((r) => r.source === "default")).toBe(true);
+  });
+
+  test("permissions viewer: blank/non-string fields default, falsy rule still config-sourced", () => {
+    const blank = formatPermissions({ permission: { mode: "" }, edit_review: {}, sandbox: { mode: 1, network: null } } as never, "/x");
+    expect(blank).toContain("mode: ask");
+    expect(blank).toContain("edit review: auto");
+    expect(blank).toContain("sandbox: mode=workspace-write network=deny");
+    const falsy = permissionRows({ permission: { tool: { bash: 0, "*": false } } } as never, "/tmp/ra.json");
+    expect(falsy.find((r) => r.tool === "bash")).toMatchObject({ level: "ask", source: "config /tmp/ra.json" });
+    expect(falsy.find((r) => r.tool === "read")?.source).toBe("config /tmp/ra.json (wildcard *)");
+    const normal = formatPermissions({ permission: { mode: "auto", tool: { bash: "deny" } }, edit_review: "manual" } as never, "/tmp/ra.json");
+    expect(normal).toContain("mode: auto");
+    expect(normal).toContain("edit review: manual");
+  });
 });
 
 describe("approvals core bounds", () => {

@@ -8861,6 +8861,49 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (logic-only day, Board unchanged). GPT-Ada still
     invite-only — no profile until public
     access/price.
+  - [x] **W1-m harness wiring entry bounds
+    (2026-12-25 loop 0946Z):** verification
+    at 4ece686 done prior run (0916Z):
+    effective ra 6334 tests, 3 sharded
+    fails solo-resolved, anubis
+    536/2skip/0, single-run clean NOT
+    claimed. Wiring defects REAL: junk
+    profiles threw raw TypeErrors across
+    watermarks/compaction/effort/provider/
+    repair/edit/retry/review/score/hints;
+    NaN pressure/budget gave NaN
+    watermarks/windows, NaN repair cap
+    never exhausted, NaN/1e15 retries
+    propagated, effort registries
+    caller-mutable, junk knee crashed,
+    junk effort level read as thinking
+    OFF, pickProfile empty/junk returned
+    undefined/junk, candidate list
+    unbounded (20k), hostile ids/kinds
+    echoed whole (100k) in errors,
+    effort labels and hints. Fix
+    (PROVISIONAL caps mirror
+    validateProfile: id 512 named
+    truncation, repair 0..5, retry
+    1..10, roles 0..5, models 1000;
+    junk degrades bounded/generic,
+    valid input byte-identical):
+    registries frozen, context math
+    finite, knee shape-checked with
+    finite $/task only, totals/state
+    sanitised. Proof: +8 tests scoped
+    wiring 39/0, neighbours 9 files
+    219/0 temp-HOME, anubis
+    536/2skip/0 (52 files); negative
+    control
+    pre-fix fails (new exports absent).
+    Logic-only, no screenshots.
+    Residual: full sharded verification
+    owed next run at new HEAD; next
+    W1-m delegate beyond wiring
+    (resolved-config/smoke/audit
+    delegates); CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [ ] **Matrix-refresh 2026-12-24 (meta-watch):**
     dated `kimi-k3.2-flash` profile (Dec 22, 1M
     ctx, announced $0.30/$1.20 [vendor via

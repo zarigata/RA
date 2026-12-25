@@ -48,6 +48,38 @@ import {
 } from "../../../anubis/src/context-limits.ts";
 import type { RaConfig } from "../../../anubis/src/config.ts";
 
+// W1-m wiring entry bounds (2026-12-25): this layer is called with
+// registry/config/run-record shapes, yet junk profiles threw raw
+// TypeErrors, NaN pressure/budget/retry values propagated as NaN
+// watermarks/windows/retries, a NaN repair cap never exhausted, the
+// effort registries were caller-mutable, and hostile ids/kinds rode
+// whole (100k proven) into errors and effort labels. Caps mirror
+// validateProfile (repair 0..5, retry 1..10, roles 0..5, id 512) and
+// prior W1-m slices; valid input is byte-identical. Junk degrades to
+// bounded defaults (generic profile for non-objects) — resolution
+// still fails loudly on an invalid RESOLVED profile below.
+export const WIRING_ID_MAX_CHARS = 512;
+export const WIRING_MODELS_MAX = 1_000;
+const wobj = (v: unknown): Record<string, any> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {};
+function echoId(v: unknown): string {
+  if (typeof v !== "string" || !v) return "unknown";
+  if (v.length <= WIRING_ID_MAX_CHARS) return v;
+  const marker = `\u2026 [truncated: ${v.length} chars exceeds the ${WIRING_ID_MAX_CHARS}-char cap]`;
+  return v.slice(0, WIRING_ID_MAX_CHARS - marker.length) + marker;
+}
+function finiteOr(v: unknown, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
+function clampInt(v: unknown, lo: number, hi: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.min(hi, Math.max(lo, Math.floor(v))) : fallback;
+}
+function safeProfile(profile: HarnessProfile): HarnessProfile {
+  return profile && typeof profile === "object" && !Array.isArray(profile)
+    ? profile : genericProfile();
+}
+
 export class HarnessWiringError extends Error {
   constructor(message: string) {
     super(message);
@@ -84,14 +116,14 @@ export function resolveRunHarness(
 ): ResolvedHarness {
   // P6.4 identity: a user-declared assumption resolves the real
   // model's profile (labelled "assumed"); inference never does.
-  const assumed = opts?.assumeModel ? resolveHarnessDetailed(opts.assumeModel, profiles) : null;
+  const assumed = typeof opts?.assumeModel === "string" && opts.assumeModel ? resolveHarnessDetailed(opts.assumeModel, profiles) : null;
   const { profile: candidate, source } = assumed
     ? { profile: assumed.profile, source: "assumed" as const }
     : resolveHarnessDetailed(modelId, profiles);
   const errors = validateProfile(candidate);
   if (errors.length) {
     throw new HarnessWiringError(
-      `harness profile '${candidate.id}' for ${assumed ? `assumed model '${opts!.assumeModel}'` : `model '${modelId}'`} is invalid: ${errors.join("; ")}`,
+      `harness profile '${echoId(candidate.id)}' for ${assumed ? `assumed model '${echoId(opts!.assumeModel)}'` : `model '${echoId(modelId)}'`} is invalid: ${errors.join("; ")}`,
     );
   }
   // P10.1 generic-default selector: candidate only on current valid
@@ -118,15 +150,16 @@ export function resolveForcedHarness(
   profileId: string,
   profiles: HarnessProfile[] = listHarnessProfiles(),
 ): ResolvedHarness {
-  const profile = isArmId(profileId) ? armProfile(profileId) : profiles.find((p) => p.id === profileId);
+  const list = Array.isArray(profiles) ? profiles : [];
+  const profile = isArmId(profileId) ? armProfile(profileId) : list.find((p) => p && typeof p === "object" && p.id === profileId);
   if (!profile) {
     throw new HarnessWiringError(
-      `unknown harness profile '${profileId}' (not in the registry; run \`ra harness list\`)`,
+      `unknown harness profile '${echoId(profileId)}' (not in the registry; run \`ra harness list\`)`,
     );
   }
   const errors = validateProfile(profile);
   if (errors.length) {
-    throw new HarnessWiringError(`harness profile '${profile.id}' is invalid: ${errors.join("; ")}`);
+    throw new HarnessWiringError(`harness profile '${echoId(profile.id)}' is invalid: ${errors.join("; ")}`);
   }
   // Forcing a profile by id IS the explicit operator override (bench
   // constant-scaffold cells must run the harness they claim), so the
@@ -143,8 +176,8 @@ export function resolveForcedHarness(
       reason: profile.id === "generic"
         ? "generic control forced by id"
         : isArmId(profile.id)
-          ? `${profile.id} measurement arm forced by id (P10.4; never selected, never tunes)`
-          : `profile '${profile.id}' forced by id (explicit operator override)`,
+          ? `${echoId(profile.id)} measurement arm forced by id (P10.4; never selected, never tunes)`
+          : `profile '${echoId(profile.id)}' forced by id (explicit operator override)`,
       fingerprint: profileFingerprint(profile),
     },
   };
@@ -209,14 +242,16 @@ export function watermarksFor(
   config?: Partial<Pick<RaConfig, "context">>,
 ): Pick<ContextPolicy, "lowWatermark" | "criticalWatermark"> {
   const base = contextPolicy(config);
-  const low = config?.context?.low_watermark !== undefined ? base.lowWatermark : clampFrac(profile.pressure.low);
+  const pressure = wobj(wobj(safeProfile(profile)).pressure);
+  const low = config?.context?.low_watermark !== undefined ? base.lowWatermark : clampFrac(pressure.low, 0.7);
   const criticalRaw =
-    config?.context?.critical_watermark !== undefined ? base.criticalWatermark : clampFrac(profile.pressure.critical);
+    config?.context?.critical_watermark !== undefined ? base.criticalWatermark : clampFrac(pressure.critical, 0.9);
   return { lowWatermark: low, criticalWatermark: Math.max(low + 0.01, criticalRaw) };
 }
 
-function clampFrac(n: number): number {
-  return Math.min(1, Math.max(0.05, n));
+function clampFrac(n: unknown, fallback = 0.7): number {
+  return typeof n === "number" && Number.isFinite(n)
+    ? Math.min(1, Math.max(0.05, n)) : fallback;
 }
 
 /**
@@ -226,8 +261,9 @@ function clampFrac(n: number): number {
  * cap is contextBudget + outputReserve(contextBudget).
  */
 export function effectiveWindowTokens(profile: HarnessProfile, usableWindowTokens: number): number {
-  const cap = profile.contextBudget + outputReserve(profile.contextBudget);
-  return Math.max(1, Math.min(usableWindowTokens, cap));
+  const budget = Math.min(100_000_000, Math.max(1, finiteOr(wobj(safeProfile(profile)).contextBudget, 160_000)));
+  const cap = budget + outputReserve(budget);
+  return Math.max(1, Math.min(finiteOr(usableWindowTokens, cap), cap));
 }
 
 /**
@@ -247,9 +283,12 @@ export function compactionThresholdTokens(
   budgetTokens: number,
   windowTokens: number,
 ): number {
-  const byFrac = Math.floor(Math.max(windowTokens, 1) * profile.compaction.thresholdFrac);
-  const byWatermark = Math.floor(budgetTokens * clampFrac(profile.pressure.low));
-  return Math.max(2_000, Math.min(budgetTokens, byFrac, byWatermark));
+  const p = wobj(safeProfile(profile));
+  const budget = Math.max(1, finiteOr(budgetTokens, 1));
+  const frac = clampFrac(wobj(p.compaction).thresholdFrac, 0.4);
+  const byFrac = Math.floor(Math.max(finiteOr(windowTokens, budget), 1) * frac);
+  const byWatermark = Math.floor(budget * clampFrac(wobj(p.pressure).low));
+  return Math.max(2_000, Math.min(budget, byFrac, byWatermark));
 }
 
 // ---------------------------------------------------------------- effort
@@ -299,12 +338,12 @@ export interface EffortDecision {
  * floors and user --effort alike — and the clamp is always named in
  * the decision label and run record, never silent.
  */
-export const EFFORT_CEILINGS: readonly EffortLevel[] = ["none", "low", "medium", "high", "max"];
+export const EFFORT_CEILINGS: readonly EffortLevel[] = Object.freeze(["none", "low", "medium", "high", "max"] as const);
 export function isEffortCeiling(v: unknown): v is EffortLevel {
   return typeof v === "string" && (EFFORT_CEILINGS as readonly string[]).includes(v);
 }
 export function effortRankOf(level: string): number {
-  return EFFORT_RANK[level] ?? 2;
+  return typeof level === "string" ? (EFFORT_RANK[level] ?? 2) : 2;
 }
 
 /**
@@ -316,12 +355,18 @@ export function effortRankOf(level: string): number {
  * a 4B model buys tokens, not quality).
  */
 export type UserEffort = "low" | "standard" | "high";
-export const USER_EFFORTS: readonly UserEffort[] = ["low", "standard", "high"];
+export const USER_EFFORTS: readonly UserEffort[] = Object.freeze(["low", "standard", "high"] as const);
 export function isUserEffort(v: string): v is UserEffort {
-  return (USER_EFFORTS as readonly string[]).includes(v);
+  return typeof v === "string" && (USER_EFFORTS as readonly string[]).includes(v);
 }
 
 export function effortFor(profile: HarnessProfile, role: string, userEffort?: UserEffort, ceiling?: EffortLevel): EffortDecision {
+  profile = safeProfile(profile);
+  // Junk reasoning/ceiling never ride into the label or decision:
+  // unknown reasoning reads as medium (the rank fallback), an
+  // unknown ceiling is no ceiling.
+  const reasoning: EffortLevel = isEffortCeiling(profile.reasoning) ? profile.reasoning : "medium";
+  if (!isEffortCeiling(ceiling)) ceiling = undefined;
   const workClass: EffortDecision["workClass"] = LEVERAGE_EFFORT_ROLES.has(role) ? "leverage" : "volume";
   let requested: EffortLevel;
   let provenance: string;
@@ -330,16 +375,16 @@ export function effortFor(profile: HarnessProfile, role: string, userEffort?: Us
   // silent change. "standard" = the profile+role default below.
   if (userEffort === "low" || userEffort === "high") {
     requested = userEffort === "low" ? "low" : "high";
-    provenance = `user --effort ${userEffort}; profile ${profile.reasoning}`;
+    provenance = `user --effort ${userEffort}; profile ${reasoning}`;
   } else {
-    const base = EFFORT_RANK[profile.reasoning] ?? 2;
+    const base = EFFORT_RANK[reasoning] ?? 2;
     if (workClass === "leverage") {
       requested = EFFORT_BY_RANK[Math.max(base, EFFORT_RANK.high!)]!;
-      provenance = `leverage floor; profile ${profile.reasoning}`;
+      provenance = `leverage floor; profile ${reasoning}`;
     } else {
       const cloud = profile.tier === "frontier-cloud" || profile.tier === "mid-cloud" || profile.tier === "code-specialized";
       requested = EFFORT_BY_RANK[cloud ? Math.max(base, EFFORT_RANK.medium!) : base]!;
-      provenance = `volume; profile ${profile.reasoning}`;
+      provenance = `volume; profile ${reasoning}`;
     }
   }
   // ROADMAP 628 effort knee: a recorded/live knee caps the
@@ -351,7 +396,15 @@ export function effortFor(profile: HarnessProfile, role: string, userEffort?: Us
   // explicit user --effort is honoured untouched; the org ceiling
   // below still caps everything, knee included. Absent knee =
   // byte-identical decision.
-  const knee = profile.effortKnee;
+  const rawKnee = wobj(profile.effortKnee);
+  const knee = isEffortCeiling(rawKnee.level) && typeof rawKnee.evidence === "string" &&
+      rawKnee.evidence.length <= WIRING_ID_MAX_CHARS && typeof rawKnee.source === "string" &&
+      rawKnee.source.length <= WIRING_ID_MAX_CHARS
+    ? { ...rawKnee, points: Array.isArray(rawKnee.points)
+        ? rawKnee.points.slice(0, 100).filter((pt: any) => pt && typeof pt === "object" &&
+            (pt.usdPerTask === undefined || (typeof pt.usdPerTask === "number" && Number.isFinite(pt.usdPerTask) && pt.usdPerTask >= 0)))
+        : undefined } as typeof profile.effortKnee
+    : undefined;
   const preKneeRequested = requested;
   let kneeApplied = false;
   if (
@@ -427,13 +480,18 @@ const THINKING_BUDGET: Record<string, number> = { none: 0, low: 2_048, medium: 8
  * runner overrides this with the actual client's kind.
  */
 export function providerKindForProfile(p: HarnessProfile): string {
-  if (p.family === "anthropic") return "anthropic";
-  if (p.tier === "local-large" || p.tier === "local-small") return "ollama";
+  const q = wobj(p);
+  if (q.family === "anthropic") return "anthropic";
+  if (q.tier === "local-large" || q.tier === "local-small") return "ollama";
   return "openai-compat";
 }
 
 export function providerEffortParams(effort: EffortDecision, providerKind: string): ProviderEffortParams {
-  const kind = providerKind.toLowerCase();
+  // Junk effort reads as medium (rank fallback), never "off" by
+  // accident; junk kind is named bounded, never echoed whole.
+  const level: EffortLevel = isEffortCeiling(wobj(effort).level) ? wobj(effort).level : "medium";
+  effort = { ...(wobj(effort) as EffortDecision), level };
+  const kind = typeof providerKind === "string" ? providerKind.toLowerCase() : "";
   if (kind.includes("anthropic") || kind.includes("claude")) {
     const budget = THINKING_BUDGET[effort.level]!;
     return budget > 0
@@ -448,7 +506,7 @@ export function providerEffortParams(effort: EffortDecision, providerKind: strin
     const mapped = effort.level === "max" ? "high" : effort.level;
     return { params: { reasoning_effort: mapped }, supported: true, label: `openai-compat reasoning_effort=${mapped}` };
   }
-  return { params: {}, supported: false, label: `effort ${effort.level} recorded only — provider kind '${providerKind}' has no known effort param` };
+  return { params: {}, supported: false, label: `effort ${effort.level} recorded only — provider kind '${echoId(providerKind)}' has no known effort param` };
 }
 
 // ---------------------------------------------------------------- repair
@@ -469,7 +527,10 @@ export interface RepairTotals {
 }
 
 export function newRepairRunState(totals?: RepairTotals): RepairRunState {
-  return totals ? { attempts: 0, totals } : { attempts: 0 };
+  if (!totals || typeof totals !== "object" || Array.isArray(totals)) return { attempts: 0 };
+  totals.attempts = clampInt(totals.attempts, 0, Number.MAX_SAFE_INTEGER, 0);
+  totals.failures = clampInt(totals.failures, 0, Number.MAX_SAFE_INTEGER, 0);
+  return { attempts: 0, totals };
 }
 
 /** Format encodings, not repairs: they never consume the repair budget.
@@ -492,6 +553,7 @@ const RA_VERB_RE = /^(WRITE|EDIT|MULTIEDIT|READ|OUTLINE|DIAGNOSE|GLOB|GREP|BASH|
  * prose the loop treats as a non-tool reply.
  */
 export function attemptedToolCall(raw: string): boolean {
+  if (typeof raw !== "string") return false;
   const t = raw.trim();
   if (!t) return false;
   if (t.startsWith("{") || t.startsWith("```") || /^<invoke\b/i.test(t)) return true;
@@ -531,8 +593,16 @@ export function repairForRun(
   profile: HarnessProfile,
   state: RepairRunState,
 ): RepairRunResult {
+  profile = safeProfile(profile);
+  if (!state || typeof state !== "object" || Array.isArray(state)) state = newRepairRunState();
+  state.attempts = clampInt(state.attempts, 0, Number.MAX_SAFE_INTEGER, 0);
+  if (state.totals && (typeof state.totals !== "object" || Array.isArray(state.totals))) delete state.totals;
+  if (state.totals) {
+    state.totals.attempts = clampInt(state.totals.attempts, 0, Number.MAX_SAFE_INTEGER, 0);
+    state.totals.failures = clampInt(state.totals.failures, 0, Number.MAX_SAFE_INTEGER, 0);
+  }
   const attempted = attemptedToolCall(raw);
-  const result = repairToolCall(raw, profile);
+  const result = repairToolCall(typeof raw === "string" ? raw : "", profile);
   // P6.4: count every attempted call once; a failure is an attempted
   // call repair could not make executable (incl. budget exhaustion
   // below, which flips ok=false on the returned result).
@@ -542,7 +612,7 @@ export function repairForRun(
     state.attempts = 0;
     return { ...result, attempted };
   }
-  const max = profile.toolCall.maxRepairAttempts;
+  const max = clampInt(wobj(profile.toolCall).maxRepairAttempts, 0, 5, 2);
   if (state.attempts >= max) {
     if (attempted && state.totals) state.totals.failures++;
     return {
@@ -551,8 +621,8 @@ export function repairForRun(
       attempted,
       budgetExhausted: true,
       error:
-        `repair budget exhausted for profile ${profile.id} (${profile.toolCall.repair}, max ${max} consecutive repairs) — ` +
-        `emit one clean tool call in the ${profile.toolCall.format} format`,
+        `repair budget exhausted for profile ${echoId(profile.id)} (${echoId(wobj(profile.toolCall).repair)}, max ${max} consecutive repairs) — ` +
+        `emit one clean tool call in the ${echoId(wobj(profile.toolCall).format)} format`,
     };
   }
   state.attempts++;
@@ -573,32 +643,34 @@ export function editFormatError(
   payload: string,
 ): string | null {
   if (verb === "WRITE") return null;
+  profile = safeProfile(profile);
+  if (typeof payload !== "string") payload = "";
   const fmt = profile.editFormat;
   if (verb === "MULTIEDIT") {
     if (fmt === "search-replace") return null;
     return fmt === "diff"
-      ? `Error: profile ${profile.id} edits via unified diff — MULTIEDIT search-replace blocks are not accepted; send one EDIT with a unified diff per file`
-      : `Error: profile ${profile.id} edits whole-file — MULTIEDIT is not accepted; use WRITE with the complete file content`;
+      ? `Error: profile ${echoId(profile.id)} edits via unified diff — MULTIEDIT search-replace blocks are not accepted; send one EDIT with a unified diff per file`
+      : `Error: profile ${echoId(profile.id)} edits whole-file — MULTIEDIT is not accepted; use WRITE with the complete file content`;
   }
   // EDIT
   if (fmt === "search-replace") {
     if (payload.includes("<<<<<<< OLD")) return null;
     if (looksLikeOtherFormat(payload, "search-replace")) {
-      return `Error: profile ${profile.id} edits via search-replace — unified-diff payloads are not accepted; emit <<<<<<< OLD … ======= … >>>>>>> NEW blocks`;
+      return `Error: profile ${echoId(profile.id)} edits via search-replace — unified-diff payloads are not accepted; emit <<<<<<< OLD … ======= … >>>>>>> NEW blocks`;
     }
-    return `Error: EDIT for profile ${profile.id} must contain <<<<<<< OLD … ======= … >>>>>>> NEW search-replace blocks`;
+    return `Error: EDIT for profile ${echoId(profile.id)} must contain <<<<<<< OLD … ======= … >>>>>>> NEW search-replace blocks`;
   }
   if (fmt === "diff") {
     if (payload.includes("<<<<<<< OLD") || looksLikeOtherFormat(payload, "diff")) {
-      return `Error: profile ${profile.id} edits via unified diff — search-replace blocks are not accepted; emit a unified diff (@@ hunks) after the EDIT path`;
+      return `Error: profile ${echoId(profile.id)} edits via unified diff — search-replace blocks are not accepted; emit a unified diff (@@ hunks) after the EDIT path`;
     }
     if (!/^@@\s/m.test(payload) && !/^---\s/m.test(payload)) {
-      return `Error: EDIT for profile ${profile.id} must be a unified diff (@@ hunks) after the path line`;
+      return `Error: EDIT for profile ${echoId(profile.id)} must be a unified diff (@@ hunks) after the path line`;
     }
     return null;
   }
   // whole-file
-  return `Error: profile ${profile.id} edits whole-file — EDIT is not accepted; use WRITE with the complete new file content`;
+  return `Error: profile ${echoId(profile.id)} edits whole-file — EDIT is not accepted; use WRITE with the complete new file content`;
 }
 
 /** Apply an edit payload to file content in the profile's edit format. */
@@ -607,14 +679,17 @@ export function applyProfileEdit(
   payload: string,
   profile: HarnessProfile,
 ): EditResult {
-  return applyEdit(content, payload, profile.editFormat);
+  const fmt = wobj(safeProfile(profile)).editFormat;
+  return applyEdit(typeof content === "string" ? content : "",
+    typeof payload === "string" ? payload : "",
+    fmt === "diff" || fmt === "whole-file" ? fmt : "search-replace");
 }
 
 // ------------------------------------------------------- retry / review
 
 /** Transient-failure retries (after the first attempt) from the profile. */
 export function transientRetriesFor(profile: HarnessProfile): number {
-  return Math.max(0, profile.retry.maxAttempts - 1);
+  return clampInt(wobj(wobj(safeProfile(profile)).retry).maxAttempts, 1, 10, 3) - 1;
 }
 
 /**
@@ -642,13 +717,15 @@ export interface SelfReviewState {
  * At most one review turn per run (reviewsDone caps it).
  */
 export function selfReviewDue(profile: HarnessProfile, s: SelfReviewState): boolean {
-  if (s.reviewsDone > 0) return false;
-  switch (profile.retry.selfReview) {
+  const st = wobj(s);
+  if (finiteOr(st.reviewsDone, 0) > 0) return false;
+  switch (wobj(wobj(safeProfile(profile)).retry).selfReview) {
     case "always":
-      return s.mutations > 0;
+      return finiteOr(st.mutations, 0) > 0;
     case "on-failure":
-      return s.toolErrors > 0;
+      return finiteOr(st.toolErrors, 0) > 0;
     case "none":
+    default:
       return false;
   }
 }
@@ -681,9 +758,12 @@ const COST_RANK: Record<HarnessProfile["costTier"], number> = {
  * both score through this function — one scorer, no drift.
  */
 export function scoreProfileForRole(profile: HarnessProfile, role: string): number {
-  const key = ROLE_KEY[role] ?? "builder";
+  const key = (typeof role === "string" ? ROLE_KEY[role] : undefined) ?? "builder";
   const costWeight = key === "scout" ? 3 : 1;
-  return profile.roles[key] * 10 - COST_RANK[profile.costTier] * costWeight;
+  const p = wobj(safeProfile(profile));
+  const fit = Math.min(5, Math.max(0, finiteOr(wobj(p.roles)[key], 0)));
+  const cost = typeof p.costTier === "string" ? (COST_RANK[p.costTier as HarnessProfile["costTier"]] ?? 2) : 2;
+  return fit * 10 - cost * costWeight;
 }
 
 /** Best profile for a role across the registry (Legion model picking). */
@@ -691,9 +771,13 @@ export function pickProfileForRole(
   role: string,
   profiles: HarnessProfile[] = listHarnessProfiles(),
 ): HarnessProfile {
-  let best = profiles[0]!;
+  const list = (Array.isArray(profiles) ? profiles : [])
+    .filter((p) => p && typeof p === "object" && !Array.isArray(p) &&
+      typeof p.id === "string" && !!p.id && p.id.length <= WIRING_ID_MAX_CHARS)
+    .slice(0, WIRING_MODELS_MAX);
+  let best = list[0] ?? genericProfile();
   let bestScore = -Infinity;
-  for (const p of profiles) {
+  for (const p of list) {
     const s = scoreProfileForRole(p, role);
     if (s > bestScore) {
       bestScore = s;
@@ -712,7 +796,10 @@ export function orderModelsByRoleFit(
   role: string,
   profiles?: HarnessProfile[],
 ): string[] {
-  return models
+  const list = (Array.isArray(models) ? models : [])
+    .filter((m): m is string => typeof m === "string" && !!m)
+    .slice(0, WIRING_MODELS_MAX);
+  return list
     // Role fit scores the CANDIDATE profile (model capability), not the
     // P10.1-selected harness: generic-defaulting settings must not
     // flatten which model is picked for a role.
@@ -727,14 +814,15 @@ export function pickModelByRoleFit(
   role: string,
   profiles?: HarnessProfile[],
 ): string | null {
-  if (!models.length) return null;
-  return orderModelsByRoleFit(models, role, profiles)[0]!;
+  return orderModelsByRoleFit(models, role, profiles)[0] ?? null;
 }
 
 // ------------------------------------------------------------ prompting
 
 /** Tool/edit-format guidance lines for the system prompt, per profile. */
 export function harnessHintLines(profile: HarnessProfile, opts: { editTools?: boolean } = {}): string[] {
+  profile = safeProfile(profile);
+  if (!opts || typeof opts !== "object") opts = {};
   const editLine =
     profile.editFormat === "search-replace"
       ? "EDIT uses <<<<<<< OLD … ======= … >>>>>>> NEW search-replace blocks (unified diffs are rejected)."
@@ -744,13 +832,14 @@ export function harnessHintLines(profile: HarnessProfile, opts: { editTools?: bo
   // W3 (2026-12-08): the format names here were "json"/"xml", which no
   // profile carries (native/json-fence/xml-invoke/ra-text) — every
   // profile silently got the RA-text line. Map the real formats.
-  const repairNote = `malformed calls are repaired at most ${profile.toolCall.maxRepairAttempts} times in a row (${profile.toolCall.repair})`;
+  const tc = wobj(profile.toolCall);
+  const repairNote = `malformed calls are repaired at most ${clampInt(tc.maxRepairAttempts, 0, 5, 2)} times in a row (${echoId(tc.repair)})`;
   const formatLine =
-    profile.toolCall.format === "native"
+    tc.format === "native"
       ? `Tool calls may be native function calls or JSON objects {"name": "READ", "args": {…}} — keep them clean; ${repairNote}.`
-      : profile.toolCall.format === "json-fence"
+      : tc.format === "json-fence"
         ? `Tool calls may be fenced JSON (\`\`\`json {"name": "READ", "args": {…}} \`\`\`) or plain JSON objects — keep them clean; ${repairNote}.`
-        : profile.toolCall.format === "xml-invoke"
+        : tc.format === "xml-invoke"
           ? "Tool calls may be XML <invoke name=\"READ\">…</invoke> blocks."
           : "Tool calls use the RA text verbs shown below.";
   // A run offered no WRITE/EDIT verb (e.g. bash-only tool set) must

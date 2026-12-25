@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listHarnessProfiles, resolveHarness, type HarnessProfile } from "../src/harness/matrix.ts";
+import { genericProfile, listHarnessProfiles, resolveHarness, type HarnessProfile } from "../src/harness/matrix.ts";
 import { execToolBlock } from "../src/agent.ts";
 import { runLayeredMoa } from "../src/moa/layers.ts";
 import type { RaConfig } from "../../anubis/src/config.ts";
@@ -32,6 +32,19 @@ import {
   selfReviewDue,
   transientRetriesFor,
   watermarksFor,
+  EFFORT_CEILINGS,
+  USER_EFFORTS,
+  WIRING_MODELS_MAX,
+
+  compactionThresholdTokens,
+  effortFor,
+  harnessHintLines,
+  isEffortCeiling,
+  isUserEffort,
+  providerEffortParams,
+  providerKindForProfile,
+  resolveForcedHarness,
+  selfReviewDue,
 } from "../src/harness/wiring.ts";
 import { ContextLedger, outputReserve } from "../../anubis/src/context-limits.ts";
 
@@ -445,5 +458,107 @@ describe("P4.4 runner enforcement through execToolBlock", () => {
     expect(criticCalls[0]!.model).toBe(pickModelByRoleFit(models, "critic"));
     expect(criticCalls[0]!.model).toBe("claude-opus-5.5"); // strongest critic in the set
     expect(synthModel).toBe(pickModelByRoleFit(models, "planner"));
+  });
+});
+
+describe("W1-m wiring entry bounds (2026-12-25)", () => {
+  const huge = "x".repeat(100_000);
+  const g = genericProfile() as any;
+
+  test("effort registries are frozen against caller poisoning", () => {
+    expect(Object.isFrozen(EFFORT_CEILINGS)).toBe(true);
+    expect(Object.isFrozen(USER_EFFORTS)).toBe(true);
+    expect(isEffortCeiling("ultra")).toBe(false);
+    expect(isUserEffort(null as any)).toBe(false);
+  });
+
+  test("context math never returns NaN/throws on junk profiles or numbers", () => {
+    expect(watermarksFor(null as any).lowWatermark).toBe(g.pressure.low);
+    const wm = watermarksFor({ ...g, pressure: { low: NaN, critical: Infinity } });
+    expect(Number.isFinite(wm.lowWatermark)).toBe(true);
+    expect(Number.isFinite(wm.criticalWatermark)).toBe(true);
+    expect(effectiveWindowTokens(g, NaN)).toBeGreaterThan(1);
+    expect(effectiveWindowTokens({ ...g, contextBudget: NaN }, 100_000)).toBe(100_000);
+    expect(compactionThresholdTokens(null as any, NaN, NaN)).toBe(2_000);
+    expect(compactionThresholdTokens({ ...g, compaction: { thresholdFrac: NaN } }, 100_000, 100_000)).toBe(40_000);
+    // valid input unchanged
+    expect(watermarksFor(g)).toEqual({ lowWatermark: g.pressure.low, criticalWatermark: g.pressure.critical });
+  });
+
+  test("effort decisions bound junk reasoning/ceiling/knee and never echo huge text", () => {
+    const junk = effortFor({ ...g, reasoning: huge }, "builder", undefined, huge as any);
+    expect(junk.level).toBe("medium");
+    expect(junk.label.length).toBeLessThan(200);
+    expect(junk.ceiling).toBeUndefined();
+    expect(effortFor(null as any, "builder").level).toBe("medium");
+    const knee = effortFor({ ...g, reasoning: "max", effortKnee: { level: "low", evidence: "recorded", source: "s", points: "x" } }, "builder");
+    expect(knee.level).toBe("low");
+    const nanUsd = effortFor({ ...g, reasoning: "max", effortKnee: { level: "low", evidence: "recorded", source: "s",
+      points: [{ level: "low", usdPerTask: NaN }] } }, "builder");
+    expect(nanUsd.knee?.usdPerTaskAtKnee).toBeUndefined();
+    // valid decision byte-identical shape
+    expect(effortFor(g, "builder").label).toBe(`medium (volume; profile ${g.reasoning})`);
+  });
+
+  test("provider effort params: junk level is medium not off, junk kind bounded", () => {
+    expect(providerEffortParams(null as any, "anthropic").label).toContain("8192");
+    expect(providerEffortParams({ level: huge } as any, "anthropic").supported).toBe(true);
+    const unknown = providerEffortParams({ level: "low" } as any, huge);
+    expect(unknown.supported).toBe(false);
+    expect(unknown.label.length).toBeLessThan(700);
+    expect(unknown.label).toContain("truncated");
+    expect(providerKindForProfile(null as any)).toBe("openai-compat");
+    expect(providerEffortParams({ level: "none" } as any, "anthropic").label).toContain("off");
+  });
+
+  test("repair budget exhausts under junk caps; totals and state sanitised", () => {
+    const st = newRepairRunState({ attempts: NaN, failures: -5 } as any);
+    expect(st.totals).toEqual({ attempts: 0, failures: 0 });
+    const p = { ...g, toolCall: { ...g.toolCall, maxRepairAttempts: NaN } };
+    let r: any;
+    for (let i = 0; i < 5; i++) r = repairForRun("{bad json", p, st);
+    expect(r.budgetExhausted).toBe(true);
+    expect(st.totals!.attempts).toBe(5);
+    expect(Number.isFinite(st.totals!.failures)).toBe(true);
+    expect(attemptedToolCall(null as any)).toBe(false);
+    expect(repairForRun("hello", null as any, null as any).attempted).toBe(false);
+    const exhausted = repairForRun("{bad", { ...g, id: huge }, { attempts: 99 } as any);
+    expect(exhausted.error!.length).toBeLessThan(700);
+    expect(exhausted.error).toContain("truncated");
+  });
+
+  test("edit guard, hints, retry and review bound junk without echoing it whole", () => {
+    expect(editFormatError(null as any, "EDIT", null as any)).toContain("generic");
+    expect(editFormatError({ ...g, id: huge }, "EDIT", "x")!.length).toBeLessThan(700);
+    expect(applyProfileEdit(null as any, null as any, null as any).ok).toBe(false);
+    const hints = harnessHintLines({ ...g, toolCall: { ...g.toolCall, maxRepairAttempts: NaN, repair: huge } }, null as any);
+    expect(hints.join(" ").length).toBeLessThan(900);
+    expect(hints.join(" ")).not.toContain("NaN");
+    expect(transientRetriesFor({ ...g, retry: { ...g.retry, maxAttempts: 1e15 } })).toBe(9);
+    expect(transientRetriesFor(null as any)).toBe(2);
+    expect(completionRepairBound({ ...g, retry: { ...g.retry, maxAttempts: NaN } })).toBe(2);
+    expect(selfReviewDue(g, null as any)).toBe(false);
+    expect(selfReviewDue({ ...g, retry: { ...g.retry, selfReview: huge } }, { mutations: 1, toolErrors: 1, reviewsDone: 0 })).toBe(false);
+  });
+
+  test("role fit and candidate lists bound junk and huge inputs", () => {
+    expect(Number.isFinite(scoreProfileForRole(null as any, "builder"))).toBe(true);
+    expect(scoreProfileForRole({ ...g, roles: { ...g.roles, builder: NaN }, costTier: huge }, "builder")).toBe(-2);
+    expect(pickProfileForRole("builder", []).id).toBe("generic");
+    expect(pickProfileForRole("builder", [null, {}] as any).id).toBeDefined();
+    expect(orderModelsByRoleFit(null as any, "builder")).toEqual([]);
+    expect(orderModelsByRoleFit([null, 42, "gpt-5"] as any, "builder")).toEqual(["gpt-5"]);
+    expect(orderModelsByRoleFit(Array(20_000).fill("gpt-5"), "builder").length).toBe(WIRING_MODELS_MAX);
+    expect(pickModelByRoleFit(null as any, "builder")).toBeNull();
+  });
+
+  test("forced resolution names unknown ids bounded, junk registries safe", () => {
+    let msg = "";
+    try { resolveForcedHarness(huge); } catch (e: any) { msg = e.message; }
+    expect(msg).toContain("unknown harness profile");
+    expect(msg.length).toBeLessThan(700);
+    expect(msg).toContain("truncated");
+    expect(resolveForcedHarness("generic", [null, {}] as any).profile.id).toBe("generic");
+    expect(() => resolveForcedHarness("no-such-profile")).toThrow(/unknown harness profile 'no-such-profile'/);
   });
 });

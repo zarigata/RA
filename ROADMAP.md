@@ -9327,6 +9327,48 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-
     tree run.
+  - [x] **W1-m delegate beyond
+    identity: runtime-features.ts
+    entry bounds DONE 2026-12-25
+    (loop 1616Z):** hostile probe
+    found raw throws (null env,
+    null assess input, non-array
+    verifiedFeatures, throwing
+    getters), unbounded scans (env
+    value split megabytes of tokens
+    before the 32-token slice with a
+    buried valid slug silently
+    dropped; huge verifiedFeatures
+    Set), stamped warning reasons +
+    pre-existing stamped entries
+    unbounded with terminal escapes
+    into the run record, and four
+    junk requirement rows masking a
+    valid fifth (warning suppressed
+    — fail-open). Now: hostile
+    shapes resolve empty/ok/null,
+    row scan 64 collecting ≤4 valid,
+    env scan 4096 chars, verified
+    scan 64, reasons/entries cleaned
+    + capped 2048, valid paths
+    byte-unchanged (reason pinned
+    verbatim). Proof: +13 tests
+    harness-runtime-features-bounds
+    13/0, scoped runtime-features
+    29/0, neighbours setup 15/0 +
+    resolved/doctor 39/0 temp-HOME;
+    negative control pre-fix 7/13
+    fail. Logic-only, no
+    screenshots. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-1616.
+    Residual: W1-m delegate queue
+    beyond runtime-features (next
+    unbounded entry delegate);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-
+    tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

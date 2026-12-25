@@ -35,6 +35,21 @@ export interface RuntimeFeatureAssessment {
 }
 
 const MAX_ROWS = 4;
+/** Rows scanned for the MAX_ROWS valid ones (W1-m entry bounds,
+ * loop 1616Z): junk rows must never mask a valid requirement
+ * behind them (that suppresses the warning — fail-open), but the
+ * scan itself stays bounded. */
+const MAX_ROW_SCAN = 64;
+/** Env value scanned for verified slugs: 32 slugs of ≤64 chars plus
+ * separators fit well inside; junk past the cap is never tokenised
+ * and never verifies. */
+const MAX_ENV_SCAN = 4096;
+/** Verified-slug list scanned at assess time (≤ MAX_ROWS can match). */
+const MAX_VERIFIED_SCAN = 64;
+/** Stamped warning reason cap: a legitimate reason (model/profile
+ * 128 + feature 64 + degraded/verify 500 each + fixed text) fits
+ * well inside; anything longer is hostile or pathological. */
+const MAX_REASON_CHARS = 2048;
 const FEATURE_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 /** Strip control chars / collapse whitespace / cap — profile text is
@@ -49,20 +64,29 @@ function clean(value: unknown, cap: number): string {
 export function runtimeFeatureRequirements(
   profile: Pick<HarnessProfile, "requiredRuntimeFeatures"> | null | undefined,
 ): RuntimeFeatureRequirement[] {
-  const rows = profile?.requiredRuntimeFeatures;
+  let rows: unknown;
+  try {
+    rows = profile?.requiredRuntimeFeatures;
+  } catch {
+    return [];
+  }
   if (!Array.isArray(rows)) return [];
   const out: RuntimeFeatureRequirement[] = [];
   const seen = new Set<string>();
-  for (const row of rows.slice(0, MAX_ROWS)) {
+  for (const row of rows.slice(0, MAX_ROW_SCAN)) {
+    if (out.length >= MAX_ROWS) break;
     if (!row || typeof row !== "object") continue;
-    const feature = clean((row as RuntimeFeatureRequirement).feature, 64);
+    let feature: string, degraded: string, verify: string;
+    try {
+      feature = clean((row as RuntimeFeatureRequirement).feature, 64);
+      degraded = clean((row as RuntimeFeatureRequirement).degraded, 500);
+      verify = clean((row as RuntimeFeatureRequirement).verify, 500);
+    } catch {
+      continue;
+    }
     if (!FEATURE_SLUG.test(feature) || seen.has(feature)) continue;
     seen.add(feature);
-    out.push({
-      feature,
-      degraded: clean((row as RuntimeFeatureRequirement).degraded, 500),
-      verify: clean((row as RuntimeFeatureRequirement).verify, 500),
-    });
+    out.push({ feature, degraded, verify });
   }
   return out;
 }
@@ -76,10 +100,15 @@ export function runtimeFeatureRequirements(
 export function verifiedRuntimeFeatures(
   env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
 ): string[] {
-  const raw = env.RA_VERIFIED_RUNTIME_FEATURES;
+  let raw: unknown;
+  try {
+    raw = env?.RA_VERIFIED_RUNTIME_FEATURES;
+  } catch {
+    return [];
+  }
   if (typeof raw !== "string" || !raw.trim()) return [];
   const out: string[] = [];
-  for (const token of raw.split(/[\s,]+/).slice(0, 32)) {
+  for (const token of raw.slice(0, MAX_ENV_SCAN).split(/[\s,]+/).slice(0, 32)) {
     const slug = token.trim().toLowerCase();
     if (FEATURE_SLUG.test(slug) && !out.includes(slug)) out.push(slug);
   }
@@ -99,12 +128,16 @@ export function assessRuntimeFeatures(input: {
   /** Operator-verified feature slugs (see verifiedRuntimeFeatures). */
   verifiedFeatures?: readonly string[];
 }): RuntimeFeatureAssessment {
+  if (!input || typeof input !== "object") {
+    return { verdict: "ok", warnings: [], verified: [] };
+  }
   const requirements = runtimeFeatureRequirements(input.profile);
   if (!requirements.length || input.lane !== "local") {
     return { verdict: "ok", warnings: [], verified: [] };
   }
   const verifiedSet = new Set(
-    (input.verifiedFeatures ?? []).filter((f) => typeof f === "string" && FEATURE_SLUG.test(f)),
+    (Array.isArray(input.verifiedFeatures) ? input.verifiedFeatures.slice(0, MAX_VERIFIED_SCAN) : [])
+      .filter((f) => typeof f === "string" && FEATURE_SLUG.test(f)),
   );
   const model = clean(input.model, 128) || "local model";
   const profileId = clean(input.profile?.id, 128);
@@ -149,10 +182,16 @@ export function appendRuntimeFeatureWarning(
   existing: readonly string[] | undefined,
   reason: string,
 ): string[] | null {
-  if (typeof reason !== "string" || !reason.trim()) return null;
-  const list = Array.isArray(existing)
-    ? existing.filter((r) => typeof r === "string" && r.trim())
-    : [];
-  if (list.includes(reason) || list.length >= MAX_RUNTIME_FEATURE_WARNINGS) return null;
-  return [...list, reason];
+  const cleaned = clean(reason, MAX_REASON_CHARS);
+  if (!cleaned) return null;
+  const list: string[] = [];
+  if (Array.isArray(existing)) {
+    for (const entry of existing.slice(0, MAX_ROW_SCAN)) {
+      const value = clean(entry, MAX_REASON_CHARS);
+      if (value && !list.includes(value)) list.push(value);
+      if (list.length >= MAX_RUNTIME_FEATURE_WARNINGS) break;
+    }
+  }
+  if (list.includes(cleaned) || list.length >= MAX_RUNTIME_FEATURE_WARNINGS) return null;
+  return [...list, cleaned];
 }

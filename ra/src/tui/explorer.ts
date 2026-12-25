@@ -40,6 +40,62 @@ export type RightPane =
   | { kind: "sessions"; list: SessionExplorerRow[] }
   | { kind: "web"; results: WebResult[]; query: string; fetched?: string; fetching?: boolean };
 
+
+/** W1-m entry bounds (PROVISIONAL): tree nodes, session rows, agent
+ *  cards, web results and pane state cross delegate boundaries, so
+ *  junk must degrade, never throw, coerce into invented text, or
+ *  inject terminal controls/newlines into the render. Stored/display
+ *  strings are control-stripped and capped (preview body lines keep
+ *  tabs, drop every other control incl. ESC); junk entries are
+ *  skipped with click indexes preserved; flatten is cycle-safe and
+ *  capped with a "..." marker. Normal inputs render byte-identical. */
+export const EXPLORER_NAME_MAX_CHARS = 512;
+export const EXPLORER_PATH_MAX_CHARS = 4_096;
+export const EXPLORER_TITLE_MAX_CHARS = 512;
+export const EXPLORER_URL_MAX_CHARS = 2_048;
+export const EXPLORER_SNIPPET_MAX_CHARS = 1_024;
+export const EXPLORER_DESC_MAX_CHARS = 16_384;
+export const EXPLORER_BODY_SCAN_MAX_CHARS = 1_000_000;
+export const EXPLORER_FLAT_MAX_ROWS = 20_000;
+
+function cleanStr(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v.slice(0, max).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+}
+/** Preview body line: tabs survive (code), other controls do not. */
+function cleanBodyLine(v: string): string {
+  return v.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, " ");
+}
+function safeGet(obj: unknown, key: string): unknown {
+  try { return (obj as Record<string, unknown>)?.[key]; } catch { return undefined; }
+}
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+function safeCount(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.min(1_000_000_000, Math.max(0, Math.floor(v))) : 0;
+}
+function safeHas(set: unknown, key: string): boolean {
+  try {
+    const has = safeGet(set, "has");
+    return typeof has === "function" && (has as (k: string) => unknown).call(set, key) === true;
+  } catch { return false; }
+}
+/** Style fns are caller code: junk/throwing/huge results degrade to
+ *  the plain text instead of crashing or flooding the frame. */
+function safeStyle(st: unknown): ExplorerStyle {
+  const wrapFn = (key: string) => (s: string): string => {
+    try {
+      const fn = safeGet(st, key);
+      if (typeof fn !== "function") return s;
+      const r = (fn as (x: string) => unknown)(s);
+      return typeof r === "string" && r.length <= s.length + 1_024 ? r : s;
+    } catch { return s; }
+  };
+  return { accent: wrapFn("accent"), strong: wrapFn("strong"), muted: wrapFn("muted"), bar: wrapFn("bar") };
+}
+
 export interface SessionExplorerRow { id: string; cwd: string; messages: number; current: boolean }
 
 /** Explorer session rows from metadata summaries (newest first, capped). */
@@ -48,9 +104,19 @@ export function sessionExplorerRows(
   cwd: string,
   limit = 20,
 ): SessionExplorerRow[] {
-  return summaries.slice(0, clampTuiCap(limit, 20, 100)).map((s) => ({
-    id: s.id, cwd: s.cwd, messages: s.messageCount, current: s.cwd === cwd,
-  }));
+  if (!Array.isArray(summaries)) return [];
+  const out: SessionExplorerRow[] = [];
+  for (const s of summaries.slice(0, clampTuiCap(limit, 20, 100))) {
+    if (!isObj(s)) continue;
+    const rawCwd = safeGet(s, "cwd");
+    out.push({
+      id: cleanStr(safeGet(s, "id"), EXPLORER_NAME_MAX_CHARS),
+      cwd: cleanStr(rawCwd, EXPLORER_PATH_MAX_CHARS),
+      messages: safeCount(safeGet(s, "messageCount")),
+      current: typeof rawCwd === "string" && typeof cwd === "string" && rawCwd === cwd,
+    });
+  }
+  return out;
 }
 
 export interface ExplorerStyle {
@@ -78,12 +144,14 @@ const IGNORED_FILE_RE = /\.(png|jpg|jpeg|gif|webp|ico|pdf|woff2?|ttf|eot|zip|tar
  *  ponytail: caps (depth 8 / 2000 entries) instead of streaming — giant repos
  *  get "…" per dir. Upgrade path: readdir-on-expand like an IDE sidebar. */
 export function buildTree(cwd: string, opts: { maxDepth?: number; maxEntries?: number; fs?: typeof import("node:fs") } = {}): TreeNode {
-  const fs = opts.fs ?? require("node:fs") as typeof import("node:fs");
+  if (typeof cwd !== "string") cwd = "";
+  if (!isObj(opts)) opts = {};
+  const fs = (safeGet(opts, "fs") ?? require("node:fs")) as typeof import("node:fs");
   // W1-m residual: NaN/Infinity caps disabled the walk bound, and
   // hidden/ignored names never counted, so a dir of dotfiles looped
   // unbounded. Caps clamped PROVISIONAL; every scanned name counts.
-  const maxDepth = clampTuiCap(opts.maxDepth, 8, 32);
-  const maxEntries = clampTuiCap(opts.maxEntries, 2000, 20_000);
+  const maxDepth = clampTuiCap(safeGet(opts, "maxDepth") as number | undefined, 8, 32);
+  const maxEntries = clampTuiCap(safeGet(opts, "maxEntries") as number | undefined, 2000, 20_000);
   let count = 0;
   const walk = (dir: string, depth: number): TreeNode[] => {
     if (depth > maxDepth || count >= maxEntries) return [];
@@ -96,6 +164,7 @@ export function buildTree(cwd: string, opts: { maxDepth?: number; maxEntries?: n
     for (const name of names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
       if (count >= maxEntries) { out.push({ name: "...", path: "", dir: false }); break; }
       count++;
+      if (typeof name !== "string" || name.length > EXPLORER_PATH_MAX_CHARS) continue;
       if (name.startsWith(".") || HIDDEN_DIRS.has(name)) continue;
       const path = dir ? `${dir}/${name}` : name;
       let isDir = false;
@@ -111,7 +180,17 @@ export function buildTree(cwd: string, opts: { maxDepth?: number; maxEntries?: n
 
 /** Toggle one dir path in the expanded set (pure). */
 export function toggleDir(expanded: Set<string>, path: string): Set<string> {
-  const next = new Set(expanded);
+  const next = new Set<string>();
+  try {
+    if (expanded && typeof (expanded as Set<string>)[Symbol.iterator] === "function") {
+      for (const v of expanded as Iterable<unknown>) {
+        if (next.size >= EXPLORER_FLAT_MAX_ROWS) break;
+        if (typeof v === "string" && v.length <= EXPLORER_PATH_MAX_CHARS) next.add(v);
+      }
+    }
+  } catch { /* junk iterable degrades to empty */ }
+  if (typeof path !== "string" || path.length > EXPLORER_PATH_MAX_CHARS) return next;
+  path = cleanStr(path, EXPLORER_PATH_MAX_CHARS);
   if (next.has(path)) next.delete(path);
   else next.add(path);
   return next;
@@ -120,15 +199,26 @@ export function toggleDir(expanded: Set<string>, path: string): Set<string> {
 /** Flatten the tree into visible rows honoring the expanded set (pure). */
 export function flattenTree(root: TreeNode, expanded: Set<string>): Array<TreeNode & { depth: number }> {
   const out: Array<TreeNode & { depth: number }> = [];
-  const walk = (nodes: TreeNode[], depth: number) => {
-    if (depth > 64) return;
+  let truncated = false;
+  const walk = (nodes: unknown, depth: number) => {
+    if (depth > 64 || !Array.isArray(nodes)) return;
     for (const n of nodes) {
-      if (out.length >= 20_000) return;
-      out.push({ ...n, depth });
-      if (n.dir && expanded.has(n.path) && n.children) walk(n.children, depth + 1);
+      if (out.length >= EXPLORER_FLAT_MAX_ROWS) { truncated = true; return; }
+      if (!isObj(n)) continue;
+      const dir = safeGet(n, "dir") === true;
+      const path = cleanStr(safeGet(n, "path"), EXPLORER_PATH_MAX_CHARS);
+      const children = safeGet(n, "children");
+      const row = {
+        name: cleanStr(safeGet(n, "name"), EXPLORER_NAME_MAX_CHARS), path, dir,
+        ...(Array.isArray(children) ? { children: children as TreeNode[] } : {}),
+        depth,
+      } as TreeNode & { depth: number };
+      out.push(row);
+      if (dir && safeHas(expanded, path) && Array.isArray(children)) walk(children, depth + 1);
     }
   };
-  walk(root.children ?? [], 0);
+  walk(isObj(root) ? safeGet(root, "children") : undefined, 0);
+  if (truncated) out.push({ name: "...", path: "", dir: false, depth: 0 });
   return out;
 }
 
@@ -161,30 +251,46 @@ interface RightLine { text: string; entry?: number }
 export function renderRightPane(right: RightPane, agents: CatalogEntry[], width: number, st: ExplorerStyle, ascii = false): RightLine[] {
   const out: RightLine[] = [];
   const w = clampScreenW(width);
+  st = safeStyle(st);
+  if (!Array.isArray(agents)) agents = [];
+  ascii = ascii === true;
+  const kind = isObj(right) ? safeGet(right, "kind") : undefined;
+  if (kind !== "file" && kind !== "agent" && kind !== "sessions" && kind !== "web") {
+    right = { kind: "file", path: "", content: "" };
+  }
   const curGlyph = ascii ? ">" : "▶";
   const dot = ascii ? "-" : "·";
   const section = t(ascii ? "-- content --" : "── content ──");
   const fetchedHead = t(ascii ? "-- fetched page (text) - click another result to switch --" : "── fetched page (text) · click another result to switch ──");
   if (right.kind === "file") {
-    if (!right.path) {
+    const filePath = cleanStr(safeGet(right, "path"), EXPLORER_PATH_MAX_CHARS);
+    const rawContent = safeGet(right, "content");
+    const content = typeof rawContent === "string" ? rawContent.slice(0, EXPLORER_BODY_SCAN_MAX_CHARS) : "";
+    if (!filePath) {
       out.push({ text: st.muted(t("click a file on the left to preview it")) });
       out.push({ text: st.muted(t("symbol outline {0} {1} agents {2} sessions {2} /web search in the tabs above", dot, agents.length, dot)) });
       return out;
     }
-    const lines = right.content.split("\n");
-    const symbols = outlineSymbols(right.content).slice(0, 40);
-    out.push({ text: st.strong(truncateVisible(right.path, w)) });
+    const lines = content.split("\n");
+    const symbols = outlineSymbols(content).slice(0, 40);
+    out.push({ text: st.strong(truncateVisible(filePath, w)) });
     out.push({ text: st.muted(t("{0} lines {1} {2} symbols", lines.length, dot, symbols.length)) });
     out.push({ text: "" });
-    for (const s of symbols) out.push({ text: st.muted(truncateVisible(`  ${s.line}: ${s.kind} ${s.name}`, w)) });
+    for (const s of symbols) out.push({ text: st.muted(truncateVisible(`  ${safeCount(safeGet(s, "line"))}: ${cleanStr(safeGet(s, "kind"), 64)} ${cleanStr(safeGet(s, "name"), EXPLORER_NAME_MAX_CHARS)}`, w)) });
     out.push({ text: "" });
     out.push({ text: st.muted(section) });
-    for (const l of lines.slice(0, 400)) out.push({ text: truncateVisible(l, w) });
+    for (const l of lines.slice(0, 400)) out.push({ text: truncateVisible(cleanBodyLine(l), w) });
     return out;
   }
   if (right.kind === "agent") {
-    if (right.card) {
-      const c = right.card;
+    const rawCard = safeGet(right, "card");
+    if (isObj(rawCard)) {
+      const c = {
+        role: cleanStr(safeGet(rawCard, "role"), 128),
+        category: cleanStr(safeGet(rawCard, "category"), 128),
+        description: cleanStr(safeGet(rawCard, "description"), EXPLORER_DESC_MAX_CHARS),
+        scope: cleanStr(safeGet(rawCard, "scope"), 128),
+      };
       out.push({ text: st.strong(truncateVisible(roleDisplayName(c.role), w)) });
       out.push({ text: st.muted(truncateVisible(`${c.category} ${dot} ${c.scope}`, w)) });
       out.push({ text: "" });
@@ -197,38 +303,51 @@ export function renderRightPane(right: RightPane, agents: CatalogEntry[], width:
     out.push({ text: st.muted(t(ascii ? "agent catalog - click one for its card" : "agent catalog — click one for its card")) });
     out.push({ text: "" });
     agents.slice(0, 300).forEach((a, i) => {
-      out.push({ text: truncateVisible(`${st.strong(roleDisplayName(a.role))}${st.muted(` ${dot} ${a.category}`)}`, w), entry: i });
-      out.push({ text: st.muted(`  ${truncateVisible(a.description || "(no description)", w - 4)}`), entry: i });
+      if (!isObj(a)) return;
+      const role = cleanStr(safeGet(a, "role"), 128);
+      const category = cleanStr(safeGet(a, "category"), 128);
+      const description = cleanStr(safeGet(a, "description"), EXPLORER_DESC_MAX_CHARS);
+      out.push({ text: truncateVisible(`${st.strong(roleDisplayName(role))}${st.muted(` ${dot} ${category}`)}`, w), entry: i });
+      out.push({ text: st.muted(`  ${truncateVisible(description || "(no description)", w - 4)}`), entry: i });
     });
     return out;
   }
   if (right.kind === "sessions") {
     out.push({ text: st.muted(t(ascii ? "sessions - click to switch (restart ra to reopen)" : "sessions — click to switch (restart ra to reopen)")) });
     out.push({ text: "" });
-    right.list.slice(0, 100).forEach((s, i) => {
-      const mark = s.current ? st.accent(curGlyph) : "  ";
-      out.push({ text: `${mark}${st.strong(truncateVisible(s.id, w - 20))}`, entry: i });
-      out.push({ text: st.muted(`  ${truncateVisible(s.cwd, w - 6)} ${dot} ${s.messages} ${t("msg")}`), entry: i });
+    const list = Array.isArray(safeGet(right, "list")) ? (safeGet(right, "list") as unknown[]) : [];
+    list.slice(0, 100).forEach((s, i) => {
+      if (!isObj(s)) return;
+      const mark = safeGet(s, "current") === true ? st.accent(curGlyph) : "  ";
+      out.push({ text: `${mark}${st.strong(truncateVisible(cleanStr(safeGet(s, "id"), EXPLORER_NAME_MAX_CHARS), w - 20))}`, entry: i });
+      out.push({ text: st.muted(`  ${truncateVisible(cleanStr(safeGet(s, "cwd"), EXPLORER_PATH_MAX_CHARS), w - 6)} ${dot} ${safeCount(safeGet(s, "messages"))} ${t("msg")}`), entry: i });
     });
-    if (!right.list.length) out.push({ text: st.muted(t("  (no saved sessions)")) });
+    if (!list.length) out.push({ text: st.muted(t("  (no saved sessions)")) });
     return out;
   }
   // web
-  out.push({ text: st.muted(right.query ? t("web: {0}", truncateVisible(right.query, w - 6)) : t("type /web <query> in the prompt to search")) });
+  const query = cleanStr(safeGet(right, "query"), EXPLORER_NAME_MAX_CHARS);
+  out.push({ text: st.muted(query ? t("web: {0}", truncateVisible(query, w - 6)) : t("type /web <query> in the prompt to search")) });
   out.push({ text: "" });
-  if (right.fetching) { out.push({ text: st.muted(t(ascii ? "fetching..." : "fetching…")) }); return out; }
-  if (right.fetched != null) {
+  if (safeGet(right, "fetching") === true) { out.push({ text: st.muted(t(ascii ? "fetching..." : "fetching…")) }); return out; }
+  const fetched = safeGet(right, "fetched");
+  if (typeof fetched === "string") {
     out.push({ text: st.muted(fetchedHead) });
-    for (const l of right.fetched.split("\n").slice(0, 400)) out.push({ text: truncateVisible(l, w) });
+    for (const l of fetched.slice(0, EXPLORER_BODY_SCAN_MAX_CHARS).split("\n").slice(0, 400)) out.push({ text: truncateVisible(cleanBodyLine(l), w) });
     return out;
   }
-  right.results.slice(0, 50).forEach((r, i) => {
-    out.push({ text: st.strong(truncateVisible(r.title || r.url, w)), entry: i });
-    out.push({ text: st.muted(`  ${truncateVisible(r.url, w - 2)}`), entry: i });
-    out.push({ text: st.muted(`  ${truncateVisible(r.snippet, w - 4)}`), entry: i });
+  const results = Array.isArray(safeGet(right, "results")) ? (safeGet(right, "results") as unknown[]) : [];
+  results.slice(0, 50).forEach((r, i) => {
+    if (!isObj(r)) return;
+    const title = cleanStr(safeGet(r, "title"), EXPLORER_TITLE_MAX_CHARS);
+    const url = cleanStr(safeGet(r, "url"), EXPLORER_URL_MAX_CHARS);
+    const snippet = cleanStr(safeGet(r, "snippet"), EXPLORER_SNIPPET_MAX_CHARS);
+    out.push({ text: st.strong(truncateVisible(title || url, w)), entry: i });
+    out.push({ text: st.muted(`  ${truncateVisible(url, w - 2)}`), entry: i });
+    out.push({ text: st.muted(`  ${truncateVisible(snippet, w - 4)}`), entry: i });
     out.push({ text: "" });
   });
-  if (!right.results.length && right.query) out.push({ text: st.muted(t("  (no results)")) });
+  if (!results.length && query) out.push({ text: st.muted(t("  (no results)")) });
   return out;
 }
 
@@ -243,12 +362,19 @@ export function renderExplorer(opts: {
   ascii: boolean;
   style: ExplorerStyle;
 }): ExplorerFrame {
-  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
-  const st = opts.style;
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const W = clampScreenW(safeGet(opts, "screenW") as number), H = clampScreenH(safeGet(opts, "screenH") as number);
+  const st = safeStyle(safeGet(opts, "style"));
+  const ascii = safeGet(opts, "ascii") === true;
+  const expanded = safeGet(opts, "expanded") as Set<string>;
+  const rawSelected = safeGet(opts, "selectedPath");
+  const selectedPath = typeof rawSelected === "string" ? cleanStr(rawSelected, EXPLORER_PATH_MAX_CHARS) : undefined;
+  const right = safeGet(opts, "right") as RightPane;
+  const agents = (Array.isArray(safeGet(opts, "agents")) ? safeGet(opts, "agents") : []) as CatalogEntry[];
   const leftHit = new Map<number, string>();
   const rightHit = new Map<number, number>();
   const lines: string[] = [];
-  const g = opts.ascii
+  const g = ascii
     ? { expanded: "- ", collapsed: "+ ", file: "  ", sel: ">", div: "|", cur: ">" }
     : { expanded: "▾ ", collapsed: "▸ ", file: "  ", sel: "▌", div: "│", cur: "▶" };
 
@@ -257,7 +383,7 @@ export function renderExplorer(opts: {
 
   // ---------- title row with clickable tabs ----------
   const tabHits: ExplorerFrame["tabHits"] = [];
-  const activeTab = EXPLORER_TABS.find((t) => t.id === opts.right.kind);
+  const activeTab = EXPLORER_TABS.find((t) => t.id === (isObj(right) ? safeGet(right, "kind") : undefined));
   let title = st.strong(` explorer `);
   const tabStartCol = leftW + 2;
   title += " ".repeat(Math.max(0, tabStartCol - visibleWidth(title)));
@@ -269,24 +395,24 @@ export function renderExplorer(opts: {
     title += s;
     col += visibleWidth(label);
   }
-  title += st.muted(t(opts.ascii ? "  q close - tab switch" : "  q close · tab switch"));
+  title += st.muted(t(ascii ? "  q close - tab switch" : "  q close · tab switch"));
   lines.push(fit(W, title));
 
   // ---------- body rows ----------
-  const rows = flattenTree(opts.root, opts.expanded);
+  const rows = flattenTree(safeGet(opts, "root") as TreeNode, expanded);
   // ponytail: single scroll window — tree scroll centers on the selected row
   // instead of an independent left scrollbar. Fine for ≤2000-entry trees.
-  const selIdx = opts.selectedPath ? rows.findIndex((r) => r.path === opts.selectedPath) : -1;
+  const selIdx = selectedPath ? rows.findIndex((r) => r.path === selectedPath) : -1;
   const leftScroll = selIdx >= 0 ? Math.max(0, Math.min(selIdx - (bodyH >> 1), rows.length - bodyH)) : 0;
   const visibleRows = rows.slice(leftScroll, leftScroll + bodyH);
-  const rightLines = renderRightPane(opts.right, opts.agents, W - leftW - 3, st, opts.ascii);
+  const rightLines = renderRightPane(right, agents, W - leftW - 3, st, ascii);
 
   for (let y = 0; y < bodyH; y++) {
     const row = visibleRows[y];
     let left = "";
     if (row) {
-      const glyph = row.dir ? (opts.expanded.has(row.path) ? g.expanded : g.collapsed) : g.file;
-      const marker = row.path === opts.selectedPath ? st.accent(g.sel) : " ";
+      const glyph = row.dir ? (safeHas(expanded, row.path) ? g.expanded : g.collapsed) : g.file;
+      const marker = row.path === selectedPath ? st.accent(g.sel) : " ";
       const name = row.dir ? st.strong(row.name) : row.name;
       left = `${marker}${"  ".repeat(row.depth)}${glyph}${name}`;
       leftHit.set(y + 1, row.path);
@@ -301,6 +427,7 @@ export function renderExplorer(opts: {
 
 /** Naive word wrap for card descriptions. */
 function wrap(text: string, rawWidth: number): string[] {
+  if (typeof text !== "string") text = "";
   const width = !Number.isFinite(rawWidth) ? 80 : Math.min(512, Math.max(10, Math.floor(rawWidth)));
   const out: string[] = [];
   for (const para of text.split("\n")) {
@@ -326,13 +453,18 @@ function wrap(text: string, rawWidth: number): string[] {
 /** Parse toolWebSearch output back into clickable results (pure). */
 export function parseWebResults(raw: string): WebResult[] {
   const out: WebResult[] = [];
-  const lines = raw.split("\n").slice(0, 10_000);
+  if (typeof raw !== "string") return out;
+  const lines = raw.slice(0, EXPLORER_BODY_SCAN_MAX_CHARS).split("\n").slice(0, 10_000);
   for (let i = 0; i < lines.length && out.length < 200; i++) {
     const m = /^(\d+)\.\s+(.*)$/.exec(lines[i]!.trim());
     if (!m) continue;
     const url = lines[i + 1]?.trimStart().startsWith("http") ? lines[i + 1]!.trim() : "";
     const snippet = lines[i + 2] && !/^\d+\./.test(lines[i + 2]!.trim()) ? lines[i + 2]!.trim() : "";
-    out.push({ title: m[2]!, url, snippet });
+    out.push({
+      title: cleanStr(m[2]!, EXPLORER_TITLE_MAX_CHARS),
+      url: cleanStr(url, EXPLORER_URL_MAX_CHARS),
+      snippet: cleanStr(snippet, EXPLORER_SNIPPET_MAX_CHARS),
+    });
   }
   return out;
 }

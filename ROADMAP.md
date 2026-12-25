@@ -9781,6 +9781,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond tui
+    tree: tui/explorer.ts entry bounds
+    DONE 2026-12-25 (loop 2146Z):**
+    hostile probe raw-threw on junk
+    summaries/entries/root/children/
+    opts/raw/pane/kind/content/card/
+    agents/sessions/web/style/frame
+    opts, coerced junk toggle paths,
+    and passed 100k-500k ANSI/newline
+    ids, names, titles, urls through
+    stored rows and renders (frame
+    lines over screen width). Now
+    PROVISIONAL: junk degrades to
+    empty/hint/identity style, junk
+    entries skipped with click indexes
+    preserved, stored/display strings
+    control-stripped + capped (name
+    512, path 4096, title 512, url
+    2048, snippet 1024, description
+    16384, body scan 1M; preview lines
+    keep tabs, drop other controls),
+    flatten cycle-safe capped 20000
+    with "..." marker, throwing/huge
+    style fns degrade to plain text;
+    valid frame/panes/rows byte-
+    identical (pinned exact render).
+    Proof: +7 tests
+    tui-explorer-entry-bounds (600
+    offline entries), scoped with
+    explorer/plain-defaults 41/0;
+    negative control pre-fix 0 pass/
+    1 fail import (caps absent) +
+    probe defects above. Logic-only,
+    no screenshots. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-2146. Residual:
+    W1-m delegate queue beyond tui
+    explorer (next unbounded entry
+    delegate, e.g. tui/history.ts,
+    tui/markdown.ts, tui/palette.ts);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

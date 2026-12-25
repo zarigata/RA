@@ -8605,6 +8605,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (skills-portable/system-instruction/
     provider-compat/completions);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m skills-portable entry
+    bounds (2026-12-25 loop 0446Z):**
+    owed verification at 9d64b5b first
+    (shard-00 4341/2 pack temp-HOME,
+    shard-01 1956/1 cli harness bounds
+    timeout, solo pack+cli-bounds 12/0
+    -> effective ra 6300/0, anubis
+    545/5skip/0; single-run clean NOT
+    claimed). Probe proven at 9d64b5b:
+    synthesized name injected
+    frontmatter keys + broke fence
+    (evil\\nallowed-tools...\\n---),
+    20k unknown/duplicate keys ->
+    droppedFields 20000, note 1.43M
+    chars, junk raw/name/note
+    TypeErrors, name null/huge verbatim.
+    Fix: synth name slug-folded capped
+    100 (normal byte-identical, junk
+    synthesizes nothing), dropped list
+    capped 50 + omission count named,
+    note junk-safe/bounded, raw junk
+    -> empty. Raw size stays
+    caller-bounded (SKILL_MD 1MB) —
+    body byte-preserved by contract.
+    Proof: +3 tests, negative control
+    pre-fix 3 fail/10 pass, scoped
+    portable 13/0, neighbours
+    cli-skills+plugins-entry 25/0,
+    skills-import/remove+plugins 67/0,
+    brand-inventory regen 12/0.
+    Logic-only, no screenshots.
+    Residual: full sharded verification
+    owed next run; next W1-m delegate
+    beyond skills-portable
+    (system-instruction/provider-compat/
+    completions — last two static data,
+    likely thin); CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

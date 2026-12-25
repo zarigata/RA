@@ -38,6 +38,12 @@ export interface PortableSkillMd {
   nameSynthesized: boolean;
 }
 
+/** Hostile-bounds caps (W1-m): a ≤1MB SKILL.md can carry ~20k
+ * frontmatter keys; the dropped-field report must stay a report,
+ * not a second copy of the file. Normal skills are far under. */
+export const MAX_DROPPED_FIELDS = 50;
+export const MAX_SYNTH_NAME_CHARS = 100;
+
 const IMPORT_KEEP = new Set([
   "name", "description", "when-to-use", "whenToUse", "when_to_use",
   "license", "compatibility", "metadata",
@@ -89,7 +95,25 @@ function splitFrontmatter(raw: string): FrontmatterBlock | null {
   return { prefix: m[1]!, groups, rest: raw.slice(m[0].length), eol };
 }
 
-function rewrite(raw: string, keep: Set<string>, synthName?: string): PortableSkillMd {
+/** Synthesized `name:` values are written INTO frontmatter, so a
+ * hostile folder name must not smuggle extra keys or break the
+ * fence (`evil\nallowed-tools: Bash\n---` did both). Skill names
+ * are slug-charset everywhere else in RA; fold anything else to
+ * `-`. Normal names pass byte-identical; nothing usable left =
+ * no synthesis rather than a fabricated name. */
+function sanitizeSynthName(name: unknown): string | undefined {
+  if (typeof name !== "string") return undefined;
+  const slug = name
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .slice(0, MAX_SYNTH_NAME_CHARS)
+    .replace(/-+$/, "");
+  return slug || undefined;
+}
+
+function rewrite(rawIn: string, keep: Set<string>, synthNameIn?: string): PortableSkillMd {
+  const raw = typeof rawIn === "string" ? rawIn : "";
+  const synthName = sanitizeSynthName(synthNameIn);
   const fm = splitFrontmatter(raw);
   if (!fm) {
     // No frontmatter: nothing to map or drop. Export can still
@@ -104,12 +128,17 @@ function rewrite(raw: string, keep: Set<string>, synthName?: string): PortableSk
   }
   const keptFields: string[] = [];
   const droppedFields: DroppedField[] = [];
+  let droppedOmitted = 0;
+  const noteDropped = (d: DroppedField) => {
+    if (droppedFields.length < MAX_DROPPED_FIELDS) droppedFields.push(d);
+    else droppedOmitted++;
+  };
   const keptLines: string[] = [];
   const seen = new Set<string>();
   for (const group of fm.groups) {
     if (group.key === null) { keptLines.push(...group.lines); continue; }
     if (seen.has(group.key)) {
-      droppedFields.push({ field: group.key, reason: "duplicate frontmatter key (first occurrence kept)" });
+      noteDropped({ field: group.key, reason: "duplicate frontmatter key (first occurrence kept)" });
       continue;
     }
     seen.add(group.key);
@@ -117,11 +146,17 @@ function rewrite(raw: string, keep: Set<string>, synthName?: string): PortableSk
       keptFields.push(group.key);
       keptLines.push(...group.lines);
     } else {
-      droppedFields.push({
+      noteDropped({
         field: group.key,
         reason: FOREIGN_UNHONOURED[group.key] ?? "unknown field, not part of the portable skill shape RA maps",
       });
     }
+  }
+  if (droppedOmitted > 0) {
+    droppedFields.push({
+      field: `+${droppedOmitted} more`,
+      reason: "further dropped fields omitted from this report (count named, list capped)",
+    });
   }
   let nameSynthesized = false;
   if (synthName !== undefined && !seen.has("name")) {
@@ -151,8 +186,19 @@ export function portableExportSkillMd(raw: string, name: string): PortableSkillM
   return rewrite(raw, EXPORT_KEEP, name);
 }
 
-/** One human line naming every dropped field (empty when none). */
+/** One human line naming every dropped field (empty when none).
+ * Junk-safe and bounded (W1-m): entries/verb are caller-shaped, so
+ * cap each piece and the list, naming any omission — a hostile
+ * list must not turn a warning line into megabytes. Normal notes
+ * are byte-identical. */
 export function droppedFieldsNote(dropped: DroppedField[], verb = "dropped on import"): string | null {
-  if (!dropped.length) return null;
-  return `frontmatter fields ${verb} (named, not silently kept — RA does not honour them): ${dropped.map((d) => `${d.field} (${d.reason})`).join(", ")}`;
+  if (!Array.isArray(dropped) || !dropped.length) return null;
+  const clean = (v: unknown, cap: number) =>
+    (typeof v === "string" ? v : "").replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, "").slice(0, cap);
+  const safeVerb = clean(verb, 60) || "dropped on import";
+  const shown = dropped.slice(0, MAX_DROPPED_FIELDS + 1)
+    .map((d) => `${clean(d?.field, 80) || "?"} (${clean(d?.reason, 200) || "no reason given"})`);
+  const omitted = dropped.length - shown.length;
+  if (omitted > 0) shown.push(`+${omitted} more (omitted from this note, count named)`);
+  return `frontmatter fields ${safeVerb} (named, not silently kept — RA does not honour them): ${shown.join(", ")}`;
 }

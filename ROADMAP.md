@@ -9414,6 +9414,60 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-
     tree run.
+  - [x] **W1-m delegate beyond
+    fuzzy: bench/validity.ts entry
+    bounds DONE 2026-12-25 (loop
+    1716Z):** hostile probe found
+    raw throws (null leg/row,
+    throwing getters, perTask null,
+    throwing toString) and masking
+    of degraded legs as valid
+    promotion evidence (NaN/
+    negative/fractional/string infra
+    counts, Infinity totalRows
+    diluting 9999 infra rows to 0%,
+    inflated totalRows vs
+    tasks×runsPerTask, NaN/999
+    cleanTasks over 5 tasks);
+    judgeRow ignored impossible
+    costUsd, fractional tokens,
+    1e308 wallMs, non-boolean
+    pass/live, and coerced
+    failureClass via toString (ESC
+    smuggling). Now PROVISIONAL:
+    counts are integers in
+    [min,1_000_000], totalRows must
+    equal tasks×runsPerTask when
+    all named, cleanTasks ≤ tasks,
+    perTask scan 8192 with ≤8
+    malformed reasons, labels
+    string-only control-stripped
+    ≤128, cost/wall/timeout bounded
+    (cost unknown retains outcome,
+    zero-token still caught),
+    valid legs/rows byte-unchanged.
+    Proof: +13 tests
+    bench-validity-entry-bounds,
+    scoped+neighbours bench/
+    selector/iterate/protocol
+    133/0 solo (one 5s timeout
+    flake under fleet load first),
+    validity+drift 46/0; negative
+    control pre-fix valid:true
+    masking + throw proof.
+    Logic-only, no screenshots.
+    Verification numbers banked in
+    claim file
+    ra-loop-2026-12-25-1716.
+    Residual: W1-m delegate queue
+    beyond validity (next unbounded
+    entry delegate, e.g.
+    completions, provider-compat —
+    both static data, audit first);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-
+    tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

@@ -9648,6 +9648,53 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory live-tree fails owed a
     quiet-tree run.
+  - [x] **W1-m delegate beyond brand:
+    steer entry bounds DONE 2026-12-25
+    (loop 1946Z):** hostile probe broke
+    the steer mailbox contract — junk keys
+    raw-threw (`key.replace is not a
+    function`), a 100k key raw-threw
+    ENAMETOOLONG echoing the full home
+    path, an empty key shared one `.jsonl`
+    mailbox across callers, object/empty/
+    5M-char note text queued as-is, a
+    hostile mailbox drained 20k notes with
+    negative/1e308 timestamps into the
+    conversation, and resumeSubagentTask
+    raw-threw on junk prior output with
+    ESC+newline role injection and
+    unbounded task/follow-up. Now
+    PROVISIONAL: key non-empty string
+    <=256 chars or refused by name (drain
+    of junk keys empty, never throws into
+    the poll loop), note text non-empty
+    <=16000 chars refused whole (never
+    truncated into a different
+    instruction), drain drops
+    malformed/empty/oversize/reserved-
+    sender notes counted in a warning,
+    newest-100 cap, ts outside
+    [0, 2100] reads 0, queue/clear
+    failures code-only (no path echo),
+    resume prompt junk-safe bounded
+    (role single-line 120, task/follow-up
+    16k, prior 6k truncation labelled);
+    valid send/drain/resume byte-
+    identical. Proof: +8 tests
+    steer-entry-bounds, scoped with
+    front-door-misc/shared-surface/
+    experience-steer-lane 52/0; negative
+    control pre-fix import-fail (caps
+    absent) + probe defects above.
+    Logic-only, no screenshots.
+    Verification numbers banked in claim
+    file ra-loop-2026-12-25-1946.
+    Residual: W1-m delegate queue beyond
+    steer (next unbounded entry
+    delegate); CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

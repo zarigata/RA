@@ -9084,8 +9084,19 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     same run, solo board-skills-show+supply
     27/0. Logic/model-facing only, no
     screenshots. Residual: full sharded
-    verification (shards 1-2 + anubis) OWED at
-    new HEAD next run; next W1-m delegate
+    verification at 57c4b9b COMPLETED
+    2026-12-25 13:16Z run, NOT single-run
+    clean: shard1 (ra 196-364) 2217/1 +
+    shard2 (ra 365-532) 1194/1 + anubis
+    536/2skip/0; both reds real defects of
+    this slice (brand-inventory doc stale
+    after final edits; manifest bytes cap
+    misclassified huge recorded size as
+    invalid instead of too-large) — fixed
+    same run (+1 test, brand regen), solo
+    brand+read-bounds+supply+import 55/0.
+    Full re-verify OWED at fix HEAD next
+    run; next W1-m delegate
     beyond smoke; CONFIG_FILE_MAX_BYTES
     director-gated. Watch: 5.6 rows, GPT-6.3
     replication, Omega harness-lift replication,

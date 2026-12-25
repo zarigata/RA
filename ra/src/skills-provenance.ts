@@ -103,8 +103,11 @@ function validFileRecord(v: unknown): v is ImportedFileRecord {
   const f = v as Record<string, unknown>;
   return validManifestRelPath(f.path) &&
     typeof f.sha256 === "string" && /^[0-9a-f]{64}$/i.test(f.sha256) &&
+    // No upper bound on bytes: a recorded size over the verify cap is a
+    // well-formed entry whose file classifies "too large to verify"
+    // downstream (stat only, never hash-read), not an invalid entry.
     (f.bytes === undefined || (typeof f.bytes === "number" && Number.isInteger(f.bytes) &&
-    f.bytes >= 0 && f.bytes <= PROVENANCE_VERIFY_MAX_BYTES));
+    f.bytes >= 0));
 }
 
 /** Read + shape-check a manifest; null when absent or not ours. Never throws. */

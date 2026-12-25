@@ -144,6 +144,11 @@ describe("provenance manifest validation", () => {
     expect(skillProvenance(many)!.tampered[0]).toContain("unverifiable");
   });
 
+  test("huge recorded bytes is well-formed, classified by size not invalid", () => {
+    const dir = manifestDir([{ path: "gone.bin", sha256: "0".repeat(64), bytes: 64 * 1024 * 1024 }]);
+    expect(skillProvenance(dir)!.tampered).toEqual(["gone.bin (missing since import)"]);
+  });
+
   test("junk scripts entries filtered, source cap rejects absurd manifest", () => {
     const dir = manifestDir([], { scripts: ["scripts/ok.sh", "../evil.sh", 42, "/abs.sh"] });
     expect(skillProvenance(dir)!.scripts).toEqual(["scripts/ok.sh"]);

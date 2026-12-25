@@ -9099,6 +9099,23 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     run; next W1-m delegate
     beyond smoke; CONFIG_FILE_MAX_BYTES
     director-gated. Watch: 5.6 rows, GPT-6.3
+    Verification at 5cb72bc CLOSED
+    effective 2026-12-25 loop 1346Z, NOT
+    single-run clean: offline 584
+    re-derived (532 ra + 52 anubis),
+    shards 178/177/177 + anubis52,
+    smoke 1/0; shard0 2774/2 (both
+    pack-inventory recorded runs —
+    temp-HOME artifact: homedir breaks
+    ~/workspace pack roots; solo 7/0
+    with workspace symlinked into temp
+    HOME), shard1 2329/0, shard2
+    1268/0, anubis 536/2skip/0; ra
+    effective 6373/0 at 5cb72bc.
+    Next: W1-m delegate beyond smoke
+    (iterate/repair entry delegates);
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

@@ -7,9 +7,17 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
   HARNESS_PROFILES,
+  PROFILE_ID_MAX_CHARS,
+  bareModelId,
   bestRole,
+  describeCheckpoint,
+  genericProfile,
   listHarnessProfiles,
+  locateProfileCall,
+  mergedProfileDefaults,
   pressureState,
+  profilePatchDiff,
+  renderProfileCall,
   resolveHarness,
   resolveHarnessDetailed,
   unknownModelWarning,
@@ -479,5 +487,105 @@ describe("ra harness CLI", () => {
     expect(r.stdout).toContain("FeverBug harness smoke: PASS");
     const json = run("smoke", "--json");
     expect(JSON.parse(json.stdout).ok).toBe(true);
+  });
+});
+
+describe("W1-m matrix entry bounds (2026-12-25)", () => {
+  const giant = "x".repeat(100_000);
+
+  test("junk/giant model ids degrade bounded, never throw or echo whole", () => {
+    expect(bareModelId(null as never)).toBe("");
+    expect(bareModelId(giant).length).toBe(PROFILE_ID_MAX_CHARS);
+    expect(resolveHarness(null as never).id).toBe("unknown");
+    const inferred = resolveHarness(giant);
+    expect(inferred.id.length).toBeLessThanOrEqual(PROFILE_ID_MAX_CHARS);
+    expect(inferred.model.length).toBeLessThanOrEqual(PROFILE_ID_MAX_CHARS);
+    expect(inferred.aliases[0]!.length).toBeLessThanOrEqual(PROFILE_ID_MAX_CHARS);
+    expect(validateProfile(inferred)).toEqual([]);
+    const warning = unknownModelWarning(giant)!;
+    expect(warning.length).toBeLessThan(1_000);
+    expect(warning).toContain("truncated");
+    expect(unknownModelWarning(null as never)).toContain("no harness profile matches ''");
+    // Valid resolution unchanged.
+    expect(resolveHarness("codder/claude-sonnet-5-5").id).toBe("claude-sonnet-5.5");
+  });
+
+  test("junk registries are skipped, not crashed on or matched", () => {
+    expect(resolveHarnessDetailed("gpt", null as never).source).toBe("inferred");
+    expect(resolveHarnessDetailed("gpt", [null, {}, { id: 1, aliases: "gpt" }] as never).source).toBe("inferred");
+    const evil = { ...genericProfile(), id: "evil", aliases: ["", 123, null, giant] };
+    expect(resolveHarnessDetailed("zzz-unknown", [evil] as never).source).toBe("inferred");
+  });
+
+  test("registry is frozen and nested defaults are not shared", () => {
+    expect(Object.isFrozen(HARNESS_PROFILES)).toBe(true);
+    expect(Object.isFrozen(HARNESS_PROFILES[0])).toBe(true);
+    expect(Object.isFrozen(HARNESS_PROFILES[0]!.pressure)).toBe(true);
+    expect(() => { (listHarnessProfiles()[0] as { id: string }).id = "HACKED"; }).toThrow();
+    expect(HARNESS_PROFILES[0]!.id).not.toBe("HACKED");
+    const a = genericProfile();
+    a.pressure.low = 0.01;
+    a.retry.maxAttempts = 9;
+    expect(genericProfile().pressure.low).toBe(0.72);
+    expect(genericProfile().retry.maxAttempts).toBe(3);
+    const defaults = mergedProfileDefaults("generic", "mid-cloud");
+    (defaults.pressure as { low: number }).low = 0.01;
+    expect(mergedProfileDefaults("generic", "mid-cloud").pressure?.low).toBe(0.72);
+    expect(mergedProfileDefaults("__proto__", "junk" as never)).toEqual({});
+  });
+
+  test("validateProfile names junk instead of throwing or passing NaN", () => {
+    expect(validateProfile(null as never)).toEqual(["profile must be an object"]);
+    expect(validateProfile({} as never).length).toBeGreaterThan(5);
+    const g = genericProfile();
+    const nan = validateProfile({
+      ...g, contextBudget: Number.NaN, contextWindow: Number.NaN,
+      temperature: Number.NaN,
+      roles: { planner: Number.NaN, builder: Infinity, critic: -1, scout: 99 },
+    });
+    expect(nan.join(" ")).toContain("contextBudget");
+    expect(nan.join(" ")).toContain("temperature");
+    expect(nan.join(" ")).toContain("roles.planner");
+    const huge = validateProfile({
+      ...g, id: giant, notes: giant,
+      aliases: Array(10_000).fill(giant),
+      retry: { ...g.retry, maxAttempts: 1e15 },
+    });
+    expect(huge.length).toBeLessThan(10);
+    expect(huge.join(" ")).not.toContain(giant);
+    expect(validateProfile({ ...g, tier: "junk" as never }).join(" ")).toContain("tier must be one of");
+    const circular: Record<string, unknown> = { ...g };
+    circular.self = circular;
+    expect(validateProfile(circular as never).join(" ")).toContain("circular");
+    expect(validateProfile(g)).toEqual([]);
+    for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
+  });
+
+  test("pressure/bestRole/describe fail safe on junk", () => {
+    const g = genericProfile();
+    expect(pressureState(g, 0)).toBe("ok");
+    expect(pressureState(g, Number.NaN)).toBe("critical");
+    expect(pressureState(null as never, 10)).toBe("critical");
+    expect(pressureState({ ...g, pressure: { low: Number.NaN, critical: Number.NaN } }, g.contextBudget)).toBe("critical");
+    expect(bestRole(null as never)).toBe("builder");
+    expect(bestRole({ ...g, roles: { planner: Number.NaN, builder: Number.NaN, critic: 5, scout: 0 } })).toBe("critic");
+    expect(describeCheckpoint(null as never)).toBe("unknown");
+    expect(describeCheckpoint({ checkpoint: { tag: giant } } as never).length).toBeLessThan(600);
+  });
+
+  test("source surgery renders bounded or refuses by name", () => {
+    const g = genericProfile();
+    expect(renderProfileCall(g)).toContain('profile("generic"');
+    expect(() => renderProfileCall(null as never)).toThrow("renderProfileCall:");
+    expect(() => renderProfileCall({ ...g, aliases: Array(10_000).fill(giant) })).toThrow("renderProfileCall:");
+    expect(() => renderProfileCall({ ...g, temperature: Number.NaN })).toThrow("non-finite");
+    expect(() => renderProfileCall({ ...g, notes: giant })).toThrow("exceeds");
+    expect(profilePatchDiff(null as never)).toEqual({});
+    const circular: Record<string, unknown> = { ...g };
+    circular.notes = circular;
+    expect(() => profilePatchDiff(circular as never)).not.toThrow();
+    expect(locateProfileCall(null as never, "x")).toBeNull();
+    expect(locateProfileCall('profile("x", {})', giant)).toBeNull();
+    expect(locateProfileCall('profile("x", { notes: "a)b" })', "x")?.text).toContain("a)b");
   });
 });

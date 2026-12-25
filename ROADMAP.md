@@ -8799,6 +8799,48 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     run at new HEAD; next W1-m delegate
     beyond arms (matrix/wiring delegates);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m harness matrix entry bounds +
+    arms full verification (2026-12-25 loop
+    0816Z):** verification at 056f0df done
+    prior run (0746Z): effective ra
+    6328/0 after solo reruns, anubis
+    536/2skip/0, single-run clean NOT
+    claimed. Matrix defects REAL: registry
+    mutable through list/resolve (caller
+    edit poisoned later runs), nested
+    tier/family defaults shared by
+    reference, junk model id threw, giant
+    id echoed whole in inferred
+    id/model/alias + unknown-model
+    warning (100k), junk registry entries
+    crashed resolution, validateProfile
+    threw on null/{}/junk nesting and
+    passed NaN budget/window/temperature/
+    roles, giant id/notes/aliases, 1e15
+    retries, junk enums; pressureState
+    called NaN usage "ok", bestRole/
+    describeCheckpoint threw/echoed,
+    renderProfileCall rendered ~1GB of
+    aliases and wrote NaN literals into
+    source, locateProfileCall threw on
+    junk. Fix (PROVISIONAL caps id 512/
+    aliases 100/notes 8192, mirror prior
+    W1-m): registry deep-frozen, nested
+    defaults cloned per profile, junk
+    ids/registries degrade bounded,
+    validateProfile named errors (finite/
+    enum/integer/circular, no raw echo),
+    pressure fail-safe critical, source
+    surgery bounded or refused by name.
+    Proof: +6 tests scoped matrix 38/0,
+    neighbours 12 files 244/0; negative
+    control pre-fix 0 pass/1 fail/1 error
+    (new exports absent). Logic-only, no
+    screenshots. Residual: full sharded
+    verification owed next run at new
+    HEAD; next W1-m delegate beyond
+    matrix (wiring delegates);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

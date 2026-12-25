@@ -432,33 +432,38 @@ function profile(
   if ((merged.contextWindow ?? 0) >= 1_000_000 && merged.compaction && !patch.compaction) {
     merged.compaction = { ...merged.compaction, thresholdFrac: Math.min(merged.compaction.thresholdFrac, 0.4) };
   }
+  // W1-m matrix entry bounds (2026-12-25): nested defaults were
+  // shared by reference — mutating one profile's pressure/retry
+  // poisoned every sibling. Clone nested values (all JSON-safe);
+  // valid profiles are value-identical.
+  const clone = <T,>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)) as T);
   return {
     id,
     model,
     family,
     tier,
-    aliases,
+    aliases: [...aliases],
     contextWindow: merged.contextWindow!,
     contextBudget: merged.contextBudget!,
-    pressure: merged.pressure!,
+    pressure: clone(merged.pressure!),
     promptStyle: merged.promptStyle!,
-    toolCall: merged.toolCall!,
+    toolCall: clone(merged.toolCall!),
     editFormat: merged.editFormat!,
     temperature: merged.temperature!,
     reasoning: merged.reasoning!,
-    retry: merged.retry!,
-    roles: merged.roles!,
+    retry: clone(merged.retry!),
+    roles: clone(merged.roles!),
     costTier: merged.costTier!,
     latencyTier: merged.latencyTier!,
     evalStatus: merged.evalStatus!,
     notes: merged.notes ?? "",
-    compaction: merged.compaction!,
-    toolOutput: merged.toolOutput!,
-    ...(merged.checkpoint ? { checkpoint: merged.checkpoint } : {}),
-    ...(merged.removal ? { removal: merged.removal } : {}),
-    ...(merged.adapterEvidence ? { adapterEvidence: merged.adapterEvidence } : {}),
-    ...(merged.effortKnee ? { effortKnee: merged.effortKnee } : {}),
-    ...(merged.requiredRuntimeFeatures ? { requiredRuntimeFeatures: merged.requiredRuntimeFeatures } : {}),
+    compaction: clone(merged.compaction!),
+    toolOutput: clone(merged.toolOutput!),
+    ...(merged.checkpoint ? { checkpoint: clone(merged.checkpoint) } : {}),
+    ...(merged.removal ? { removal: clone(merged.removal) } : {}),
+    ...(merged.adapterEvidence ? { adapterEvidence: clone(merged.adapterEvidence) } : {}),
+    ...(merged.effortKnee ? { effortKnee: clone(merged.effortKnee) } : {}),
+    ...(merged.requiredRuntimeFeatures ? { requiredRuntimeFeatures: clone(merged.requiredRuntimeFeatures) } : {}),
   };
 }
 
@@ -1218,10 +1223,40 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
   }),
 ];
 
+// W1-m matrix entry bounds (PROVISIONAL caps, 2026-12-25): the
+// registry was mutable through listHarnessProfiles()/resolveHarness
+// (one caller's edit poisoned every later run), junk model ids
+// threw or echoed whole (100k inferred id/model/alias, 100k
+// unknown-model warning), validateProfile threw on null/{}/junk
+// nesting and passed NaN budgets/temperatures/roles, giant
+// id/notes/aliases and 1e15 retries, pressureState called NaN
+// usage "ok", and renderProfileCall rendered 1GB of aliases /
+// wrote NaN literals into source. Caps mirror prior W1-m slices
+// (id 512 / list 100); valid input is unchanged.
+export const PROFILE_ID_MAX_CHARS = 512;
+export const PROFILE_ALIASES_MAX = 100;
+export const PROFILE_NOTES_MAX_CHARS = 8_192;
+const PROFILE_SCAN_MAX = 1_000;
+function boundProfileId(v: unknown): string {
+  return typeof v === "string" ? v.slice(0, PROFILE_ID_MAX_CHARS) : "";
+}
+function deepFreeze<T>(v: T): T {
+  if (v && typeof v === "object") {
+    for (const child of Object.values(v as Record<string, unknown>)) deepFreeze(child);
+    Object.freeze(v);
+  }
+  return v;
+}
+// Registry profiles are shared by every run: freeze them (and the
+// array) so no caller can poison later resolutions. Callers that
+// need a mutable copy clone first (failures.ts already does).
+deepFreeze(HARNESS_PROFILES);
+
 /** Bare model id: strip provider prefix ("ollama-lan/qwen3.8:latest" → "qwen3.8:latest"). */
 export function bareModelId(modelId: string): string {
+  if (typeof modelId !== "string") return "";
   const slash = modelId.lastIndexOf("/");
-  return (slash >= 0 ? modelId.slice(slash + 1) : modelId).toLowerCase();
+  return boundProfileId((slash >= 0 ? modelId.slice(slash + 1) : modelId).toLowerCase());
 }
 
 const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
@@ -1284,14 +1319,19 @@ export function resolveHarnessDetailed(
   profiles: HarnessProfile[] = HARNESS_PROFILES,
 ): HarnessResolution {
   const bare = bareModelId(modelId);
-  const exact = profiles.find((p) => p.id === bare);
+  const registry = (Array.isArray(profiles) ? profiles : [])
+    .slice(0, PROFILE_SCAN_MAX)
+    .filter((p) => p && typeof p === "object" && typeof p.id === "string" && p.id.length <= PROFILE_ID_MAX_CHARS);
+  const exact = registry.find((p) => p.id === bare);
   if (exact) return { profile: exact, source: "exact" };
 
   let best: HarnessProfile | null = null;
   let bestLen = 0;
-  for (const p of profiles) {
-    for (const alias of p.aliases) {
-      if (bare.includes(alias) && alias.length > bestLen) {
+  for (const p of registry) {
+    const aliases = Array.isArray(p.aliases) ? p.aliases.slice(0, PROFILE_ALIASES_MAX) : [];
+    for (const alias of aliases) {
+      if (typeof alias === "string" && alias && alias.length <= PROFILE_ID_MAX_CHARS &&
+          bare.includes(alias) && alias.length > bestLen) {
         best = p;
         bestLen = alias.length;
       }
@@ -1302,7 +1342,7 @@ export function resolveHarnessDetailed(
   const family = FAMILY_HINTS.find((f) => f.needles.some((n) => bare.includes(n)))?.family ?? "generic";
   const tier = inferTier(bare);
   return {
-    profile: profile(bare || "unknown", modelId, family, tier, [bare], {
+    profile: profile(bare || "unknown", boundProfileId(modelId) || "unknown", family, tier, bare ? [bare] : [], {
       evalStatus: "provisional",
       notes: "Inferred profile (family + tier defaults). Add a tuned profile + eval before relying on it.",
     }),
@@ -1323,7 +1363,10 @@ export function unknownModelWarning(
 ): string | null {
   const res = resolveHarnessDetailed(modelId, profiles);
   if (res.source === "exact" || res.source === "alias") return null;
-  return `no harness profile matches '${modelId}' — generic harness applies until a profile exists; check the spelling if turns fail (ra models lists known ids)`;
+  const shown = typeof modelId === "string" && modelId.length > PROFILE_ID_MAX_CHARS
+    ? `${modelId.slice(0, PROFILE_ID_MAX_CHARS)}… [model id truncated: ${modelId.length} chars exceeds the ${PROFILE_ID_MAX_CHARS}-char cap]`
+    : boundProfileId(modelId);
+  return `no harness profile matches '${shown}' — generic harness applies until a profile exists; check the spelling if turns fail (ra models lists known ids)`;
 }
 
 /** Resolve the harness profile for a model id (provider-prefixed or bare). */
@@ -1400,47 +1443,99 @@ export function isRemovalDate(date: unknown): date is string {
 
 /** Human checkpoint state: pinned tag, known-floating, or unknown. */
 export function describeCheckpoint(p: HarnessProfile): string {
-  if (p.checkpoint?.tag) return `pinned ${p.checkpoint.tag}`;
+  if (!p || typeof p !== "object") return "unknown";
+  if (typeof p.checkpoint?.tag === "string" && p.checkpoint.tag) return `pinned ${boundProfileId(p.checkpoint.tag)}`;
   if (p.checkpoint?.floating) return "floating alias (checkpoint moves under this id)";
   return "unknown";
 }
 
 export function validateProfile(p: HarnessProfile): string[] {
   const errors: string[] = [];
-  if (!p.id) errors.push("id is empty");
-  if (p.contextBudget <= 0) errors.push("contextBudget must be positive");
-  if (p.contextBudget > p.contextWindow) errors.push("contextBudget exceeds contextWindow");
-  if (!(p.pressure.low > 0 && p.pressure.low < p.pressure.critical && p.pressure.critical <= 1)) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return ["profile must be an object"];
+  const q = p as unknown as Record<string, any>;
+  const obj = (v: unknown): Record<string, any> =>
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {};
+  const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  const boundedId = (v: unknown) => typeof v === "string" && v.length <= PROFILE_ID_MAX_CHARS && !!v.trim();
+  if (!boundedId(q.id)) errors.push(`id must be a non-empty string of at most ${PROFILE_ID_MAX_CHARS} chars`);
+  if (!boundedId(q.model)) errors.push(`model must be a non-empty string of at most ${PROFILE_ID_MAX_CHARS} chars`);
+  if (!boundedId(q.family)) errors.push(`family must be a non-empty string of at most ${PROFILE_ID_MAX_CHARS} chars`);
+  const enums: Array<[string, unknown, string[]]> = [
+    ["tier", q.tier, ["frontier-cloud", "mid-cloud", "code-specialized", "local-large", "local-small"]],
+    ["promptStyle", q.promptStyle, ["xml-sections", "markdown", "compact", "minimal"]],
+    ["editFormat", q.editFormat, ["search-replace", "diff", "whole-file"]],
+    ["reasoning", q.reasoning, ["none", "low", "medium", "high", "max"]],
+    ["costTier", q.costTier, ["free-local", "low", "mid", "high", "frontier"]],
+    ["latencyTier", q.latencyTier, ["fast", "balanced", "slow"]],
+    ["evalStatus", q.evalStatus, ["provisional", "smoke-passed", "live-eval"]],
+    ["toolCall.format", obj(q.toolCall).format, ["native", "xml-invoke", "json-fence", "ra-text"]],
+    ["toolCall.repair", obj(q.toolCall).repair, ["strict", "lenient", "aggressive"]],
+    ["retry.selfReview", obj(q.retry).selfReview, ["none", "on-failure", "always"]],
+  ];
+  for (const [name, value, allowed] of enums) {
+    if (!allowed.includes(value as string)) errors.push(`${name} must be one of ${allowed.join("|")}`);
+  }
+  if (!Array.isArray(q.aliases) || q.aliases.length > PROFILE_ALIASES_MAX ||
+      q.aliases.some((a: unknown) => !boundedId(a))) {
+    errors.push(`aliases must be an array of at most ${PROFILE_ALIASES_MAX} non-empty ids of at most ${PROFILE_ID_MAX_CHARS} chars`);
+  }
+  if (typeof q.notes !== "string" || q.notes.length > PROFILE_NOTES_MAX_CHARS) {
+    errors.push(`notes must be a string of at most ${PROFILE_NOTES_MAX_CHARS} chars`);
+  }
+  if (!finite(q.contextWindow) || q.contextWindow <= 0 || q.contextWindow > 100_000_000) {
+    errors.push("contextWindow must be a finite number in 1..100000000");
+  }
+  if (!finite(q.contextBudget) || q.contextBudget <= 0 || q.contextBudget > 100_000_000) {
+    errors.push("contextBudget must be a finite number in 1..100000000");
+  } else if (finite(q.contextWindow) && q.contextBudget > q.contextWindow) {
+    errors.push("contextBudget exceeds contextWindow");
+  }
+  const pressure = obj(q.pressure);
+  if (!(finite(pressure.low) && finite(pressure.critical) &&
+        pressure.low > 0 && pressure.low < pressure.critical && pressure.critical <= 1)) {
     errors.push("pressure must satisfy 0 < low < critical <= 1");
   }
-  if (p.temperature < 0 || p.temperature > 2) errors.push("temperature out of range 0..2");
-  for (const role of ["planner", "builder", "critic", "scout"] as const) {
-    if (p.roles[role] < 0 || p.roles[role] > 5) errors.push(`roles.${role} out of range 0..5`);
+  if (!finite(q.temperature) || q.temperature < 0 || q.temperature > 2) {
+    errors.push("temperature out of range 0..2");
   }
-  if (p.toolCall.maxRepairAttempts < 0 || p.toolCall.maxRepairAttempts > 5) {
+  const roles = obj(q.roles);
+  for (const role of ["planner", "builder", "critic", "scout"] as const) {
+    if (!finite(roles[role]) || roles[role] < 0 || roles[role] > 5) {
+      errors.push(`roles.${role} out of range 0..5`);
+    }
+  }
+  const toolCall = obj(q.toolCall);
+  if (!Number.isInteger(toolCall.maxRepairAttempts) ||
+      toolCall.maxRepairAttempts < 0 || toolCall.maxRepairAttempts > 5) {
     errors.push("maxRepairAttempts out of range 0..5");
   }
-  if (p.retry.maxAttempts < 1) errors.push("retry.maxAttempts must be >= 1");
-  if (!p.compaction || !(p.compaction.thresholdFrac > 0.05 && p.compaction.thresholdFrac <= 1)) {
+  const retry = obj(q.retry);
+  if (!Number.isInteger(retry.maxAttempts) || retry.maxAttempts < 1 || retry.maxAttempts > 10) {
+    errors.push("retry.maxAttempts must be an integer in 1..10");
+  }
+  const compaction = obj(q.compaction);
+  if (!(finite(compaction.thresholdFrac) && compaction.thresholdFrac > 0.05 && compaction.thresholdFrac <= 1)) {
     errors.push("compaction.thresholdFrac must be in (0.05, 1]");
   }
-  if (p.contextWindow >= 1_000_000 && p.compaction && p.compaction.thresholdFrac > 0.45) {
+  if (finite(q.contextWindow) && q.contextWindow >= 1_000_000 && finite(compaction.thresholdFrac) && compaction.thresholdFrac > 0.45) {
     errors.push("compaction.thresholdFrac must be <= 0.45 for >=1M windows (mega-window rule)");
   }
-  if (!p.compaction || p.compaction.verbatimTail < 2 || p.compaction.verbatimTail > 32) {
+  if (!Number.isInteger(compaction.verbatimTail) || compaction.verbatimTail < 2 || compaction.verbatimTail > 32) {
     errors.push("compaction.verbatimTail must be in 2..32");
   }
-  if (!p.compaction || p.compaction.reinjectFiles < 0 || p.compaction.reinjectFiles > 10) {
+  if (!Number.isInteger(compaction.reinjectFiles) || compaction.reinjectFiles < 0 || compaction.reinjectFiles > 10) {
     errors.push("compaction.reinjectFiles must be in 0..10");
   }
-  if (!p.toolOutput || p.toolOutput.headTailChars < 1000 || p.toolOutput.headTailChars > 100_000) {
+  const toolOutput = obj(q.toolOutput);
+  if (!finite(toolOutput.headTailChars) || toolOutput.headTailChars < 1000 || toolOutput.headTailChars > 100_000) {
     errors.push("toolOutput.headTailChars must be in 1000..100000");
   }
-  if (!p.toolOutput || p.toolOutput.errorContextLines < 0 || p.toolOutput.errorContextLines > 5) {
+  if (!Number.isInteger(toolOutput.errorContextLines) || toolOutput.errorContextLines < 0 || toolOutput.errorContextLines > 5) {
     errors.push("toolOutput.errorContextLines must be in 0..5");
   }
-  if (p.checkpoint) {
-    const c = p.checkpoint;
+  if (q.checkpoint !== undefined) {
+    const c = obj(q.checkpoint);
+    if (!Object.keys(c).length && typeof q.checkpoint !== "object") errors.push("checkpoint must be an object");
     if (c.tag !== undefined && !isCheckpointTag(c.tag)) {
       errors.push("checkpoint.tag must be a dated tag (MMDD, YYMM, YYYYMMDD, or YYYY-MM-DD)");
     }
@@ -1454,8 +1549,9 @@ export function validateProfile(p: HarnessProfile): string[] {
       errors.push("checkpoint.note must be a string of at most 500 chars");
     }
   }
-  if (p.removal) {
-    const r = p.removal;
+  if (q.removal !== undefined) {
+    const r = obj(q.removal);
+    if (!Object.keys(r).length && typeof q.removal !== "object") errors.push("removal must be an object");
     if (!isRemovalDate(r.date)) {
       errors.push("removal.date must be a real calendar date (YYYY-MM-DD)");
     }
@@ -1552,6 +1648,9 @@ export function validateProfile(p: HarnessProfile): string[] {
       }
     }
   }
+  if (!errors.length) {
+    try { JSON.stringify(p); } catch { errors.push("profile must be JSON-serializable (no circular references)"); }
+  }
   return errors;
 }
 
@@ -1559,16 +1658,29 @@ export type PressureState = "ok" | "low" | "critical";
 
 /** Context-pressure state for `usedTokens` under this profile's budget. */
 export function pressureState(p: HarnessProfile, usedTokens: number): PressureState {
-  const frac = p.contextBudget > 0 ? usedTokens / p.contextBudget : 1;
-  if (frac >= p.pressure.critical) return "critical";
-  if (frac >= p.pressure.low) return "low";
+  // Unknown usage / junk budget or thresholds must never read "ok":
+  // NaN usage previously slipped past both comparisons.
+  const q: any = p && typeof p === "object" ? p : {};
+  const sane = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 1;
+  let low = sane(q.pressure?.low) ? q.pressure.low : 0.72;
+  let critical = sane(q.pressure?.critical) ? q.pressure.critical : 0.9;
+  if (!(low < critical)) { low = 0.72; critical = 0.9; }
+  if (typeof usedTokens !== "number" || Number.isNaN(usedTokens)) return "critical";
+  const budget = typeof q.contextBudget === "number" && Number.isFinite(q.contextBudget) && q.contextBudget > 0
+    ? q.contextBudget : 0;
+  const frac = budget > 0 ? usedTokens / budget : 1;
+  if (frac >= critical) return "critical";
+  if (frac >= low) return "low";
   return "ok";
 }
 
 /** Best role for a profile (highest fit; ties → builder > planner > critic > scout). */
 export function bestRole(p: HarnessProfile): keyof RoleFit {
+  const roles: any = p && typeof p === "object" && p.roles && typeof p.roles === "object" ? p.roles : {};
+  const fit = (role: keyof RoleFit) =>
+    typeof roles[role] === "number" && Number.isFinite(roles[role]) ? roles[role] : 0;
   const order: Array<keyof RoleFit> = ["builder", "planner", "critic", "scout"];
-  return order.reduce((best, role) => (p.roles[role] > p.roles[best] ? role : best), "builder" as keyof RoleFit);
+  return order.reduce((best, role) => (fit(role) > fit(best) ? role : best), "builder" as keyof RoleFit);
 }
 
 
@@ -1636,7 +1748,14 @@ export function formatProfile(p: HarnessProfile): string {
 
 /** The defaults profile() merges under a patch for (family, tier). */
 export function mergedProfileDefaults(family: string, tier: HarnessTier): ProfilePatch {
-  return { ...TIER_DEFAULTS[tier], ...FAMILY_DEFAULTS[family] };
+  // hasOwn: "__proto__"/"constructor" families must not pull
+  // prototype members in as defaults; clone nested so callers
+  // cannot poison the shared default objects.
+  const merged = {
+    ...(typeof tier === "string" && Object.hasOwn(TIER_DEFAULTS, tier) ? TIER_DEFAULTS[tier] : {}),
+    ...(typeof family === "string" && Object.hasOwn(FAMILY_DEFAULTS, family) ? FAMILY_DEFAULTS[family] : {}),
+  };
+  return JSON.parse(JSON.stringify(merged)) as ProfilePatch;
 }
 
 const PATCH_KEYS = [
@@ -1663,24 +1782,52 @@ const PATCH_KEYS = [
 
 /** Fields of `p` that differ from its merged defaults — its patch. */
 export function profilePatchDiff(p: HarnessProfile): ProfilePatch {
+  if (!p || typeof p !== "object") return {};
   const defaults = mergedProfileDefaults(p.family, p.tier) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
+  const stable = (v: unknown): string => {
+    try { return JSON.stringify(v) ?? "undefined"; } catch { return "unserializable"; }
+  };
   for (const key of PATCH_KEYS) {
     const value = (p as unknown as Record<string, unknown>)[key];
-    if (JSON.stringify(value) !== JSON.stringify(defaults[key])) patch[key] = value;
+    if (stable(value) !== stable(defaults[key])) patch[key] = value;
   }
   return patch as ProfilePatch;
 }
 
-function renderLiteral(value: unknown): string {
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return `[${value.map(renderLiteral).join(", ")}]`;
+function renderLiteral(value: unknown, depth = 0): string {
+  // Bounded: this text is written into matrix source, so giant /
+  // circular / non-finite values must fail by name, never render
+  // unbounded or as invalid source (NaN/Infinity identifiers).
+  if (depth > 8) throw new Error("renderLiteral: value nested too deeply to render into profile source");
+  if (typeof value === "string") {
+    if (value.length > PROFILE_NOTES_MAX_CHARS) {
+      throw new Error(`renderLiteral: string of ${value.length} chars exceeds the ${PROFILE_NOTES_MAX_CHARS}-char cap for profile source`);
+    }
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("renderLiteral: non-finite number cannot render into profile source");
+    return String(value);
+  }
+  if (typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    if (value.length > PROFILE_ALIASES_MAX) {
+      throw new Error(`renderLiteral: array of ${value.length} items exceeds the ${PROFILE_ALIASES_MAX}-item cap for profile source`);
+    }
+    return `[${value.map((v) => renderLiteral(v, depth + 1)).join(", ")}]`;
+  }
   if (value && typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>);
-    return `{ ${entries.map(([k, v]) => `${k}: ${renderLiteral(v)}`).join(", ")} }`;
+    if (entries.length > PROFILE_ALIASES_MAX) {
+      throw new Error(`renderLiteral: object of ${entries.length} keys exceeds the ${PROFILE_ALIASES_MAX}-key cap for profile source`);
+    }
+    return `{ ${entries.map(([k, v]) => {
+      if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k)) throw new Error("renderLiteral: non-identifier key cannot render into profile source");
+      return `${k}: ${renderLiteral(v, depth + 1)}`;
+    }).join(", ")} }`;
   }
-  throw new Error(`renderLiteral: unsupported value ${String(value)}`);
+  throw new Error(`renderLiteral: unsupported value ${typeof value}`);
 }
 
 /**
@@ -1689,6 +1836,15 @@ function renderLiteral(value: unknown): string {
  * only for the NEW text; revert restores stored original bytes).
  */
 export function renderProfileCall(p: HarnessProfile): string {
+  const q: any = p && typeof p === "object" ? p : null;
+  const boundedId = (v: unknown) => typeof v === "string" && !!v && v.length <= PROFILE_ID_MAX_CHARS;
+  if (!q || !boundedId(q.id) || !boundedId(q.model) || !boundedId(q.family) || !boundedId(q.tier) ||
+      !Array.isArray(q.aliases) || q.aliases.length > PROFILE_ALIASES_MAX ||
+      q.aliases.some((a: unknown) => !boundedId(a))) {
+    throw new Error(
+      `renderProfileCall: profile id/model/family/tier and at most ${PROFILE_ALIASES_MAX} aliases must be non-empty strings of at most ${PROFILE_ID_MAX_CHARS} chars`,
+    );
+  }
   const head = `profile(${JSON.stringify(p.id)}, ${JSON.stringify(p.model)}, ${JSON.stringify(p.family)}, ${JSON.stringify(p.tier)}, ${renderLiteral(p.aliases)}`;
   const patch = profilePatchDiff(p) as Record<string, unknown>;
   const keys = PATCH_KEYS.filter((k) => k in patch);
@@ -1712,6 +1868,8 @@ export interface ProfileCallSpan {
  * literals (notes) do not move the depth counter.
  */
 export function locateProfileCall(source: string, profileId: string): ProfileCallSpan | null {
+  if (typeof source !== "string" || typeof profileId !== "string" ||
+      !profileId || profileId.length > PROFILE_ID_MAX_CHARS || source.length > 10_000_000) return null;
   const needle = `profile(${JSON.stringify(profileId)},`;
   const start = source.indexOf(needle);
   if (start < 0) return null;

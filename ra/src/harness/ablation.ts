@@ -234,7 +234,9 @@ export type AblationVariable = keyof typeof ABLATION_VARIABLES;
 export const ABLATION_VARIABLE_IDS = Object.keys(ABLATION_VARIABLES) as AblationVariable[];
 
 export function isAblationVariable(v: unknown): v is AblationVariable {
-  return typeof v === "string" && v in ABLATION_VARIABLES;
+  // hasOwn, not `in`: prototype keys (toString/constructor/__proto__)
+  // are not variables — `in` let them through to a planner crash.
+  return typeof v === "string" && Object.hasOwn(ABLATION_VARIABLES, v);
 }
 
 export type AblationValue = string | number | boolean;
@@ -396,6 +398,13 @@ export function validateAblation(
   const variantConfig = resolvedConfigForRunConfig(variant, servedModel);
   const changed = behaviourChanges(diffResolvedConfigs(baseConfig, variantConfig));
   const changedFields = changed.map((c) => c.field);
+  if (!isAblationVariable(variable)) {
+    return {
+      ok: false,
+      changedFields,
+      violations: [`unknown ablation variable '${scrubConfigString(String(variable ?? ""))}' (known: ${ABLATION_VARIABLE_IDS.join(", ")})`],
+    };
+  }
   const allowed = new Set<string>(ABLATION_VARIABLES[variable].fields);
   const violations = changedFields
     .filter((f) => !allowed.has(f))
@@ -436,7 +445,10 @@ export function planAblation(
   opts: { servedModel?: string } = {},
 ): AblationResult {
   if (Array.isArray(variable)) {
-    return { ok: false, errors: [`ablation varies exactly one variable at a time (got ${variable.length}: ${variable.join(", ")})`] };
+    // Bounded echo: a hostile list must not mint a megabyte error.
+    const shown = variable.slice(0, 5).map((v) => scrubConfigString(String(v ?? "")).slice(0, 40));
+    const more = variable.length > shown.length ? `, … (+${variable.length - shown.length} more)` : "";
+    return { ok: false, errors: [`ablation varies exactly one variable at a time (got ${variable.length}: ${shown.join(", ")}${more})`] };
   }
   if (!isAblationVariable(variable)) {
     return { ok: false, errors: [`unknown ablation variable '${scrubConfigString(String(variable ?? ""))}' (known: ${ABLATION_VARIABLE_IDS.join(", ")})`] };
@@ -475,21 +487,36 @@ export function planAblationSet(
       errors: [`ablation varies exactly one variable at a time (got ${Array.isArray(changes) ? changes.length : "non-list"} changes)`],
     };
   }
-  return planAblation(base, changes[0]!.variable, changes[0]!.value, opts);
+  const change = changes[0] as { variable: unknown; value: AblationValue } | null;
+  if (!change || typeof change !== "object") {
+    return { ok: false, errors: ["ablation change must be an object naming one variable and its value"] };
+  }
+  return planAblation(base, change.variable, change.value, opts);
 }
 
 /** Parse a CLI string value for a variable (typed, never coerced silently). */
 export function parseAblationValue(variable: AblationVariable, raw: string): AblationValue | null {
+  if (typeof raw !== "string") return null;
+  // Digit strings past safe-integer range parse to Infinity/imprecise
+  // — refuse by name (null) instead of handing the planner junk.
+  const int = () => {
+    if (!/^\d+$/.test(raw.trim())) return null;
+    const n = Number(raw.trim());
+    return Number.isSafeInteger(n) ? n : null;
+  };
   switch (variable) {
     case "truncation":
     case "retry-backoff":
     case "max-steps":
-      return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null;
+      return int();
     case "stationarity":
       if (raw.trim() === "off") return "off";
-      return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null;
-    case "compaction":
-      return /^\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : null;
+      return int();
+    case "compaction": {
+      if (!/^\d+(\.\d+)?$/.test(raw.trim())) return null;
+      const n = Number(raw.trim());
+      return Number.isFinite(n) ? n : null;
+    }
     case "delegation":
       if (raw === "true" || raw === "on") return true;
       if (raw === "false" || raw === "off") return false;

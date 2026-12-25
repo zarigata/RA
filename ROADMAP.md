@@ -8643,6 +8643,45 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     completions — last two static data,
     likely thin); CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m ablation entry bounds
+    (2026-12-25 loop 0516Z):** owed
+    verification at 74849d7 first
+    (shard-00 4341/2 pack temp-HOME,
+    shard-01 1959/1 cli harness bounds
+    timeout, solo pack+cli-bounds 12/0
+    -> effective ra 6303/0, anubis
+    545/5skip/0; single-run clean NOT
+    claimed). system-instruction/
+    completions/provider-compat probed
+    already bounded/static; ablation
+    delegate defect REAL + CLI-reachable:
+    isAblationVariable used `in`, so
+    toString/constructor/__proto__
+    passed and `ra harness ablate
+    --variable toString` crashed
+    (internal error exit 1, not usage
+    refusal); 20k-name variable list
+    echoed 2,040,058 chars; junk change
+    entry / parse raw TypeErrors;
+    400-digit value parsed Infinity.
+    Fix: Object.hasOwn, bounded list
+    echo (5 shown + omission named,
+    small-list byte-identical), junk
+    change named refusal, parse junk/
+    unsafe-integer -> null, validate
+    unknown variable named. Proof:
+    +2 tests, negative control pre-fix
+    2 fail/18 pass, scoped ablation+
+    stationarity+system-instruction
+    42/0, neighbours cli-bounds+
+    bench-scaffold 34/0, brand 12/0,
+    CLI toString now usage exit 2.
+    Logic-only, no screenshots.
+    Residual: full sharded verification
+    owed next run; next W1-m delegate
+    beyond ablation (harness arms/
+    selector/audit delegates);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

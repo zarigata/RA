@@ -15,8 +15,10 @@ import { BASH_ONLY_ARM_TOOLS, GENERIC_ARM_TOOLS, MINIMAL_ARM_TOOLS } from "../sr
 import {
   ABLATION_VARIABLES,
   armRunConfig,
+  isAblationVariable,
   parseAblationValue,
   planAblation,
+  planAblationSet,
   profileRunConfig,
   validateAblation,
 } from "../src/harness/ablation.ts";
@@ -219,5 +221,40 @@ describe("cross-kind honesty", () => {
     if (!plan.ok) throw new Error(plan.errors.join("; "));
     expect(plan.label).toContain("compaction-policy = none");
     expect(plan.lane).toContain("no live result claimed");
+  });
+});
+
+describe("ablation entry bounds (W1-m 0516Z)", () => {
+  test("prototype keys are not variables; planner refuses by name, never crashes", () => {
+    for (const v of ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(isAblationVariable(v)).toBe(false);
+      const plan = planAblation(generic(), v, "x");
+      expect(plan.ok).toBe(false);
+      if (!plan.ok) expect(plan.errors[0]).toContain("unknown ablation variable");
+    }
+    expect(isAblationVariable("prompt")).toBe(true);
+    expect(isAblationVariable(null)).toBe(false);
+    const verdict = validateAblation(generic(), generic(), "toString" as never);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.violations[0]).toContain("unknown ablation variable");
+  });
+
+  test("hostile change lists and values are bounded refusals", () => {
+    const many = planAblation(generic(), Array(20_000).fill("x".repeat(100)), "x");
+    expect(many.ok).toBe(false);
+    if (!many.ok) {
+      expect(many.errors[0]!.length).toBeLessThan(400);
+      expect(many.errors[0]).toContain("+19995 more");
+    }
+    const two = planAblation(generic(), ["prompt", "max-steps"], "x");
+    if (!two.ok) expect(two.errors[0]).toBe(
+      "ablation varies exactly one variable at a time (got 2: prompt, max-steps)");
+    expect(planAblationSet(generic(), [null as never]).ok).toBe(false);
+    expect(planAblationSet(generic(), ["prompt" as never]).ok).toBe(false);
+    expect(parseAblationValue("max-steps", null as never)).toBeNull();
+    expect(parseAblationValue("max-steps", "9".repeat(400))).toBeNull();
+    expect(parseAblationValue("compaction", "9".repeat(400))).toBeNull();
+    expect(parseAblationValue("max-steps", "8")).toBe(8);
+    expect(parseAblationValue("compaction", "0.5")).toBe(0.5);
   });
 });

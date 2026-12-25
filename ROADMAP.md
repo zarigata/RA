@@ -9511,6 +9511,54 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-
     tree run.
+  - [x] **W1-m delegate beyond
+    provider-compat:
+    bench/adapter-provenance.ts
+    entry bounds DONE 2026-12-25
+    (loop 1816Z):** hostile probe
+    broke the module's own contract
+    — a `__proto__` leg was silently
+    dropped by resolve (adapter
+    provenance laundered into a
+    plain run, the exact failure
+    the module exists to close),
+    throwing getters raw-threw out
+    of all three exports, junk rows
+    smuggled ESC + 50k-char labels
+    through the resume key (58k
+    chars), and error messages
+    echoed ESC/newline/huge leg,
+    field and profile names despite
+    the "not echoed" claim. Now
+    PROVISIONAL: reserved leg names
+    refuse by name, every field
+    read isolated, echoes control-
+    stripped + capped, key builder
+    never throws and junk keys as
+    unreadable (never the plain-run
+    empty key), summary reader
+    own-property only and fails
+    closed to unnamed on present-
+    but-unreadable; valid maps/
+    summaries byte-identical.
+    Proof: +10 tests adapter-
+    provenance-entry-bounds,
+    scoped with existing summary
+    suite 22/0; negative control
+    pre-fix 3 pass / 7 fail.
+    Logic-only, no screenshots.
+    Verification numbers banked in
+    claim file
+    ra-loop-2026-12-25-1816.
+    Residual: W1-m delegate queue
+    beyond adapter-provenance
+    (next unbounded entry delegate,
+    e.g. resume/long-horizon/brand
+    audit first);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-
+    tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

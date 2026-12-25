@@ -9825,6 +9825,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond tui
+    explorer: tui/history.ts entry
+    bounds DONE 2026-12-25 (loop
+    2216Z):** hostile probe raw-threw
+    on junk persisted/store/prompt,
+    spread a string persisted into
+    char entries, kept junk entries
+    and 100k-entry lists, stored and
+    wrote a 1M-char prompt unbounded,
+    kept ANSI in stored prompts,
+    propagated throwing store writes,
+    and returned junk/500k drafts
+    verbatim. Now PROVISIONAL: junk
+    degrades to empty/inert (junk
+    write never falls back to the
+    real ~/.ra file), entries
+    control-stripped (newline/tab
+    kept) + capped 16384, list scan
+    bounded 100k, newest 200 kept,
+    draft capped 262144, write gets
+    a copy and cannot crash/corrupt;
+    valid navigation/dedup/trim
+    byte-identical (pinned). Proof:
+    +7 tests tui-history-entry-bounds
+    (601 offline entries), scoped
+    with explorer/tree 21/0;
+    negative control pre-fix 0 pass/
+    1 fail import (caps absent) +
+    probe defects above. Logic-only,
+    no screenshots. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-2216. Residual:
+    W1-m delegate queue beyond tui
+    history (next unbounded entry
+    delegate, e.g. tui/markdown.ts,
+    tui/palette.ts);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

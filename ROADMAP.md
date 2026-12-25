@@ -8960,7 +8960,22 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     beyond resolved-config
     (smoke/audit delegates);
     CONFIG_FILE_MAX_BYTES
-    director-gated.
+    director-gated. Verification
+    CLOSED 2026-12-25 loop 1116Z at
+    3dbae63: preflight ra 530 files
+    shards 177+177+176, anubis 54,
+    missing/empty 0, explicit lists,
+    short temp-HOME, smoke 1/0;
+    shard-00 2320/3 fail, shard-01
+    1983/0, shard-02 2044/0, anubis
+    545/5skip/0. All 3 fails
+    solo-proven non-defects (banked
+    both): harness-bounds 5s
+    contention timeout solo 5/0;
+    pack-inventory x2 temp-HOME
+    artifact solo real-HOME 7/0.
+    Effective ra 6350/0, NOT
+    single-run clean.
   - [ ] **Matrix-refresh 2026-12-24 (meta-watch):**
     dated `kimi-k3.2-flash` profile (Dec 22, 1M
     ctx, announced $0.30/$1.20 [vendor via

@@ -139,6 +139,19 @@ export const EDIT_CORPUS: EditCase[] = [
   },
 ];
 
+// W1-m smoke entry bounds (PROVISIONAL, 2026-12-25): corpora are
+// shared gate fixtures — freeze them (matrix registry precedent) so
+// no caller can poison later smoke runs by pushing junk/huge cases.
+function deepFreezeCorpus<T>(v: T): T {
+  if (v && typeof v === "object") {
+    for (const child of Object.values(v as Record<string, unknown>)) deepFreezeCorpus(child);
+    Object.freeze(v);
+  }
+  return v;
+}
+deepFreezeCorpus(TOOL_CORPUS);
+deepFreezeCorpus(EDIT_CORPUS);
+
 export interface ProfileSmoke {
   id: string;
   checks: number;
@@ -154,75 +167,131 @@ export interface SmokeReport {
   ok: boolean;
 }
 
+// W1-m smoke entry bounds (PROVISIONAL, 2026-12-25): hostile probe
+// found null/junk profiles and non-array profile lists threw raw, a
+// 200k id rode whole into the report, 5,000 profiles ran unbounded,
+// and an empty run reported ok:true (a gate passing nothing). Caps
+// mirror prior slices (id 512 / rows 1,000 / prose 2,048); junk
+// degrades to failed checks, never a throw or a silent pass; valid
+// profiles are byte-identical (before/after dump diff).
+export const SMOKE_ID_MAX_CHARS = 512;
+export const SMOKE_MAX_PROFILES = 1_000;
+export const SMOKE_FAILURE_MAX_CHARS = 2_048;
+function safeGet(o: unknown, key: string): unknown {
+  try { return o && typeof o === "object" ? (o as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+}
+function asObj(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+function num(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : NaN;
+}
+function boundSmokeId(v: unknown): string {
+  if (typeof v !== "string") return "";
+  if (v.length <= SMOKE_ID_MAX_CHARS) return v;
+  const marker = `\u2026 [truncated: ${v.length} chars exceeds the ${SMOKE_ID_MAX_CHARS}-char cap]`;
+  return v.slice(0, SMOKE_ID_MAX_CHARS - marker.length) + marker;
+}
+function boundFailure(text: string): string {
+  if (text.length <= SMOKE_FAILURE_MAX_CHARS) return text;
+  const marker = `\u2026 [failure truncated: ${text.length} chars exceeds the ${SMOKE_FAILURE_MAX_CHARS}-char cap]`;
+  return text.slice(0, SMOKE_FAILURE_MAX_CHARS - marker.length) + marker;
+}
+
 export function smokeProfile(p: HarnessProfile): ProfileSmoke {
   const failures: string[] = [];
   let checks = 0;
   const check = (name: string, ok: boolean, detail = "") => {
     checks++;
-    if (!ok) failures.push(detail ? `${name}: ${detail}` : name);
+    if (!ok) failures.push(boundFailure(detail ? `${name}: ${detail}` : name));
   };
+  // Extract every field once through safeGet: hostile getters and
+  // junk nesting degrade to NaN/"" (failed checks), never a throw.
+  const q = asObj(p);
+  const compaction = asObj(safeGet(q, "compaction"));
+  const pressure = asObj(safeGet(q, "pressure"));
+  const toolOutput = asObj(safeGet(q, "toolOutput"));
+  const toolCall = asObj(safeGet(q, "toolCall"));
+  const roles = asObj(safeGet(q, "roles"));
+  const contextBudget = num(safeGet(q, "contextBudget"));
+  const contextWindow = num(safeGet(q, "contextWindow"));
+  const thresholdFrac = num(safeGet(compaction, "thresholdFrac"));
+  const verbatimTail = num(safeGet(compaction, "verbatimTail"));
+  const pressureLow = num(safeGet(pressure, "low"));
+  const pressureCritical = num(safeGet(pressure, "critical"));
+  const headTailChars = num(safeGet(toolOutput, "headTailChars"));
+  const format = safeGet(toolCall, "format");
+  const repair = safeGet(toolCall, "repair");
+  const editFormat = safeGet(q, "editFormat");
+  // Normalized view for delegates: repairToolCall dereferences
+  // profile.toolCall.repair raw; junk repair degrades to strict
+  // (schema check already fails the profile). Valid = identical.
+  const view = {
+    contextBudget, contextWindow, editFormat,
+    pressure: { low: pressureLow, critical: pressureCritical },
+    roles: {
+      builder: num(safeGet(roles, "builder")), planner: num(safeGet(roles, "planner")),
+      critic: num(safeGet(roles, "critic")), scout: num(safeGet(roles, "scout")),
+    },
+    toolCall: {
+      format, maxRepairAttempts: safeGet(toolCall, "maxRepairAttempts"),
+      repair: repair === "lenient" || repair === "aggressive" ? repair : "strict",
+    },
+  } as unknown as HarnessProfile;
 
   // Schema + budget sanity.
-  const errors = validateProfile(p);
+  let errors: string[];
+  try { errors = validateProfile(p); } catch { errors = ["profile could not be read"]; }
   check("schema", errors.length === 0, errors.join("; "));
-  check("budget-floor", p.contextBudget >= 8192, `budget ${p.contextBudget} below 8192 floor`);
-  check("best-role", p.roles[bestRole(p)] >= 3, "no role fits at 3+");
+  check("budget-floor", contextBudget >= 8192, `budget ${contextBudget} below 8192 floor`);
+  check("best-role", view.roles[bestRole(view)] >= 3, "no role fits at 3+");
 
-  // Compaction contract sanity (P6.4): the effective threshold
-  // (min of budget×low-watermark and window×frac, mirroring
-  // compactionThresholdTokens) must fire before the critical
-  // watermark, and mega-windows must compact at ≤45% of window —
-  // the Dec-1 Claude Code point; filling a 1M window is context rot.
+  // Compaction contract (P6.4/W3): threshold before critical,
+  // mega-windows compact at <=45%, tool output a small budget slice,
+  // budget leaves window headroom (see git history for rationale).
   const thresholdTokens = Math.min(
-    p.contextBudget,
-    Math.floor(p.contextWindow * p.compaction.thresholdFrac),
-    Math.floor(p.contextBudget * p.pressure.low),
+    contextBudget,
+    Math.floor(contextWindow * thresholdFrac),
+    Math.floor(contextBudget * pressureLow),
   );
-  check("compaction/threshold-before-critical", thresholdTokens <= p.contextBudget * p.pressure.critical,
+  check("compaction/threshold-before-critical", thresholdTokens <= contextBudget * pressureCritical,
     `threshold ${thresholdTokens} after critical watermark`);
-  if (p.contextWindow >= 1_000_000) {
-    check("compaction/mega-window-frac", p.compaction.thresholdFrac <= 0.45,
-      `1M-class window compacts at ${p.compaction.thresholdFrac} (>0.45)`);
+  if (contextWindow >= 1_000_000) {
+    check("compaction/mega-window-frac", thresholdFrac <= 0.45,
+      `1M-class window compacts at ${thresholdFrac} (>0.45)`);
   }
-  check("compaction/verbatim-tail", p.compaction.verbatimTail >= 2, "verbatim tail under 2 messages");
-  check("tool-output/budget", p.toolOutput.headTailChars >= 2000, "tool-output budget under 2000 chars");
+  check("compaction/verbatim-tail", verbatimTail >= 2, "verbatim tail under 2 messages");
+  check("tool-output/budget", headTailChars >= 2000, "tool-output budget under 2000 chars");
+  check("compaction/tool-output-ratio", headTailChars / 4 <= contextBudget * 0.08,
+    `tool output ${headTailChars} chars > 8% of budget ${contextBudget}`);
+  check("compaction/budget-window-ratio", contextBudget <= contextWindow * 0.85,
+    `budget ${contextBudget} > 85% of window ${contextWindow}`);
+  check("compaction/effective-window-frac", thresholdTokens <= contextWindow * 0.65,
+    `effective compaction at ${thresholdTokens} > 65% of window ${contextWindow}`);
 
-  // W3 compaction-tuning invariants (2026-12-08): per-context-size
-  // ratios, not absolutes. One tool result must stay a small slice of
-  // the budget (chars/4 ≈ tokens; phi-4 sat at 12.5% before the fix),
-  // the budget must leave window headroom, and the effective
-  // compaction point must land well inside the window (context rot).
-  check("compaction/tool-output-ratio", p.toolOutput.headTailChars / 4 <= p.contextBudget * 0.08,
-    `tool output ${p.toolOutput.headTailChars} chars > 8% of budget ${p.contextBudget}`);
-  check("compaction/budget-window-ratio", p.contextBudget <= p.contextWindow * 0.85,
-    `budget ${p.contextBudget} > 85% of window ${p.contextWindow}`);
-  check("compaction/effective-window-frac", thresholdTokens <= p.contextWindow * 0.65,
-    `effective compaction at ${thresholdTokens} > 65% of window ${p.contextWindow}`);
-
-  // W3: the system-prompt hint must name the profile's real tool-call
-  // format (the pre-W3 mapping keyed on "json"/"xml" and silently
-  // fell through to the RA-text line for every profile).
-  const hint = harnessHintLines(p).join("\n");
+  // W3: hint must name the profile's real tool-call format.
+  const hint = harnessHintLines(view).join("\n");
   const hintNeedle =
-    p.toolCall.format === "native" ? "native function calls"
-    : p.toolCall.format === "json-fence" ? "fenced JSON"
-    : p.toolCall.format === "xml-invoke" ? "<invoke"
+    format === "native" ? "native function calls"
+    : format === "json-fence" ? "fenced JSON"
+    : format === "xml-invoke" ? "<invoke"
     : "RA text verbs";
-  check("prompt/hint-format", hint.includes(hintNeedle), `hint does not name format ${p.toolCall.format}`);
+  const knownFormat = format === "native" || format === "json-fence" || format === "xml-invoke" || format === "ra-text";
+  check("prompt/hint-format", knownFormat && hint.includes(hintNeedle), `hint does not name format ${String(format)}`);
 
-  // Pressure thresholds fire at the profile's own watermarks.
-  const b = p.contextBudget;
-  check("pressure-ok", pressureState(p, 0) === "ok");
-  check("pressure-low", pressureState(p, Math.ceil(b * p.pressure.low)) === "low");
-  check("pressure-critical", pressureState(p, Math.ceil(b * p.pressure.critical)) === "critical");
-  check("pressure-over", pressureState(p, b * 2) === "critical");
+  const b = contextBudget;
+  check("pressure-ok", pressureState(view, 0) === "ok");
+  check("pressure-low", pressureState(view, Math.ceil(b * pressureLow)) === "low");
+  check("pressure-critical", pressureState(view, Math.ceil(b * pressureCritical)) === "critical");
+  check("pressure-over", pressureState(view, b * 2) === "critical");
 
   // Tool-call repair corpus (applicable cases only).
   for (const c of TOOL_CORPUS) {
-    const result = repairToolCall(c.raw, p);
+    const result = repairToolCall(c.raw, view);
     if (c.requires === "reject") {
       check(`tool/${c.name}`, !result.ok, "garbage was accepted");
-    } else if (REPAIR_RANK[c.requires] <= REPAIR_RANK[p.toolCall.repair]) {
+    } else if (REPAIR_RANK[c.requires] <= REPAIR_RANK[view.toolCall.repair]) {
       check(
         `tool/${c.name}`,
         result.ok && (result.text ?? "").startsWith(c.expectVerb!),
@@ -231,36 +300,48 @@ export function smokeProfile(p: HarnessProfile): ProfileSmoke {
     }
   }
 
-  // Edit corpus: the profile's own format must apply cleanly and reject bad payloads.
-  for (const c of EDIT_CORPUS.filter((e) => e.format === p.editFormat)) {
-    const result = applyEdit(c.content, c.edit, p.editFormat);
+  // Edit corpus: own format applies/rejects; foreign payload guard.
+  for (const c of EDIT_CORPUS.filter((e) => e.format === editFormat)) {
+    const result = applyEdit(c.content, c.edit, editFormat as EditFormat);
     if (c.expected === null) {
       check(`edit/${c.name}`, !result.ok, "bad edit was applied");
     } else {
       check(`edit/${c.name}`, result.ok && result.content === c.expected, result.error ?? "content mismatch");
     }
   }
-  // Cross-format corruption guard: another format's payload must not apply.
-  const foreign = EDIT_CORPUS.find((e) => e.format !== p.editFormat && e.expected !== null);
+  const foreign = EDIT_CORPUS.find((e) => e.format !== editFormat && e.expected !== null);
   if (foreign) {
-    const result = applyEdit(foreign.content, foreign.edit, p.editFormat);
-    check("edit/cross-format-guard", !result.ok, `foreign ${foreign.format} payload applied as ${p.editFormat}`);
+    const result = applyEdit(foreign.content, foreign.edit, editFormat as EditFormat);
+    check("edit/cross-format-guard", !result.ok, `foreign ${foreign.format} payload applied as ${String(editFormat)}`);
   }
 
-  return { id: p.id, checks, passed: checks - failures.length, failed: failures.length, failures };
+  return { id: boundSmokeId(safeGet(q, "id")), checks, passed: checks - failures.length, failed: failures.length, failures };
 }
 
 export function runHarnessSmoke(profiles: HarnessProfile[] = listHarnessProfiles()): SmokeReport {
-  const results = profiles.map(smokeProfile);
+  const list: unknown[] = Array.isArray(profiles) ? profiles : [];
+  const results: ProfileSmoke[] = [];
+  const n = Math.min(list.length, SMOKE_MAX_PROFILES);
+  for (let i = 0; i < n; i++) {
+    let entry: unknown;
+    try { entry = list[i]; } catch { entry = undefined; }
+    results.push(smokeProfile(entry as HarnessProfile));
+  }
+  if (list.length > SMOKE_MAX_PROFILES) {
+    results.push({
+      id: "[smoke: profiles truncated]", checks: 1, passed: 0, failed: 1,
+      failures: [`profiles: ${list.length} exceeds the ${SMOKE_MAX_PROFILES}-profile cap; ${list.length - SMOKE_MAX_PROFILES} omitted, gate cannot pass on a truncated run`],
+    });
+  }
   const totals = {
     profiles: results.length,
-    checks: results.reduce((n, r) => n + r.checks, 0),
-    passed: results.reduce((n, r) => n + r.passed, 0),
-    failed: results.reduce((n, r) => n + r.failed, 0),
+    checks: results.reduce((sum, r) => sum + r.checks, 0),
+    passed: results.reduce((sum, r) => sum + r.passed, 0),
+    failed: results.reduce((sum, r) => sum + r.failed, 0),
   };
-  return { generatedAt: new Date().toISOString(), profiles: results, totals, ok: totals.failed === 0 };
+  // An empty/junk run must never read as a passing gate.
+  return { generatedAt: new Date().toISOString(), profiles: results, totals, ok: totals.profiles > 0 && totals.failed === 0 };
 }
-
 
 /** W1-m render bounds (PROVISIONAL, 2026-12-22): fields echoed whole
  *  flooded this render (see docs/assets/w1m-report-render-bounds.txt).

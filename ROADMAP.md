@@ -8976,6 +8976,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     artifact solo real-HOME 7/0.
     Effective ra 6350/0, NOT
     single-run clean.
+  - [x] **W1-m harness smoke entry
+    bounds (2026-12-25 loop 1146Z):**
+    hostile probe first — defects
+    REAL: null/junk profiles and
+    non-array profile lists threw raw
+    (repairToolCall dereferences
+    toolCall.repair), hostile getter
+    threw, 200k id rode whole into
+    the report, 5,000 profiles ran
+    unbounded (~0.9s), exported
+    TOOL/EDIT corpora mutable (one
+    junk push poisoned every later
+    run), empty run reported
+    ok:true (gate passing nothing).
+    Fix in smoke.ts only (PROVISIONAL
+    caps mirror prior slices: id 512
+    named-truncated within cap,
+    profiles 1,000 with named
+    truncation failure row, failure
+    detail 2,048; safeGet field
+    extraction, normalized delegate
+    view with junk repair degrading
+    to strict, unknown tool-call
+    format fails hint check, corpora
+    deep-frozen, empty/junk run
+    ok:false; valid input
+    byte-identical proven by
+    before/after dump diff incl.
+    full 129-profile report+render).
+    Proof: +10 tests scoped
+    harness-smoke-bounds 10/0,
+    neighbours 7 files 181/0
+    temp-HOME, brand-inventory
+    regen 12/0; negative control
+    pre-fix probe throws + new tests
+    fail on pre-fix (exports absent).
+    Logic-only, no screenshots.
+    Residual: full sharded
+    verification OWED at new HEAD
+    next run; next W1-m delegate
+    beyond smoke (iterate/repair
+    entry delegates remain);
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [ ] **Matrix-refresh 2026-12-24 (meta-watch):**
     dated `kimi-k3.2-flash` profile (Dec 22, 1M
     ctx, announced $0.30/$1.20 [vendor via

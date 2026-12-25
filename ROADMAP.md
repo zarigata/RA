@@ -8720,6 +8720,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     HEAD; next W1-m delegate beyond audit
     (harness arms/selector delegates);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m selector entry bounds +
+    audit full verification (2026-12-25
+    loop 0646Z):** verification at
+    ac4328c: preflight missing=0, smoke
+    1/0, shard-00 4350/2 pack temp-HOME
+    pair, shard-01 1959/3 (cli-bounds
+    timeout contention, sessionFileFor
+    length==300 temp-HOME, brand doc
+    stale REAL), anubis 545/5skip/0;
+    solo real-HOME 4 files 30/1 => 4
+    resolved, brand-inventory regen
+    (+3 occurrences from audit slice).
+    Selector defects REAL: impossible
+    evidence judged valid (pass@1 2.5,
+    clean NaN/>1, median Infinity/1e15
+    on legacy no-infra path, invalid
+    selection time NaN-silenced
+    freshness); junk date/evidence/
+    summaries crashed selection; 100k
+    runId echoed whole in reason;
+    fingerprint crashed on null/
+    circular. Fix (PROVISIONAL caps):
+    rate [0,1] + median finite/plausible
+    mirror judgeLeg, invalid now named
+    refusal, junk shapes degrade to
+    generic default, evidence cap 4096
+    omission named, scores cap 1024,
+    id echo truncated 512, fingerprint
+    circular/huge-safe normal identical.
+    Proof: +9 tests scoped selector+
+    brand 50/0, neighbours 7 files
+    170/0; negative control old code
+    29 pass/9 fail. Logic-only, no
+    screenshots. Residual: full sharded
+    verification owed next run at new
+    HEAD; next W1-m delegate beyond
+    selector (harness arms delegates);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

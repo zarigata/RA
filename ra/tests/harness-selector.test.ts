@@ -242,3 +242,56 @@ describe("P10.1 evidence from summaries", () => {
     expect(selectHarness(candidate, { evidence: ev, now: NOW }).selected).toBe("generic");
   });
 });
+
+describe("W1-m selector entry bounds (2026-12-25)", () => {
+  const impossible: Array<[string, Partial<ProfileEvidence>, string]> = [
+    ["pass@1 above 1", { profilePassAt1: 2.5 }, "impossible pass@1"],
+    ["negative pass@1", { genericPassAt1: -0.1 }, "impossible pass@1"],
+    ["clean pass@1 NaN", { profileCleanPassAt1: Number.NaN }, "impossible clean pass@1"],
+    ["clean pass@1 above 1", { genericCleanPassAt1: 7 }, "impossible clean pass@1"],
+    ["median tokens Infinity", { profileMedianTokens: Number.POSITIVE_INFINITY }, "profile leg is invalid"],
+    ["median tokens implausible", { genericMedianTokens: 1e15 }, "generic leg is invalid"],
+  ];
+  for (const [name, patch, needle] of impossible) {
+    test(`impossible evidence never selects: ${name}`, () => {
+      const verdict = judgeEvidence(evidence(patch), candidate, { now: NOW });
+      expect(verdict.valid).toBe(false);
+      if (!verdict.valid) expect(verdict.why).toContain(needle);
+      expect(selectHarness(candidate, { evidence: [evidence(patch)], now: NOW }).selected).toBe("generic");
+    });
+  }
+
+  test("invalid selection time cannot prove evidence current", () => {
+    expect(judgeEvidence(evidence(), candidate, { now: new Date("junk") }).valid).toBe(false);
+    expect(judgeEvidence(evidence(), candidate, { now: "2026-12-16" as never }).valid).toBe(false);
+    expect(selectHarness(candidate, { evidence: [evidence()], now: new Date("junk") }).selected).toBe("generic");
+  });
+
+  test("junk shapes degrade to generic default, never throw", () => {
+    expect(judgeEvidence(null as never, candidate, { now: NOW }).valid).toBe(false);
+    expect(selectHarness(candidate, { evidence: {} as never, now: NOW }).selected).toBe("generic");
+    expect(selectHarness(candidate, {
+      evidence: [evidence({ date: 12345 as never }), null as never],
+      now: NOW,
+    }).selected).toBe("generic");
+    expect(evidenceFromSummaries(null as never)).toEqual([]);
+    expect(evidenceFromSummaries([{ scores: [null, { profileId: "generic" }] }] as never)).toEqual([]);
+    expect(profileFingerprint(null as never)).toHaveLength(16);
+    const circular: any = { ...candidate, pressure: {} };
+    circular.pressure.self = circular.pressure;
+    expect(profileFingerprint(circular)).toHaveLength(16);
+    // Normal fingerprint unchanged by the hostile-shape guard.
+    expect(profileFingerprint(candidate)).toBe(profileFingerprint({ ...candidate }));
+  });
+
+  test("huge identifiers are truncated in reasons, evidence scan capped and named", () => {
+    const verdict = judgeEvidence(evidence({ runId: "x".repeat(100_000), live: false }), candidate, { now: NOW });
+    expect(verdict.valid).toBe(false);
+    if (!verdict.valid) expect(verdict.why.length).toBeLessThan(700);
+    const many = Array.from({ length: 5000 }, (_, i) => evidence({ runId: `r${i}`, live: false }));
+    const s = selectHarness(candidate, { evidence: many, now: NOW });
+    expect(s.selected).toBe("generic");
+    expect(s.reason).toContain("omitted");
+    expect(s.reason.length).toBeLessThan(1000);
+  });
+});

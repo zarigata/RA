@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4521 tracked text files (plus filename matches);
-53533 total RA / Relic / Anubis / Egyptian occurrences.
+53536 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,7 +19,7 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9540 |
+| brand-label | 9543 |
 | internal-id | 7660 |
 | historical | 36297 |
 | gated | 36 |
@@ -42,7 +42,7 @@ single count.
 | Surface | brand-label | internal-id | historical | gated | total |
 |---|---:|---:|---:|---:|---:|
 | readme-docs-wiki | 845 | 717 | 531 | 10 | 2103 |
-| cli-help-version-startup | 768 | 418 | 0 | 4 | 1190 |
+| cli-help-version-startup | 769 | 418 | 0 | 4 | 1191 |
 | prompts-agents | 38 | 20 | 0 | 0 | 58 |
 | board-browser | 102 | 104 | 0 | 0 | 206 |
 | session-export-logs | 43 | 24 | 30 | 0 | 97 |
@@ -51,7 +51,7 @@ single count.
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
 | social-release-assets | 2473 | 2637 | 379 | 0 | 5489 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
-| tests | 3737 | 1802 | 0 | 11 | 5550 |
+| tests | 3739 | 1802 | 0 | 11 | 5552 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
 | other-source | 1194 | 1106 | 0 | 2 | 2302 |
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34631 |
+| ra | 34634 |
 | anubis | 4903 |
 | legacyPath | 4501 |
 | raEnv | 4225 |
@@ -129,7 +129,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | File | brand-label occurrences |
 |---|---:|
 | `anubis/test.sh` | 922 |
-| `ra/src/cli.ts` | 515 |
+| `ra/src/cli.ts` | 516 |
 | `ra/src/cli-help.ts` | 138 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-120.txt` | 105 |
 | `docs/assets/feverbug-command-formatters-before-2026-12-17-40.txt` | 105 |

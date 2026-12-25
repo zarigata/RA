@@ -42,7 +42,7 @@ import { join } from "node:path";
 import { RA_ROOT } from "../paths.ts";
 import type { BenchSummary } from "../bench/run.ts";
 import { genericProfile, type EvidenceTier, type HarnessProfile } from "./matrix.ts";
-import { judgeLeg } from "../bench/validity.ts";
+import { judgeLeg, MAX_PLAUSIBLE_ROW_TOKENS } from "../bench/validity.ts";
 import { adapterReadingFromSummary } from "../bench/adapter-provenance.ts";
 
 /** PROVISIONAL (director may retune): evidence older than this is stale. */
@@ -114,25 +114,55 @@ export interface HarnessSelection {
  * tiers, eval status) are excluded: editing a note must not void
  * evidence, editing retry/edit/context behaviour must.
  */
+/** PROVISIONAL caps (W1-m selector entry bounds, 2026-12-25):
+ * evidence/summary lists scanned, identifier echo in reasons.
+ * Mirror prior W1-m slices (runs scan 4096, id echo 512). */
+export const SELECTOR_EVIDENCE_MAX = 4096;
+export const SELECTOR_SCORES_MAX = 1024;
+export const SELECTOR_ID_MAX_CHARS = 512;
+
+/** Bounded identifier echo for reasons: normal ids byte-identical. */
+function boundId(v: unknown): string {
+  const s = typeof v === "string" ? v : String(v ?? "");
+  return s.length <= SELECTOR_ID_MAX_CHARS
+    ? s
+    : `${s.slice(0, SELECTOR_ID_MAX_CHARS)}… [truncated: ${s.length} chars exceeds the ${SELECTOR_ID_MAX_CHARS}-char cap]`;
+}
+function rateOk(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+}
+
 export function profileFingerprint(p: HarnessProfile): string {
+  const q: any = p && typeof p === "object" ? p : {};
   const behaviour = {
-    id: p.id,
-    family: p.family,
-    tier: p.tier,
-    contextWindow: p.contextWindow,
-    contextBudget: p.contextBudget,
-    pressure: p.pressure,
-    promptStyle: p.promptStyle,
-    toolCall: p.toolCall,
-    editFormat: p.editFormat,
-    temperature: p.temperature,
-    reasoning: p.reasoning,
-    retry: p.retry,
-    compaction: p.compaction,
-    toolOutput: p.toolOutput,
-    checkpoint: p.checkpoint ?? null,
+    id: q.id,
+    family: q.family,
+    tier: q.tier,
+    contextWindow: q.contextWindow,
+    contextBudget: q.contextBudget,
+    pressure: q.pressure,
+    promptStyle: q.promptStyle,
+    toolCall: q.toolCall,
+    editFormat: q.editFormat,
+    temperature: q.temperature,
+    reasoning: q.reasoning,
+    retry: q.retry,
+    compaction: q.compaction,
+    toolOutput: q.toolOutput,
+    checkpoint: q.checkpoint ?? null,
   };
-  return createHash("sha256").update(JSON.stringify(behaviour)).digest("hex").slice(0, 16);
+  // Hostile shapes (circular refs, multi-MB strings) must not crash
+  // or balloon selection; normal profiles serialise byte-identically.
+  const seen = new WeakSet<object>();
+  const json = JSON.stringify(behaviour, (_k, v) => {
+    if (typeof v === "string" && v.length > 4096) return `${v.slice(0, 4096)}…[${v.length} chars]`;
+    if (v && typeof v === "object") {
+      if (seen.has(v)) return "[circular]";
+      seen.add(v);
+    }
+    return v;
+  });
+  return createHash("sha256").update(json).digest("hex").slice(0, 16);
 }
 
 export type EvidenceVerdict =
@@ -145,31 +175,40 @@ export function judgeEvidence(
   candidate: HarnessProfile,
   opts: { taskFamily?: string; now?: Date } = {},
 ): EvidenceVerdict {
-  if (ev.profileId !== candidate.id) return { valid: false, why: `evidence is for '${ev.profileId}', not '${candidate.id}'` };
+  if (!ev || typeof ev !== "object") return { valid: false, why: "evidence record is not an object — refused, never coerced" };
+  const candId = candidate && typeof candidate === "object" ? candidate.id : undefined;
+  if (ev.profileId !== candId) return { valid: false, why: `evidence is for '${boundId(ev.profileId)}', not '${boundId(candId)}'` };
   if (opts.taskFamily && ev.taskFamily !== opts.taskFamily) {
-    return { valid: false, why: `evidence task-family '${ev.taskFamily}' != requested '${opts.taskFamily}'` };
+    return { valid: false, why: `evidence task-family '${boundId(ev.taskFamily)}' != requested '${boundId(opts.taskFamily)}'` };
   }
   if (ev.evidenceTier !== undefined && ev.evidenceTier !== "bare-model" && ev.evidenceTier !== "harness-paired" && ev.evidenceTier !== "adapter") {
-    return { valid: false, why: `run ${ev.runId} carries unknown evidence tier '${String(ev.evidenceTier)}' — refused, never coerced` };
+    return { valid: false, why: `run ${boundId(ev.runId)} carries unknown evidence tier '${boundId(ev.evidenceTier)}' — refused, never coerced` };
   }
   if (ev.evidenceTier === "adapter") {
     const pairing = ev.adapterId && ev.trainingHarness
-      ? `adapter '${ev.adapterId}' trained in '${ev.trainingHarness}'`
+      ? `adapter '${boundId(ev.adapterId)}' trained in '${boundId(ev.trainingHarness)}'`
       : "adapter without a named adapter id + training harness";
-    return { valid: false, why: `run ${ev.runId} is adapter-tier evidence (${pairing}) — harness-paired to its training harness, never bare-model evidence, cannot earn tuned/selection` };
+    return { valid: false, why: `run ${boundId(ev.runId)} is adapter-tier evidence (${pairing}) — harness-paired to its training harness, never bare-model evidence, cannot earn tuned/selection` };
   }
-  if (!ev.live) return { valid: false, why: `run ${ev.runId} is recorded-lane, not live` };
-  if (!(ev.genericMedianTokens > 0)) {
-    return { valid: false, why: `run ${ev.runId} generic leg is invalid (median tokens ${ev.genericMedianTokens} — zero-token/provider-dead baseline can never prove benefit)` };
-  }
-  if (!(ev.profileMedianTokens > 0)) {
-    return { valid: false, why: `run ${ev.runId} profile leg is invalid (median tokens ${ev.profileMedianTokens})` };
+  if (!ev.live) return { valid: false, why: `run ${boundId(ev.runId)} is recorded-lane, not live` };
+  // Impossible usage can never prove benefit (mirror judgeLeg's
+  // rate/plausibility law on the legacy no-infra-facts path too:
+  // pass@1 2.5 / clean NaN / median Infinity judged valid pre-fix).
+  for (const [label, median] of [["generic", ev.genericMedianTokens], ["profile", ev.profileMedianTokens]] as const) {
+    if (typeof median !== "number" || !Number.isFinite(median) || median <= 0 || median > MAX_PLAUSIBLE_ROW_TOKENS) {
+      return { valid: false, why: label === "generic"
+        ? `run ${boundId(ev.runId)} generic leg is invalid (median tokens ${String(median)} — zero-token/provider-dead baseline can never prove benefit)`
+        : `run ${boundId(ev.runId)} profile leg is invalid (median tokens ${String(median)})` };
+    }
   }
   if (ev.genericCleanPassAt1 === null || ev.profileCleanPassAt1 === null) {
-    return { valid: false, why: `run ${ev.runId} has a provider-dead leg (no judgeable clean rows)` };
+    return { valid: false, why: `run ${boundId(ev.runId)} has a provider-dead leg (no judgeable clean rows)` };
+  }
+  if (!rateOk(ev.profileCleanPassAt1) || !rateOk(ev.genericCleanPassAt1)) {
+    return { valid: false, why: `run ${boundId(ev.runId)} has impossible clean pass@1 (profile ${String(ev.profileCleanPassAt1)}, generic ${String(ev.genericCleanPassAt1)} — not a finite rate in [0,1])` };
   }
   if (ev.rowsMismatch) {
-    return { valid: false, why: `run ${ev.runId} summary disagrees with raw rows (${ev.rowsMismatch}) — raw rows are the source of truth` };
+    return { valid: false, why: `run ${boundId(ev.runId)} summary disagrees with raw rows (${boundId(ev.rowsMismatch)}) — raw rows are the source of truth` };
   }
   // P10.2: shared leg judge for both arms — provider-degraded share
   // and clean-rate denominators (P10.1 residual). Evidence carrying
@@ -194,28 +233,33 @@ export function judgeEvidence(
       }],
     ] as const) {
       const verdict = judgeLeg(leg, `${label} leg`);
-      if (!verdict.valid) return { valid: false, why: `run ${ev.runId} ${verdict.reasons.join("; ")}` };
+      if (!verdict.valid) return { valid: false, why: `run ${boundId(ev.runId)} ${verdict.reasons.join("; ")}` };
     }
   }
   if (!Number.isFinite(ev.profilePassAt1) || !Number.isFinite(ev.genericPassAt1)) {
-    return { valid: false, why: `run ${ev.runId} has non-finite pass@1` };
+    return { valid: false, why: `run ${boundId(ev.runId)} has non-finite pass@1` };
+  }
+  if (!rateOk(ev.profilePassAt1) || !rateOk(ev.genericPassAt1)) {
+    return { valid: false, why: `run ${boundId(ev.runId)} has impossible pass@1 (profile ${String(ev.profilePassAt1)}, generic ${String(ev.genericPassAt1)} — outside [0,1])` };
   }
   if (!(ev.profilePassAt1 > ev.genericPassAt1)) {
     return {
       valid: false,
-      why: `run ${ev.runId} shows no benefit (${(ev.profilePassAt1 * 100).toFixed(1)}% vs generic ${(ev.genericPassAt1 * 100).toFixed(1)}%)`,
+      why: `run ${boundId(ev.runId)} shows no benefit (${(ev.profilePassAt1 * 100).toFixed(1)}% vs generic ${(ev.genericPassAt1 * 100).toFixed(1)}%)`,
     };
   }
-  const when = Date.parse(ev.date);
-  if (!Number.isFinite(when)) return { valid: false, why: `run ${ev.runId} has an unparseable date '${ev.date}'` };
-  const now = (opts.now ?? new Date()).getTime();
+  const when = typeof ev.date === "string" ? Date.parse(ev.date) : Number.NaN;
+  if (!Number.isFinite(when)) return { valid: false, why: `run ${boundId(ev.runId)} has an unparseable date '${boundId(ev.date)}'` };
+  const nowDate = opts.now ?? new Date();
+  const now = nowDate instanceof Date ? nowDate.getTime() : Number.NaN;
+  if (!Number.isFinite(now)) return { valid: false, why: `run ${boundId(ev.runId)} cannot be judged current — selection time is invalid` };
   const ageDays = (now - when) / 86_400_000;
-  if (ageDays < -1) return { valid: false, why: `run ${ev.runId} is dated in the future (${ev.date})` };
+  if (ageDays < -1) return { valid: false, why: `run ${boundId(ev.runId)} is dated in the future (${boundId(ev.date)})` };
   if (ageDays > EVIDENCE_FRESHNESS_DAYS) {
-    return { valid: false, why: `run ${ev.runId} evidence is stale (${Math.floor(ageDays)}d old, limit ${EVIDENCE_FRESHNESS_DAYS}d)` };
+    return { valid: false, why: `run ${boundId(ev.runId)} evidence is stale (${Math.floor(ageDays)}d old, limit ${EVIDENCE_FRESHNESS_DAYS}d)` };
   }
   if (ev.fingerprint && ev.fingerprint !== profileFingerprint(candidate)) {
-    return { valid: false, why: `run ${ev.runId} evidence fingerprint ${ev.fingerprint} != current profile fingerprint ${profileFingerprint(candidate)} (config changed since evidence)` };
+    return { valid: false, why: `run ${boundId(ev.runId)} evidence fingerprint ${boundId(ev.fingerprint)} != current profile fingerprint ${profileFingerprint(candidate)} (config changed since evidence)` };
   }
   return { valid: true };
 }
@@ -228,10 +272,19 @@ export function judgeEvidence(
  */
 export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidence[] {
   const out: ProfileEvidence[] = [];
-  for (const s of summaries) {
-    const generic = s.scores.find((x) => x.profileId === "generic");
+  if (!Array.isArray(summaries)) return out;
+  for (const s of summaries.slice(0, SELECTOR_EVIDENCE_MAX)) {
+    // Junk summaries yield no evidence (generic default), never a
+    // crash: selection must survive bench bookkeeping on disk.
+    if (!s || typeof s !== "object" || !Array.isArray(s.scores)) continue;
+    if (typeof s.runId !== "string" || typeof s.date !== "string" || typeof s.suite !== "string") continue;
+    const scores = s.scores.slice(0, SELECTOR_SCORES_MAX)
+      .filter((x) => x && typeof x === "object" && typeof x.profileId === "string");
+    const generic = scores.find((x) => x.profileId === "generic");
     if (!generic) continue;
-    for (const score of s.scores) {
+    const totalRows = (x: typeof generic) =>
+      Number.isFinite(x.tasks) && Number.isFinite(x.runsPerTask) ? x.tasks * x.runsPerTask : undefined;
+    for (const score of scores) {
       if (score.profileId === "generic") continue;
       // ROADMAP 518 residual: adapter provenance stamped on the
       // summary (either leg — an adapter generic contaminates the
@@ -253,13 +306,13 @@ export function evidenceFromSummaries(summaries: BenchSummary[]): ProfileEvidenc
         genericMedianTokens: generic.medianTokens,
         profileCleanPassAt1: score.cleanPassAt1 ?? null,
         genericCleanPassAt1: generic.cleanPassAt1 ?? null,
-        fingerprint: s.profileFingerprints?.[score.profileId],
+        fingerprint: typeof s.profileFingerprints?.[score.profileId] === "string" ? s.profileFingerprints[score.profileId] : undefined,
         profileProviderErrors: score.providerErrors,
         genericProviderErrors: generic.providerErrors,
         profileCheckUnavailable: score.checkUnavailable,
         genericCheckUnavailable: generic.checkUnavailable,
-        profileTotalRows: score.tasks * score.runsPerTask,
-        genericTotalRows: generic.tasks * generic.runsPerTask,
+        profileTotalRows: totalRows(score),
+        genericTotalRows: totalRows(generic),
         profileTasks: score.tasks,
         genericTasks: generic.tasks,
         profileCleanTasks: score.cleanTasks,
@@ -397,9 +450,16 @@ export function selectHarness(candidate: HarnessProfile, opts: SelectHarnessOpti
   if (candidate.id === "generic") {
     return { ...base, profile: candidate, selected: "generic", experimental: false, reason: "generic control requested" };
   }
-  const evidence = (opts.evidence ?? loadProfileEvidence())
-    .filter((ev) => ev.profileId === candidate.id)
-    .sort((a, b) => b.date.localeCompare(a.date) || b.runId.localeCompare(a.runId));
+  const rawEvidence = opts.evidence ?? loadProfileEvidence();
+  const matched = (Array.isArray(rawEvidence) ? rawEvidence : [])
+    .filter((ev) => ev && typeof ev === "object" && ev.profileId === candidate.id)
+    .sort((a, b) =>
+      String(b.date ?? "").localeCompare(String(a.date ?? "")) ||
+      String(b.runId ?? "").localeCompare(String(a.runId ?? "")));
+  const evidence = matched.slice(0, SELECTOR_EVIDENCE_MAX);
+  const omission = matched.length > evidence.length
+    ? `; ${matched.length - evidence.length} older evidence record(s) omitted (${SELECTOR_EVIDENCE_MAX}-record cap)`
+    : "";
   let firstRejection: string | null = null;
   for (const ev of evidence) {
     const verdict = judgeEvidence(ev, candidate, opts);
@@ -411,7 +471,7 @@ export function selectHarness(candidate: HarnessProfile, opts: SelectHarnessOpti
         experimental: false,
         evidenceRunId: ev.runId,
         reason:
-          `profile '${candidate.id}' kept on current valid live evidence: run ${ev.runId} (${ev.taskFamily}, ${ev.date}) ` +
+          `profile '${boundId(candidate.id)}' kept on current valid live evidence: run ${boundId(ev.runId)} (${boundId(ev.taskFamily)}, ${boundId(ev.date)}) ` +
           `${(ev.profilePassAt1 * 100).toFixed(1)}% vs generic ${(ev.genericPassAt1 * 100).toFixed(1)}%` +
           (ev.fingerprint ? "" : " (legacy summary, no config fingerprint recorded)"),
       };
@@ -425,8 +485,8 @@ export function selectHarness(candidate: HarnessProfile, opts: SelectHarnessOpti
       selected: "profile",
       experimental: true,
       reason:
-        `EXPERIMENTAL override: profile '${candidate.id}' selected without current valid live evidence of benefit` +
-        (firstRejection ? ` (latest evidence rejected: ${firstRejection})` : " (no paired live evidence on record)"),
+        `EXPERIMENTAL override: profile '${boundId(candidate.id)}' selected without current valid live evidence of benefit` +
+        (firstRejection ? ` (latest evidence rejected: ${firstRejection})` : " (no paired live evidence on record)") + omission,
     };
   }
   return {
@@ -435,9 +495,9 @@ export function selectHarness(candidate: HarnessProfile, opts: SelectHarnessOpti
     selected: "generic",
     experimental: false,
     reason:
-      `generic default: profile '${candidate.id}' has no current valid live evidence of benefit over generic` +
+      `generic default: profile '${boundId(candidate.id)}' has no current valid live evidence of benefit over generic` +
       (firstRejection ? ` (latest evidence rejected: ${firstRejection})` : " (no paired live evidence on record)") +
-      "; explicit experimental override preserves operator choice",
+      "; explicit experimental override preserves operator choice" + omission,
   };
 }
 

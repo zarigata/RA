@@ -9203,8 +9203,22 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     pre-fix 9/12 fail. Logic-only, no
     screenshots. Brand inventory
     regen (4522 files, unchanged).
-    Verification numbers banked in
-    follow-up commit at slice HEAD.
+    Verification at 033af3d NOT
+    single-run clean: shard00
+    3162/2, shard01 2228/1, shard02
+    1001/1, anubis 536/2skip/0.
+    Fails: brand-inventory stale
+    (slice defect — regen ran without
+    --write; fixed, solo green),
+    cli-render 5 s timeout flake
+    (solo green, 18/0 with brand),
+    pack-inventory 2 vs live
+    zaryville/mmorpg trees
+    PRE-EXISTING (identical 5/2 at
+    parent 4650572 worktree; not
+    this slice, owed to a quiet-tree
+    run). Ra effective 6393/0 +
+    2 pre-existing.
     Residual: next W1-m delegate
     beyond failures (defaults.ts /
     identity.ts / runtime-features.ts

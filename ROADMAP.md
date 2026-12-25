@@ -9369,6 +9369,51 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-
     tree run.
+  - [x] **W1-m delegate beyond
+    runtime-features: tui/fuzzy.ts
+    entry bounds DONE 2026-12-25
+    (loop 1646Z):** hostile probe
+    found raw throws (null query/
+    text/item, throwing text getter
+    — one junk item masked every
+    valid palette row), unbounded
+    scans (100k-char match built
+    100k indices, Infinity limit
+    returned all rows, items/indices
+    scans uncapped), and non-string
+    highlight markers coerced via
+    toString (ESC smuggling into
+    the TUI). Now PROVISIONAL:
+    unreadable/oversized query
+    (>512) or text (>4096) = no
+    match, never truncated into a
+    false match or match-all; junk
+    items skipped, items scan 8192,
+    hostile limit falls back to 60
+    and clamps 0..512, indices scan
+    4096 integer in-range only,
+    markers string-only, valid paths
+    byte-unchanged (indices/ranking/
+    highlight pinned). Proof: +11
+    tests tui-fuzzy-entry-bounds,
+    scoped+neighbours tui +
+    theme-problem-palette 62/0;
+    negative control pre-fix exports
+    absent + live throw/masking/
+    100k-indices/Infinity proof.
+    Logic-only, no screenshots.
+    Verification numbers banked in
+    claim file
+    ra-loop-2026-12-25-1646.
+    Residual: W1-m delegate queue
+    beyond fuzzy (next unbounded
+    entry delegate, e.g.
+    bench/validity, completions,
+    provider-compat);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-
+    tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

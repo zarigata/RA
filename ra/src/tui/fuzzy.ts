@@ -13,7 +13,26 @@ export interface FuzzyHit {
 
 const BOUNDARY = /[^a-z0-9]|$/;
 
+/** W1-m entry bounds (PROVISIONAL, 2026-12-25): junk shapes raw-threw
+ *  out of the palette matcher (null query/text/item, throwing text
+ *  getter — one junk item masked every valid row), query/text/items/
+ *  indices scans were unbounded (100k-char match built 100k indices;
+ *  Infinity limit returned everything), and non-string highlight
+ *  markers coerced via toString (ESC smuggling into the TUI).
+ *  Unreadable/oversized = no match (never truncated into a false
+ *  match, never match-all), junk items skipped, hostile limit falls
+ *  back to the default; normal behaviour byte-identical. */
+export const FUZZY_QUERY_MAX_CHARS = 512;
+export const FUZZY_TEXT_MAX_CHARS = 4_096;
+export const FUZZY_ITEMS_SCAN_MAX = 8_192;
+export const FUZZY_LIMIT_MAX = 512;
+export const FUZZY_INDICES_SCAN_MAX = 4_096;
+const FUZZY_LIMIT_DEFAULT = 60;
+const NO_MATCH: FuzzyHit = { matched: false, indices: [], score: 0 };
+
 export function fuzzyMatch(query: string, text: string): FuzzyHit {
+  if (typeof query !== "string" || typeof text !== "string") return { ...NO_MATCH };
+  if (query.length > FUZZY_QUERY_MAX_CHARS || text.length > FUZZY_TEXT_MAX_CHARS) return { ...NO_MATCH };
   const q = query.toLowerCase();
   const t = text.toLowerCase();
   if (!q) return { matched: true, indices: [], score: 0 };
@@ -63,29 +82,47 @@ export interface FilteredItem<T = string> {
 
 /** Filter + rank items; empty query keeps source order (grouped first). */
 export function fuzzyFilter<T>(query: string, items: FuzzyItem<T>[], limit = 60): FilteredItem<T>[] {
+  if (typeof query !== "string" || !Array.isArray(items)) return [];
+  const capped = typeof limit === "number" && Number.isFinite(limit)
+    ? Math.min(Math.max(Math.floor(limit), 0), FUZZY_LIMIT_MAX) : FUZZY_LIMIT_DEFAULT;
+  if (capped === 0) return [];
   const out: FilteredItem<T>[] = [];
-  for (const item of items) {
-    const hit = fuzzyMatch(query, item.text);
+  const scan = Math.min(items.length, FUZZY_ITEMS_SCAN_MAX);
+  for (let n = 0; n < scan; n++) {
+    const item = items[n]!;
+    let text: unknown;
+    try { text = (item as FuzzyItem<T> | null)?.text; } catch { continue; }
+    if (typeof text !== "string") continue;
+    const hit = fuzzyMatch(query, text);
     if (!hit.matched) continue;
     out.push({ item, indices: hit.indices, score: hit.score });
-    if (out.length >= limit * 4) break;
+    if (out.length >= capped * 4) break;
   }
   out.sort((a, b) => b.score - a.score);
-  return out.slice(0, limit);
+  return out.slice(0, capped);
 }
 
 /** Wrap matched characters with open/close markers for rendering. */
 export function highlightMatches(text: string, indices: number[], open: string, close: string): string {
-  if (!indices.length) return text;
-  const set = new Set(indices);
+  if (typeof text !== "string") return "";
+  if (!Array.isArray(indices) || !indices.length) return text;
+  const openMark = typeof open === "string" ? open : "";
+  const closeMark = typeof close === "string" ? close : "";
+  const set = new Set<number>();
+  const scan = Math.min(indices.length, FUZZY_INDICES_SCAN_MAX);
+  for (let n = 0; n < scan; n++) {
+    const idx = indices[n]!;
+    if (Number.isInteger(idx) && idx >= 0 && idx < text.length) set.add(idx);
+  }
+  if (!set.size) return text;
   let out = "";
   let on = false;
   for (let i = 0; i < text.length; i++) {
     const hit = set.has(i);
-    if (hit && !on) { out += open; on = true; }
-    else if (!hit && on) { out += close; on = false; }
+    if (hit && !on) { out += openMark; on = true; }
+    else if (!hit && on) { out += closeMark; on = false; }
     out += text[i];
   }
-  if (on) out += close;
+  if (on) out += closeMark;
   return out;
 }

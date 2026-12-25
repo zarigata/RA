@@ -9559,6 +9559,52 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-
     tree run.
+  - [x] **W1-m delegate beyond adapter-
+    provenance: long-horizon.ts entry bounds
+    DONE 2026-12-25 (loop 1846Z):** hostile
+    probe broke the module's own contract —
+    inherited cap names
+    (`__proto__`/`constructor`/`toString`)
+    bypassed the unknown-cap refusal via
+    `in`, NaN totals and NaN caps failed
+    OPEN in checkCaps (enforcement silently
+    disabled), a negative tokensIn laundered
+    through a positive sum minted remaining
+    budget (90/100), errors echoed ESC +
+    50k-char keys/values/version/totals,
+    1e308 totals and 1e18 continuations
+    parsed, throwing getters raw-threw, and
+    the checkpoint builders emitted
+    checkpoints parseCheckpoint would refuse
+    (bogus status, negative caps/totals,
+    non-string objective). Now PROVISIONAL:
+    own-name cap whitelist + getter
+    isolation + bounded echoes, invalid cap
+    fails closed to 0 and invalid totals
+    breach any set cap by name (no caps
+    still null), remainingCaps/hasCaps own-
+    property and never mint, totals bounded
+    with overrun headroom (tokens 1e15, cost
+    1e12, elapsed 30d), continuations
+    <=10000, stage names <=128, builders
+    validate caps/totals/status so output
+    always round-trips, writeCheckpoint
+    refuses
+    unserializable/oversize/unparseable
+    before writing; valid caps, breach
+    messages, and checkpoint bytes
+    identical. Proof: +9 tests long-horizon-
+    entry-bounds, scoped with existing suite
+    26/0, neighbours 17/0; negative control
+    pre-fix 0/9. Logic-only, no screenshots.
+    Verification numbers banked in claim
+    file ra-loop-2026-12-25-1846. Residual:
+    W1-m delegate queue beyond long-horizon
+    (next unbounded entry delegate, e.g.
+    brand audit first);
+    CONFIG_FILE_MAX_BYTES director-gated;
+    pack-inventory live-tree fails owed a
+    quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

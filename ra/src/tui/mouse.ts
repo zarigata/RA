@@ -9,16 +9,26 @@ export interface MouseEvent {
   y: number;
 }
 
+/** W1-m entry bounds (PROVISIONAL): raw terminal bytes are hostile
+ *  input. Junk types never throw/coerce, coordinates/code are finite
+ *  and in terminal range or the sequence is refused whole (null),
+ *  never Infinity. Valid SGR sequences decode byte-identical. */
+export const MOUSE_BODY_MAX_CHARS = 32;
+export const MOUSE_CODE_MAX = 1023;
+export const MOUSE_COORD_MAX = 100_000;
+
 /**
  * Decode an SGR mouse sequence body like "<0;12;40M" (press) or "<0;12;40m"
  * (release). Returns null when the body is not a mouse sequence.
  */
 export function decodeMouse(body: string): MouseEvent | null {
+  if (typeof body !== "string" || body.length > MOUSE_BODY_MAX_CHARS) return null;
   const m = /^<(\d+);(\d+);(\d+)([Mm])$/.exec(body);
   if (!m) return null;
   const code = parseInt(m[1], 10);
   const x = parseInt(m[2], 10);
   const y = parseInt(m[3], 10);
+  if (code > MOUSE_CODE_MAX || x < 1 || y < 1 || x > MOUSE_COORD_MAX || y > MOUSE_COORD_MAX) return null;
   const release = m[4] === "m";
   const kind = code >= 64 ? (code === 64 ? "wheel-up" : "wheel-down")
     : code & 32 ? "motion"
@@ -53,9 +63,12 @@ export function bg(hex: string): string {
 }
 
 export function hexToRgb(hex: string): [number, number, number] {
-  const h = hex.replace("#", "");
+  // Junk/partial hex degrades to the existing white fallback, never
+  // a raw throw or a half-parsed colour. Valid #rgb/#rrggbb identical.
+  if (typeof hex !== "string") return [255, 255, 255];
+  const h = hex.startsWith("#") ? hex.slice(1) : hex;
+  if (!/^(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(h)) return [255, 255, 255];
   const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
-  const v = parseInt(full.slice(0, 6), 16);
-  if (Number.isNaN(v)) return [255, 255, 255];
+  const v = parseInt(full, 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }

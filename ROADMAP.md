@@ -9739,6 +9739,48 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond promptup:
+    tui keys/mouse entry bounds DONE
+    2026-12-25 (loop 2046Z):** hostile
+    probe broke raw terminal decoding —
+    throwing-toString bodies/chunks/
+    pending raw-threw (path echo), junk
+    chunk/pending coerced into invented
+    text ("123"/"nulla"), 400-digit mouse
+    coords decoded Infinity, junk hex
+    raw-threw and partial hex half-parsed,
+    incomplete paste/OSC/CSI/mouse
+    fragments retained unbounded in
+    pending across chunks, emitted
+    text/paste/OSC and keys-per-call
+    unbounded. Now PROVISIONAL: junk
+    types degrade to empty/null/white
+    fallback, mouse body cap 32 with
+    code <=1023 and coords [1,100000]
+    or refused whole, hex exact
+    #rgb/#rrggbb only, text/paste cap
+    262144, OSC cap 4096, incomplete
+    CSI/OSC/mouse fragments over 4096
+    drop whole, over-cap paste emits
+    truncated, keys-per-call cap 32768
+    with bounded pending remainder;
+    valid terminal input byte-identical.
+    Proof: +8 tests
+    tui-keys-mouse-entry-bounds, scoped
+    with tui/tui-fuzzy-entry-bounds/
+    tui-p9 97/0; negative control pre-fix
+    import-fail (caps absent) + probe
+    defects above. Logic-only, no
+    screenshots. Verification numbers
+    banked in claim file
+    ra-loop-2026-12-25-2046. Residual:
+    W1-m delegate queue beyond tui
+    keys/mouse (next unbounded entry
+    delegate, e.g. tui/tree.ts);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

@@ -583,3 +583,4 @@ ra/tests/table-entry-bounds.test.ts
 ra/tests/diff-entry-bounds.test.ts
 ra/tests/harness-smoke-bounds.test.ts
 ra/tests/harness-iterate-repair-bounds.test.ts
+ra/tests/harness-failures-bounds.test.ts

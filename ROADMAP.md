@@ -9165,6 +9165,52 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     iterate/repair (failures.ts entry
     delegates); CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m delegate beyond
+    iterate/repair: failures.ts entry
+    bounds DONE 2026-12-25 (loop
+    1446Z):** hostile probe found REAL
+    defects: applyEdits("__proto__")
+    swapped the clone's prototype and
+    inherited fields (toString/
+    constructor) passed as known (now
+    own-property only, proto segments
+    refused, edits cap 1,000);
+    legExactUnexecutableRate minted
+    rates 4.5/-0.5/NaN/"0x" from
+    impossible counters (now
+    unmeasured, rate in [0,1] or
+    null); proposeEdits failed OPEN
+    on junk repair/editFormat, minted
+    edits from NaN temperature/budget,
+    silently dropped unknown classes,
+    accepted string/Infinity counts
+    (now named fail-closed refusals);
+    classifyFailure threw on null,
+    spread string failedChecks into
+    chars, called wall 0 a timeout vs
+    negative/zero timeoutMs, scanned
+    unbounded haystack (now degrade
+    wrong-answer never infra, finite
+    positive timeout only, 1 Mi-char
+    haystack / 1,000 checks caps);
+    junk rate entries threw raw (now
+    unmeasured). Proof: +12 tests
+    harness-failures-bounds 12/0,
+    scoped failures/iterate/repair
+    51/0, neighbours bench/stats/
+    smoke 70/0 + fingerprint 4/0
+    temp-HOME; negative control
+    pre-fix 9/12 fail. Logic-only, no
+    screenshots. Brand inventory
+    regen (4522 files, unchanged).
+    Verification numbers banked in
+    follow-up commit at slice HEAD.
+    Residual: next W1-m delegate
+    beyond failures (defaults.ts /
+    identity.ts / runtime-features.ts
+    entry delegates);
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

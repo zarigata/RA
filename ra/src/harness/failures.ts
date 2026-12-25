@@ -84,13 +84,38 @@ const PATTERNS: Array<{ cls: FailureClass; re: RegExp }> = [
   { cls: "tool-call-malformed", re: /tool|repair|malformed|unparseable|parse|invoke|verb/i },
 ];
 
-/** Classify one failed bench row. Total: unknown failures are wrong-answer. */
+/** PROVISIONAL entry caps (W1-m delegate beyond iterate/repair,
+ * 2026-12-25): classification haystack is bounded — a planted
+ * multi-MB verifyError / million-entry failedChecks from a disk row
+ * must not stall every classify call. Signals sit at the head of
+ * verifier text; the cap is named here, never silent truncation of
+ * a verdict input that matters at sane sizes. */
+export const FAILURE_HAYSTACK_MAX_CHARS = 1_048_576;
+export const FAILURE_FAILED_CHECKS_MAX = 1_000;
+
+function isRecord(v: unknown): v is Record<string, any> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function isFiniteNonNeg(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
+/** Classify one failed bench row. Total: unknown failures are wrong-answer.
+ * Junk shapes degrade to no-evidence (wrong-answer, never infra). */
 export function classifyFailure(signals: FailureSignals): FailureClass {
+  if (!isRecord(signals)) return "wrong-answer";
   if (isFailureClass(signals.failureClass)) return signals.failureClass;
-  if (signals.timeoutMs !== undefined && signals.wallMs !== undefined && signals.wallMs >= signals.timeoutMs) {
+  if (isFiniteNonNeg(signals.wallMs) && isFiniteNonNeg(signals.timeoutMs) &&
+      signals.timeoutMs > 0 && signals.wallMs >= signals.timeoutMs) {
     return "timeout";
   }
-  const haystack = [signals.verifyError ?? "", ...(signals.failedChecks ?? [])].join("\n");
+  const checks = Array.isArray(signals.failedChecks)
+    ? signals.failedChecks.slice(0, FAILURE_FAILED_CHECKS_MAX).filter((c): c is string => typeof c === "string")
+    : [];
+  const haystack = [
+    typeof signals.verifyError === "string" ? signals.verifyError.slice(0, FAILURE_HAYSTACK_MAX_CHARS) : "",
+    ...checks.map((c) => c.slice(0, 4096)),
+  ].join("\n").slice(0, FAILURE_HAYSTACK_MAX_CHARS);
   for (const { cls, re } of PATTERNS) {
     if (re.test(haystack)) return cls;
   }
@@ -98,7 +123,7 @@ export function classifyFailure(signals: FailureSignals): FailureClass {
   // ever ran — the provider never answered (blank reply / dead route).
   if (
     signals.tokensIn === 0 && signals.tokensOut === 0 &&
-    !(signals.failedChecks?.length)
+    !checks.length
   ) {
     return "provider-error";
   }
@@ -137,12 +162,37 @@ export function proposeEdits(
 ): { edits: ProfileEdit[]; notes: string[] } {
   const edits: ProfileEdit[] = [];
   const notes: string[] = [];
+  // Fail closed on junk evidence/profile (W1-m 2026-12-25): unknown
+  // classes and non-finite counts were silently dropped or flowed
+  // into rationales; NaN temperature/budget minted edits from null;
+  // unknown repair/editFormat failed OPEN to strict/search-replace.
+  if (!isRecord(counts)) throw new Error("proposeEdits: counts is not an object — refusing");
+  if (!isFiniteNonNeg(totalFailures)) throw new Error("proposeEdits: totalFailures is not a finite non-negative number — refusing");
+  for (const [cls, n] of Object.entries(counts)) {
+    if (!isFailureClass(cls)) throw new Error(`proposeEdits: unknown failure class ${JSON.stringify(cls)} — refusing, never silently dropping evidence`);
+    if (!isFiniteNonNeg(n)) throw new Error(`proposeEdits: count for ${cls} is not a finite non-negative number — refusing`);
+  }
   const ordered = (Object.entries(counts) as Array<[FailureClass, number]>)
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
   // Work on a scratch copy so later classes see earlier edits.
-  const scratch: HarnessProfile = JSON.parse(JSON.stringify(profile)) as HarnessProfile;
+  let scratch: HarnessProfile;
+  try {
+    scratch = JSON.parse(JSON.stringify(profile)) as HarnessProfile;
+  } catch {
+    throw new Error("proposeEdits: profile is not serializable — refusing");
+  }
+  if (!isRecord(scratch) || !isRecord(scratch.toolCall) || !isRecord(scratch.pressure) || !isRecord(scratch.retry) ||
+      !REPAIR_LADDER.includes(scratch.toolCall.repair) || !isFiniteNonNeg(scratch.toolCall.maxRepairAttempts) ||
+      !["search-replace", "diff", "whole-file"].includes(scratch.editFormat) ||
+      !(typeof scratch.contextBudget === "number" && Number.isFinite(scratch.contextBudget) && scratch.contextBudget > 0) ||
+      !isFiniteNonNeg(scratch.pressure.low) || !isFiniteNonNeg(scratch.pressure.critical) ||
+      !isFiniteNonNeg(scratch.retry.maxAttempts) || !REVIEW_LADDER.includes(scratch.retry.selfReview) ||
+      !(REASONING_LADDER as readonly string[]).includes(scratch.reasoning) ||
+      !(typeof scratch.temperature === "number" && Number.isFinite(scratch.temperature))) {
+    throw new Error(`proposeEdits: profile ${(profile as HarnessProfile | null)?.id ?? "?"} has junk ladder/numeric fields — refusing to propose edits from it`);
+  }
   const why = (cls: FailureClass, n: number) => `${n}/${totalFailures} failures ${cls}`;
 
   for (const [cls, n] of ordered) {
@@ -320,9 +370,10 @@ export interface UnexecutableRate {
   rate: number | null;
 }
 
-/** Call-level unexecutable rate over repair attempts. Exact. */
+/** Call-level unexecutable rate over repair attempts. Exact.
+ * Junk entries are unmeasured, never a raw throw (W1-m 2026-12-25). */
 export function repairFailureRate(attempts: RepairAttempt[]): UnexecutableRate {
-  const tried = attempts.filter((a) => a.attempted);
+  const tried = (Array.isArray(attempts) ? attempts : []).filter((a) => isRecord(a) && a.attempted);
   const failed = tried.filter((a) => !a.ok).length;
   return { total: tried.length, failed, rate: tried.length ? failed / tried.length : null };
 }
@@ -344,34 +395,60 @@ export interface LegCallRowLike {
 export function legExactUnexecutableRate(rows: LegCallRowLike[]): UnexecutableRate {
   let total = 0;
   let failed = 0;
-  for (const r of rows) {
-    if (typeof r.toolCallAttempts !== "number") continue;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    // Impossible counters (NaN/Infinity/negative/string, failures >
+    // attempts) are unmeasured rows, never a rate outside [0,1] or
+    // NaN dressed as a measurement (W1-m 2026-12-25).
+    if (!isRecord(r) || !isFiniteNonNeg(r.toolCallAttempts)) continue;
+    const f = r.toolCallFailures ?? 0;
+    if (!isFiniteNonNeg(f) || f > r.toolCallAttempts) continue;
     total += r.toolCallAttempts;
-    failed += r.toolCallFailures ?? 0;
+    failed += f;
   }
   return { total, failed, rate: total ? failed / total : null };
 }
 
 /** Row-level proxy: tool-call-malformed rows / clean rows per leg. */
 export function legUnexecutableRate(rows: LegRowLike[]): UnexecutableRate {
-  const clean = rows.filter((r) => !isInfraFailureClass(r.failureClass));
+  const clean = (Array.isArray(rows) ? rows : []).filter((r) => isRecord(r) && !isInfraFailureClass(r.failureClass));
   const failed = clean.filter((r) => r.failureClass === "tool-call-malformed").length;
   return { total: clean.length, failed, rate: clean.length ? failed / clean.length : null };
 }
 
-/** Apply dotted-field edits to a profile clone. Unknown fields throw. */
+/** PROVISIONAL cap (W1-m 2026-12-25): proposal edits per apply. */
+export const APPLY_EDITS_MAX = 1_000;
+
+/** Apply dotted-field edits to a profile clone. Unknown fields throw.
+ * Own properties only: inherited names (toString/constructor) and
+ * __proto__/prototype segments are refused — a planted proposal
+ * edit must never swap the clone's prototype (W1-m 2026-12-25). */
 export function applyEdits(profile: HarnessProfile, edits: ProfileEdit[]): HarnessProfile {
-  const out: HarnessProfile = JSON.parse(JSON.stringify(profile)) as HarnessProfile;
+  if (!Array.isArray(edits) || edits.length > APPLY_EDITS_MAX) {
+    throw new Error(`applyEdits: edits is not an array of at most ${APPLY_EDITS_MAX} — refusing`);
+  }
+  let out: HarnessProfile;
+  try {
+    out = JSON.parse(JSON.stringify(profile)) as HarnessProfile;
+  } catch {
+    throw new Error("applyEdits: profile is not serializable — refusing");
+  }
+  if (!isRecord(out)) throw new Error("applyEdits: profile is not an object — refusing");
   for (const e of edits) {
+    if (!isRecord(e) || typeof e.field !== "string" || !e.field) {
+      throw new Error("applyEdits: edit without a string field — refusing");
+    }
     const parts = e.field.split(".");
+    if (parts.some((p) => !p || p === "__proto__" || p === "constructor" || p === "prototype")) {
+      throw new Error(`applyEdits: field ${e.field} does not resolve on profile ${profile.id}`);
+    }
     let node: Record<string, unknown> = out as unknown as Record<string, unknown>;
     for (let i = 0; i < parts.length - 1; i++) {
-      const next = node[parts[i]!];
-      if (!next || typeof next !== "object") throw new Error(`applyEdits: field ${e.field} does not resolve on profile ${profile.id}`);
+      const next = Object.hasOwn(node, parts[i]!) ? node[parts[i]!] : undefined;
+      if (!isRecord(next)) throw new Error(`applyEdits: field ${e.field} does not resolve on profile ${profile.id}`);
       node = next as Record<string, unknown>;
     }
     const leaf = parts[parts.length - 1]!;
-    if (!(leaf in node)) throw new Error(`applyEdits: field ${e.field} does not resolve on profile ${profile.id}`);
+    if (!Object.hasOwn(node, leaf)) throw new Error(`applyEdits: field ${e.field} does not resolve on profile ${profile.id}`);
     node[leaf] = e.to;
   }
   return out;

@@ -12,8 +12,44 @@ export const HISTORY_LIMIT = 200;
  *  JSON was read whole unbounded at TUI start. Oversize/non-file
  *  read as empty (recall is disposable; next add rewrites bounded). */
 export const HISTORY_FILE_MAX_BYTES = 4 * 1024 * 1024;
+/** W1-m entry bounds (PROVISIONAL): persisted lists, store callbacks,
+ *  prompts and drafts cross delegate boundaries, so junk must degrade,
+ *  never throw, coerce into invented entries, or inject terminal
+ *  controls into the editor on recall. Stored entries are capped and
+ *  control-stripped (newline/tab survive: multiline pastes are real
+ *  prompts); the draft cap is far larger so a real in-progress paste
+ *  is restored whole. Normal inputs behave byte-identical. */
+export const HISTORY_ENTRY_MAX_CHARS = 16_384;
+export const HISTORY_DRAFT_MAX_CHARS = 262_144;
+/** Bound the scan of a hostile persisted/read list before the
+ *  HISTORY_LIMIT slice, so cleaning work stays finite. */
+const HISTORY_SCAN_MAX = 100_000;
 
 const HISTORY_PATH = join(homedir(), ".ra", "history-prompts.json");
+
+function cleanEntry(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v.slice(0, max).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, " ");
+}
+/** Junk list -> []; junk/empty entries skipped, newest HISTORY_LIMIT kept. */
+function sanitizeEntries(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  let len = 0;
+  try { len = v.length; } catch { return []; }
+  if (!Number.isFinite(len) || len < 0) return [];
+  const start = Math.max(0, len - HISTORY_SCAN_MAX);
+  const out: string[] = [];
+  for (let i = start; i < len; i++) {
+    let raw: unknown;
+    try { raw = v[i]; } catch { continue; }
+    const e = cleanEntry(raw, HISTORY_ENTRY_MAX_CHARS);
+    if (e) out.push(e);
+  }
+  return out.slice(-HISTORY_LIMIT);
+}
+function safeGet(obj: unknown, key: string): unknown {
+  try { return (obj as Record<string, unknown>)?.[key]; } catch { return undefined; }
+}
 
 export interface PromptHistory {
   /** Prompts oldest→newest, at most HISTORY_LIMIT entries. */
@@ -37,37 +73,52 @@ export function createPromptHistory(persisted: string[] = [], store: {
   read?: () => string[];
   write?: (entries: string[]) => void;
 } = {}): PromptHistory {
-  let entries = [...persisted];
+  let entries = sanitizeEntries(persisted);
   let index = 0;
   let savedDraft = "";
-  const read = store.read ?? (() => {
-    const r = readJsonFileBounded(HISTORY_PATH, HISTORY_FILE_MAX_BYTES);
-    return r.ok && Array.isArray(r.value) ? (r.value as string[]) : [];
-  });
-  const write = store.write ?? ((list: string[]) => {
-    try {
-      mkdirSync(join(homedir(), ".ra"), { recursive: true });
-      writeFileSync(HISTORY_PATH, JSON.stringify(list.slice(-HISTORY_LIMIT), null, 2) + "\n");
-    } catch { /* read-only home */ }
-  });
-  if (!persisted.length) {
-    try { entries = read().filter((e) => typeof e === "string"); } catch { /* corrupt/absent */ }
+  const storeObj = typeof store === "object" && store !== null ? store : {};
+  const readRaw = safeGet(storeObj, "read");
+  const writeRaw = safeGet(storeObj, "write");
+  // Absent callback -> file default; present-but-junk -> inert (a junk
+  // write must not silently fall back to writing the real ~/.ra file).
+  const read: () => unknown = typeof readRaw === "function"
+    ? (readRaw as () => unknown)
+    : readRaw === undefined
+      ? () => {
+          const r = readJsonFileBounded(HISTORY_PATH, HISTORY_FILE_MAX_BYTES);
+          return r.ok && Array.isArray(r.value) ? r.value : [];
+        }
+      : () => [];
+  const write: (list: string[]) => void = typeof writeRaw === "function"
+    ? (writeRaw as (list: string[]) => void)
+    : writeRaw === undefined
+      ? (list: string[]) => {
+          try {
+            mkdirSync(join(homedir(), ".ra"), { recursive: true });
+            writeFileSync(HISTORY_PATH, JSON.stringify(list.slice(-HISTORY_LIMIT), null, 2) + "\n");
+          } catch { /* read-only home */ }
+        }
+      : () => {};
+  if (!entries.length) {
+    try { entries = sanitizeEntries(read()); } catch { /* corrupt/absent */ }
   }
   return {
     entries: () => [...entries],
     add(prompt: string) {
-      const p = prompt.trim();
+      const p = cleanEntry(prompt, HISTORY_ENTRY_MAX_CHARS).trim();
       if (!p) return;
       if (entries[entries.length - 1] === p) return; // consecutive dedup
       entries.push(p);
       if (entries.length > HISTORY_LIMIT) entries = entries.slice(-HISTORY_LIMIT);
       index = 0;
       savedDraft = "";
-      write(entries);
+      // Caller store is delegate code: a throwing/mutating write must
+      // neither crash the TUI nor corrupt live state (copy passed).
+      try { write([...entries]); } catch { /* persistence is disposable */ }
     },
     up(draft: string) {
       if (!entries.length) return null;
-      if (index === 0) savedDraft = draft;
+      if (index === 0) savedDraft = cleanEntry(draft, HISTORY_DRAFT_MAX_CHARS);
       index = Math.min(index + 1, entries.length);
       return entries[entries.length - index] ?? null;
     },

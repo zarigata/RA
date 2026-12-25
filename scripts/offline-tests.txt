@@ -598,3 +598,4 @@ ra/tests/promptup-entry-bounds.test.ts
 ra/tests/tui-keys-mouse-entry-bounds.test.ts
 ra/tests/tui-tree-entry-bounds.test.ts
 ra/tests/tui-explorer-entry-bounds.test.ts
+ra/tests/tui-history-entry-bounds.test.ts

@@ -8915,6 +8915,52 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (resolved-config/smoke/audit
     delegates); CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m resolved-config entry bounds
+    (2026-12-25 loop 1046Z):** hostile
+    probe first — defects REAL: scrub
+    URL regex backtracked ~22s on a
+    200k blob (host:port dotted junk
+    ~0.9s), hostile toString threw;
+    null input/profile, string
+    toolVerbs/criteria/disabledFeatures,
+    non-string prompt, null env,
+    cyclic/deep diff, junk
+    behaviour/median/usage/final all
+    threw raw; NaN/huge/negative
+    profile+input numerics stamped raw
+    (window NaN, budget/temp/limits
+    1e308, maxSteps -5); hostile
+    routing/selection/source/status
+    strings rode whole (5k proven,
+    snapshot 802k at 200k ids);
+    StageTimer totals overflowed to
+    Infinity, hostile clock threw.
+    Fix (PROVISIONAL caps mirror
+    validateProfile: window/budget
+    1..1e8, temperature 0..2, repair
+    0..5, retry 1..10, compaction/
+    tool-output ranges; timeouts/
+    stage-ms 7d, tokens 1e8, caps
+    1e12 tok/$1e9, checks 100k, diff
+    rows 1000/depth 32; scheme/label
+    regex bounds mirror DNS; junk
+    degrades bounded/generic/null/
+    "unknown", valid input
+    byte-identical proven by
+    before/after dump diff): all
+    entry points bounded. Proof:
+    +8 tests scoped resolved-config
+    34/0, neighbours 8 files 113/0
+    temp-HOME; negative control
+    pre-fix probe throws/hangs +
+    new-export absence. Logic-only,
+    no screenshots. Residual: full
+    sharded verification OWED at new
+    HEAD next run; next W1-m delegate
+    beyond resolved-config
+    (smoke/audit delegates);
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [ ] **Matrix-refresh 2026-12-24 (meta-watch):**
     dated `kimi-k3.2-flash` profile (Dec 22, 1M
     ctx, announced $0.30/$1.20 [vendor via

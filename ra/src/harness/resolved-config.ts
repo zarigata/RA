@@ -34,7 +34,7 @@ import type { CompactionPolicyKind } from "../compaction.ts";
 import { redact } from "../../../anubis/src/redact.ts";
 import { outputReserve } from "../../../anubis/src/context-limits.ts";
 import { anthropicSentMaxTokens, providerThinkingBudgetTokens, validThinkingBudget } from "../../../anubis/src/thinking-budget.ts";
-import type { HarnessProfile } from "./matrix.ts";
+import { genericProfile, type HarnessProfile } from "./matrix.ts";
 import { runtimeFeatureRequirements } from "./runtime-features.ts";
 import { profileFingerprint, type HarnessSelection } from "./selector.ts";
 import {
@@ -63,6 +63,47 @@ import type { ReasoningInHistory } from "../reasoning-history.ts";
 
 const MAX_FIELD_CHARS = 300;
 
+// W1-m resolved-config entry bounds (2026-12-25): this layer stamps
+// snapshots/rows from caller + profile + selection shapes, yet junk
+// threw raw TypeErrors (null input/profile, string lists, cyclic
+// diffs, junk behaviour/median/usage/final inputs), NaN/huge/negative
+// numerics stamped raw, hostile routing/selection/source/status
+// strings rode whole, StageTimer totals overflowed to Infinity, and
+// the scrub URL regex backtracked ~22s on a 200k blob. Caps mirror
+// validateProfile (window/budget 1..1e8, temperature 0..2, repair
+// 0..5, retry 1..10, compaction/tool-output ranges) and prior W1-m
+// slices; valid input is byte-identical. Junk degrades to bounded
+// defaults / null / "unknown" — never invented facts.
+export const RESOLVED_TOKENS_MAX = 100_000_000;
+export const RESOLVED_TIMEOUT_MS_MAX = 604_800_000; // 7 days, PROVISIONAL
+export const RESOLVED_STEPS_MAX = 100_000;
+export const RESOLVED_CAP_TOKENS_MAX = 1_000_000_000_000;
+export const RESOLVED_CAP_USD_MAX = 1_000_000_000;
+export const RESOLVED_STAGE_MS_MAX = 604_800_000;
+export const RESOLVED_STAGE_CALLS_MAX = 1_000_000;
+export const RESOLVED_CHECKS_MAX = 100_000;
+export const RESOLVED_DIFF_ROWS_MAX = 1_000;
+const RESOLVED_DIFF_DEPTH_MAX = 32;
+const robj = (v: unknown): Record<string, any> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {};
+function safeProfile(profile: unknown): HarnessProfile {
+  return profile && typeof profile === "object" && !Array.isArray(profile)
+    ? (profile as HarnessProfile) : genericProfile();
+}
+function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+}
+function clampInt(v: unknown, lo: number, hi: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.min(hi, Math.max(lo, Math.floor(v))) : fallback;
+}
+function boundedPositive(v: unknown, max: number): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(v, max) : null;
+}
+function enumOr<T extends string>(v: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+}
+
 /**
  * Scrub one string destined for a config snapshot / row / CLI print:
  * URLs and host:port endpoints, bearer/api-key/password assignments,
@@ -74,12 +115,22 @@ const MAX_FIELD_CHARS = 300;
  * hostile or careless caller could stuff with an endpoint or key.
  */
 export function scrubConfigString(input: unknown): string {
-  let s = typeof input === "string" ? input : String(input ?? "");
-  // URLs first: scheme://anything (host, port, path, query) is an endpoint.
-  s = s.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[endpoint redacted]");
+  let s: string;
+  try {
+    s = typeof input === "string" ? input : String(input ?? "");
+  } catch {
+    return ""; // hostile toString/Symbol.toPrimitive: nothing safe to stamp
+  }
+  // URLs first: scheme://anything (host, port, path, query) is an
+  // endpoint. Scheme length bounded (real schemes are short): the
+  // unbounded class backtracked quadratically on long blobs.
+  s = s.replace(/[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'<>]+/gi, "[endpoint redacted]");
   // Bare host:port (incl. IPs) — an endpoint even without a scheme.
   s = s.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, "[endpoint redacted]");
-  s = s.replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+:\d{2,5}\b/gi, "[endpoint redacted]");
+  // Label/count bounds mirror DNS limits; unbounded repetitions
+  // backtracked on dotted junk. Over-long hosts still redact their
+  // trailing labels + port.
+  s = s.replace(/\b[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,8}:\d{2,5}\b/gi, "[endpoint redacted]");
   // Credential assignments and bearer tokens.
   s = s.replace(/\b(api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret|credential)s?\b\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]");
   s = s.replace(/\bbearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi, "bearer [redacted]");
@@ -92,7 +143,7 @@ export function scrubConfigString(input: unknown): string {
 }
 
 function scrubList(xs: readonly string[] | undefined, cap = 64): string[] {
-  if (!xs) return [];
+  if (!Array.isArray(xs)) return [];
   return xs.slice(0, cap).map((x) => scrubConfigString(x));
 }
 
@@ -358,10 +409,6 @@ export interface ResolvedConfigInput {
   costCapUsd?: number;
 }
 
-function positiveOrNull(n: unknown): number | null {
-  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
-}
-
 // ------------------------------------------------- config-derived inputs
 
 /** Structural slice of RaConfig the settings record can read. Values
@@ -399,7 +446,8 @@ export function settingsInputsFromRaConfig(
   env: Record<string, string | undefined> = {},
   model?: string,
 ): Pick<ResolvedConfigInput, "permissions" | "costCapUsd" | "tokenCapTokens" | "runTimeoutMs" | "providerThinkingBudgetTokens"> {
-  const cfg = config ?? {};
+  const cfg = robj(config) as RaConfigSettingsSource;
+  env = robj(env) as Record<string, string | undefined>;
   const approvalRaw = cfg.permission?.mode;
   const approval = (APPROVAL_MODES as readonly unknown[]).includes(approvalRaw)
     ? (approvalRaw as string)
@@ -419,7 +467,7 @@ export function settingsInputsFromRaConfig(
       : (NETWORK_MODES as readonly unknown[]).includes(networkRaw)
         ? (networkRaw as string)
         : undefined;
-  const costCapUsd = positiveOrNull(cfg.budget?.session_usd);
+  const costCapUsd = boundedPositive(cfg.budget?.session_usd, RESOLVED_CAP_USD_MAX);
   // Token cap in force (P11.4 residual): intelligence.budgets
   // .session_tokens is armed on the provider gateway by
   // installIntelligencePolicy at every production entry point, so a
@@ -431,14 +479,14 @@ export function settingsInputsFromRaConfig(
   // cap in force.
   const budgetsRaw = cfg.intelligence?.budgets;
   const tokenCapTokens = budgetsRaw && typeof budgetsRaw === "object" && !Array.isArray(budgetsRaw)
-    ? positiveOrNull(budgetsRaw.session_tokens)
+    ? boundedPositive(budgetsRaw.session_tokens, RESOLVED_CAP_TOKENS_MAX)
     : null;
-  const runTimeoutMs = positiveOrNull(cfg.agent_limits?.timeout_ms);
+  const runTimeoutMs = boundedPositive(cfg.agent_limits?.timeout_ms, RESOLVED_TIMEOUT_MS_MAX);
   // Provider-config thinking for THIS model, when the caller names
   // one: the budget a claude/* run from this config would ride when
   // no effort budget overrides it. Only the valid number stamps —
   // provider names/keys/endpoints never reach the snapshot.
-  const providerThinking = model ? providerThinkingBudgetTokens(cfg.provider, model) : null;
+  const providerThinking = typeof model === "string" && model ? providerThinkingBudgetTokens(cfg.provider, model) : null;
   return {
     ...(providerThinking !== null ? { providerThinkingBudgetTokens: providerThinking } : {}),
     permissions: {
@@ -460,42 +508,52 @@ export function settingsInputsFromRaConfig(
  * drift from enforcement. Facts the caller does not know stay null.
  */
 export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig {
-  const p = input.profile;
-  const sel = input.selection;
+  input = robj(input) as ResolvedConfigInput;
+  const p = safeProfile(input.profile);
+  const sel = input.selection && typeof input.selection === "object" && !Array.isArray(input.selection)
+    ? input.selection : undefined;
   const effort = effortFor(p, input.role ?? "builder", input.userEffort, input.effortCeiling);
   const applied = providerEffortParams(effort, input.providerKind ?? providerKindForProfile(p));
-  const promptText = input.systemPromptText;
+  const promptText = typeof input.systemPromptText === "string" ? input.systemPromptText : undefined;
   const fingerprint = profileFingerprint(p);
   const candidateFingerprint = sel ? sel.fingerprint : undefined;
-  const criteria = input.completionCriteria ?? defaultCompletionCriteria(p);
+  const criteria = Array.isArray(input.completionCriteria) ? input.completionCriteria : defaultCompletionCriteria(p);
+  const verifiedFeatureSet = new Set(
+    (Array.isArray(input.verifiedRuntimeFeatures) ? input.verifiedRuntimeFeatures : [])
+      .slice(0, 1_000).filter((x): x is string => typeof x === "string"),
+  );
+  const temperature = typeof input.temperature === "number" && Number.isFinite(input.temperature)
+    ? Math.min(2, Math.max(0, input.temperature))
+    : clampNum(p.temperature, 0, 2, 0.2);
   return {
     schema: RESOLVED_CONFIG_SCHEMA,
     servedModel: scrubConfigString(input.servedModel),
     profileId: scrubConfigString(p.id),
     candidateId: scrubConfigString(sel?.candidateId ?? p.id),
-    selected: sel?.selected ?? (p.id === "generic" ? "generic" : "profile"),
-    experimental: sel?.experimental ?? false,
+    selected: enumOr(sel?.selected, ["generic", "profile"] as const, p.id === "generic" ? "generic" : "profile"),
+    experimental: typeof sel?.experimental === "boolean" ? sel.experimental : false,
     selectionReason: scrubConfigString(sel?.reason ?? "profile inspected directly (no selector decision)"),
     fingerprint,
-    ...(candidateFingerprint && candidateFingerprint !== fingerprint ? { candidateFingerprint } : {}),
+    ...(candidateFingerprint && candidateFingerprint !== fingerprint
+      ? { candidateFingerprint: scrubConfigString(candidateFingerprint) } : {}),
     tier: scrubConfigString(p.tier),
     family: scrubConfigString(p.family),
-    ...(p.checkpoint?.tag ? { checkpoint: scrubConfigString(p.checkpoint.tag) } : {}),
+    ...(robj(p.checkpoint).tag ? { checkpoint: scrubConfigString(robj(p.checkpoint).tag) } : {}),
     systemPrompt: promptText === undefined
       ? { source: "absent", chars: null, estTokens: null, sha256: null }
       : {
-          source: input.systemPromptSource ?? "provided",
+          source: enumOr(input.systemPromptSource, ["tool-hint", "provided"] as const, "provided"),
           chars: promptText.length,
           estTokens: Math.ceil(promptText.length / 4),
           sha256: createHash("sha256").update(promptText).digest("hex").slice(0, 16),
         },
     context: {
-      windowTokens: p.contextWindow,
-      budgetTokens: p.contextBudget,
-      effectiveWindowTokens: input.usableWindowTokens !== undefined
-        ? effectiveWindowTokens(p, input.usableWindowTokens)
+      windowTokens: clampNum(p.contextWindow, 1, RESOLVED_TOKENS_MAX, 256_000),
+      budgetTokens: clampNum(p.contextBudget, 1, RESOLVED_TOKENS_MAX, 160_000),
+      effectiveWindowTokens: boundedPositive(input.usableWindowTokens, RESOLVED_TOKENS_MAX) !== null
+        ? effectiveWindowTokens(p, input.usableWindowTokens!)
         : null,
-      servedContextTokens: positiveOrNull(input.servedContextTokens),
+      servedContextTokens: boundedPositive(input.servedContextTokens, RESOLVED_TOKENS_MAX),
       servedContextSource: input.servedContextSource ? scrubConfigString(input.servedContextSource) : null,
       localFloorVerdict: input.localFloorVerdict ? scrubConfigString(input.localFloorVerdict) : null,
       // Requirements belong to the served weights (candidate), not
@@ -508,22 +566,32 @@ export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig 
       unverifiedRuntimeFeatures: [...new Set([
         ...runtimeFeatureRequirements(p).map((row) => row.feature),
         ...runtimeFeatureRequirements(sel?.candidate).map((row) => row.feature),
-      ])].filter((feature) => !(input.verifiedRuntimeFeatures ?? []).includes(feature)),
-      outputReserveTokens: outputReserve(p.contextBudget),
-      pressure: { low: p.pressure.low, critical: p.pressure.critical },
-      compaction: { ...p.compaction },
-      toolOutput: { ...p.toolOutput },
+      ])].filter((feature) => !verifiedFeatureSet.has(feature)),
+      outputReserveTokens: outputReserve(clampNum(p.contextBudget, 1, RESOLVED_TOKENS_MAX, 160_000)),
+      pressure: {
+        low: clampNum(robj(p.pressure).low, 0.01, 1, 0.7),
+        critical: clampNum(robj(p.pressure).critical, 0.01, 1, 0.9),
+      },
+      compaction: {
+        thresholdFrac: clampNum(robj(p.compaction).thresholdFrac, 0.01, 1, 0.4),
+        verbatimTail: clampInt(robj(p.compaction).verbatimTail, 2, 32, 8),
+        reinjectFiles: clampInt(robj(p.compaction).reinjectFiles, 0, 10, 5),
+      },
+      toolOutput: {
+        headTailChars: clampNum(robj(p.toolOutput).headTailChars, 1_000, 100_000, 12_000),
+        errorContextLines: clampInt(robj(p.toolOutput).errorContextLines, 0, 5, 2),
+      },
     },
     tools: {
       verbs: scrubList(input.toolVerbs),
-      toolCallFormat: p.toolCall.format,
-      repair: p.toolCall.repair,
-      maxRepairAttempts: p.toolCall.maxRepairAttempts,
-      editFormat: p.editFormat,
-      promptStyle: p.promptStyle,
+      toolCallFormat: scrubConfigString(robj(p.toolCall).format),
+      repair: scrubConfigString(robj(p.toolCall).repair),
+      maxRepairAttempts: clampInt(robj(p.toolCall).maxRepairAttempts, 0, 5, 2),
+      editFormat: scrubConfigString(p.editFormat),
+      promptStyle: scrubConfigString(p.promptStyle),
     },
     reasoning: {
-      profileLevel: p.reasoning,
+      profileLevel: scrubConfigString(p.reasoning),
       effortLevel: effort.level,
       effortLabel: scrubConfigString(effort.label),
       applied: scrubConfigString(applied.label),
@@ -532,27 +600,29 @@ export function buildResolvedConfig(input: ResolvedConfigInput): ResolvedConfig 
       ...(effort.knee ? { knee: effort.knee } : {}),
     },
     sampling: {
-      temperature: input.temperature ?? p.temperature,
-      source: input.temperatureSource ?? (input.temperature !== undefined ? "override" : "profile"),
+      temperature,
+      source: enumOr(input.temperatureSource, ["profile", "agent-file", "override"] as const,
+        typeof input.temperature === "number" && Number.isFinite(input.temperature) ? "override" : "profile"),
     },
     reviewRetry: {
-      selfReview: p.retry.selfReview,
-      maxAttempts: p.retry.maxAttempts,
+      selfReview: scrubConfigString(robj(p.retry).selfReview),
+      maxAttempts: clampInt(robj(p.retry).maxAttempts, 1, 10, 3),
       transientRetries: transientRetriesFor(p),
       completionRepairBound: completionRepairBound(p),
     },
     limits: {
-      maxSteps: finiteOrNull(input.maxSteps),
-      maxOutputTokens: finiteOrNull(input.maxOutputTokens),
-      chatTimeoutMs: finiteOrNull(input.chatTimeoutMs),
-      runTimeoutMs: finiteOrNull(input.runTimeoutMs),
-      taskTimeoutMs: finiteOrNull(input.taskTimeoutMs),
+      maxSteps: boundedPositive(input.maxSteps, RESOLVED_STEPS_MAX),
+      maxOutputTokens: boundedPositive(input.maxOutputTokens, RESOLVED_TOKENS_MAX),
+      chatTimeoutMs: boundedPositive(input.chatTimeoutMs, RESOLVED_TIMEOUT_MS_MAX),
+      runTimeoutMs: boundedPositive(input.runTimeoutMs, RESOLVED_TIMEOUT_MS_MAX),
+      taskTimeoutMs: boundedPositive(input.taskTimeoutMs, RESOLVED_TIMEOUT_MS_MAX),
     },
     routing: {
-      pinned: input.routing?.pinned ?? false,
-      fallbackAllowed: input.routing?.fallbackAllowed ?? true,
-      capabilityRouter: input.routing?.capabilityRouter ?? false,
-      endpointClass: input.routing?.endpointClass ?? "unknown",
+      pinned: typeof input.routing?.pinned === "boolean" ? input.routing.pinned : false,
+      fallbackAllowed: typeof input.routing?.fallbackAllowed === "boolean" ? input.routing.fallbackAllowed : true,
+      capabilityRouter: typeof input.routing?.capabilityRouter === "boolean" ? input.routing.capabilityRouter : false,
+      endpointClass: enumOr(input.routing?.endpointClass,
+        ["local", "cloud", "recorded", "unknown"] as const, "unknown"),
     },
     completion: { criteria: scrubList(criteria, 16) },
     settings: buildSettingsRecord(input, p, effort),
@@ -567,8 +637,10 @@ function buildSettingsRecord(
   p: HarnessProfile,
   effort?: EffortDecision,
 ): ResolvedConfig["settings"] {
-  const givenWindow = positiveOrNull(input.givenContextTokens) ?? positiveOrNull(input.usableWindowTokens);
-  const givenOutput = positiveOrNull(input.givenOutputTokens) ?? positiveOrNull(input.maxOutputTokens);
+  const givenWindow = boundedPositive(input.givenContextTokens, RESOLVED_TOKENS_MAX)
+    ?? boundedPositive(input.usableWindowTokens, RESOLVED_TOKENS_MAX);
+  const givenOutput = boundedPositive(input.givenOutputTokens, RESOLVED_TOKENS_MAX)
+    ?? boundedPositive(input.maxOutputTokens, RESOLVED_TOKENS_MAX);
   // P11.4 residual: the Anthropic wire REQUIRES max_tokens, so a run
   // the caller knows rides it always sends a cap even with no caller
   // limit — stamping "not-sent" there was false. The sent value is
@@ -595,13 +667,13 @@ function buildSettingsRecord(
     ? anthropicSentMaxTokens({ thinkingBudget: thinkingBudget ?? undefined })
     : null;
   const disabled = new Set<string>(scrubList(input.disabledFeatures, 32).filter(Boolean));
-  if (p.retry.selfReview === "none") disabled.add("self-review");
-  if (input.toolVerbs !== undefined && !input.toolVerbs.includes("task")) disabled.add("delegation");
+  if (robj(p.retry).selfReview === "none") disabled.add("self-review");
+  if (Array.isArray(input.toolVerbs) && !input.toolVerbs.includes("task")) disabled.add("delegation");
   // P11.3 policy kinds: only the known vocabulary stamps; a hostile
   // or mistyped kind falls back to the profile-derived record.
   const policyKind = input.compactionPolicy === "none" || input.compactionPolicy === "prune" || input.compactionPolicy === "auto-threshold"
     ? input.compactionPolicy
-    : p.compaction.thresholdFrac > 0 ? "auto-threshold" : "none-recorded";
+    : clampNum(robj(p.compaction).thresholdFrac, 0, 1, 0) > 0 ? "auto-threshold" : "none-recorded";
   if (policyKind === "none") disabled.add("compaction");
   // P11.3 stationarity: only the known vocabulary stamps; hostile
   // input stays not-recorded, "off" derives the disabled feature.
@@ -615,8 +687,8 @@ function buildSettingsRecord(
     const s = v === undefined ? "" : scrubConfigString(v).trim();
     return s ? s : "unknown";
   };
-  const tokenCap = positiveOrNull(input.tokenCapTokens);
-  const costCap = positiveOrNull(input.costCapUsd);
+  const tokenCap = boundedPositive(input.tokenCapTokens, RESOLVED_CAP_TOKENS_MAX);
+  const costCap = boundedPositive(input.costCapUsd, RESOLVED_CAP_USD_MAX);
   return {
     contextLimits: {
       windowSource: givenWindow !== null ? "given" : "profile-assumed",
@@ -640,17 +712,18 @@ function buildSettingsRecord(
     stationarity,
     samplingExtra: {
       topP: typeof input.topP === "number" && Number.isFinite(input.topP) && input.topP >= 0 && input.topP <= 1 ? input.topP : null,
-      topK: typeof input.topK === "number" && Number.isInteger(input.topK) && input.topK > 0 ? input.topK : null,
-      seed: typeof input.seed === "number" && Number.isInteger(input.seed) ? input.seed : null,
+      topK: typeof input.topK === "number" && Number.isInteger(input.topK) && input.topK > 0
+        ? Math.min(input.topK, 1_000_000) : null,
+      seed: typeof input.seed === "number" && Number.isSafeInteger(input.seed) ? input.seed : null,
     },
     disabledFeatures: [...disabled].sort().slice(0, 32),
     permissions: {
-      approval: perm(input.permissions?.approval),
-      sandbox: perm(input.permissions?.sandbox),
-      network: perm(input.permissions?.network),
+      approval: perm(robj(input.permissions).approval),
+      sandbox: perm(robj(input.permissions).sandbox),
+      network: perm(robj(input.permissions).network),
     },
     loopBounds: {
-      maxStepsSource: finiteOrNull(input.maxSteps) !== null ? "given" : "not-recorded",
+      maxStepsSource: boundedPositive(input.maxSteps, RESOLVED_STEPS_MAX) !== null ? "given" : "not-recorded",
       tokenCapTokens: tokenCap,
       costCapUsd: costCap,
       capsSource: tokenCap !== null || costCap !== null ? "given" : "not-recorded",
@@ -660,9 +733,10 @@ function buildSettingsRecord(
 
 /** Completion criteria the runner actually enforces for this profile. */
 export function defaultCompletionCriteria(p: HarnessProfile): string[] {
+  p = safeProfile(p);
   const out = ["DONE verb with summary ends the run"];
-  if (p.retry.selfReview === "always") out.push("one self-review turn after any mutation before DONE is accepted");
-  else if (p.retry.selfReview === "on-failure") out.push("one self-review turn after any tool error before DONE is accepted");
+  if (robj(p.retry).selfReview === "always") out.push("one self-review turn after any mutation before DONE is accepted");
+  else if (robj(p.retry).selfReview === "on-failure") out.push("one self-review turn after any tool error before DONE is accepted");
   out.push(`completion-repair nudges bounded at ${completionRepairBound(p)} when a run ends with zero edits`);
   return out;
 }
@@ -675,15 +749,36 @@ export interface ResolvedConfigChange {
   to: unknown;
 }
 
-function diffValue(field: string, from: unknown, to: unknown, out: ResolvedConfigChange[]): void {
-  if (from !== null && to !== null && typeof from === "object" && typeof to === "object" && !Array.isArray(from) && !Array.isArray(to)) {
-    const keys = new Set([...Object.keys(from as object), ...Object.keys(to as object)]);
+function diffLeaf(v: unknown): unknown {
+  // Huge/cyclic leaf values stamp as a named marker, never whole.
+  if (v === null || typeof v !== "object") {
+    return typeof v === "string" && v.length > 4_096 ? `${v.slice(0, 4_096)}…[${v.length} chars]` : v;
+  }
+  try {
+    const json = JSON.stringify(v);
+    return json !== undefined && json.length <= 4_096 ? v : `[${Array.isArray(v) ? "array" : "object"} leaf omitted in diff: ${json?.length ?? 0} chars exceeds the 4096-char cap]`;
+  } catch {
+    return "[cyclic leaf omitted in diff]";
+  }
+}
+function diffValue(field: string, from: unknown, to: unknown, out: ResolvedConfigChange[], depth = 0): void {
+  if (out.length >= RESOLVED_DIFF_ROWS_MAX) return;
+  if (depth < RESOLVED_DIFF_DEPTH_MAX
+    && from !== null && to !== null && typeof from === "object" && typeof to === "object" && !Array.isArray(from) && !Array.isArray(to)) {
+    const keys = new Set([...Object.keys(from as object), ...Object.keys(to as object)].slice(0, 1_000));
     for (const k of keys) {
-      diffValue(field ? `${field}.${k}` : k, (from as Record<string, unknown>)[k], (to as Record<string, unknown>)[k], out);
+      diffValue(field ? `${field}.${k}` : k, (from as Record<string, unknown>)[k], (to as Record<string, unknown>)[k], out, depth + 1);
+      if (out.length >= RESOLVED_DIFF_ROWS_MAX) return;
     }
     return;
   }
-  if (JSON.stringify(from) !== JSON.stringify(to)) out.push({ field, from, to });
+  let same: boolean;
+  try {
+    same = JSON.stringify(from) === JSON.stringify(to);
+  } catch {
+    same = from === to; // cyclic leaves: identity only, never recurse/throw
+  }
+  if (!same) out.push({ field, from: diffLeaf(from), to: diffLeaf(to) });
 }
 
 /**
@@ -694,7 +789,7 @@ function diffValue(field: string, from: unknown, to: unknown, out: ResolvedConfi
  */
 export function diffResolvedConfigs(a: ResolvedConfig, b: ResolvedConfig): ResolvedConfigChange[] {
   const out: ResolvedConfigChange[] = [];
-  diffValue("", a, b, out);
+  diffValue("", robj(a), robj(b), out);
   return out;
 }
 
@@ -705,7 +800,9 @@ const IDENTITY_FIELDS = new Set([
   "fingerprint", "candidateFingerprint", "tier", "family", "checkpoint",
 ]);
 export function behaviourChanges(changes: ResolvedConfigChange[]): ResolvedConfigChange[] {
-  return changes.filter((c) => !IDENTITY_FIELDS.has(c.field.split(".")[0]!));
+  if (!Array.isArray(changes)) return [];
+  return changes.filter((c) => c && typeof c === "object" && typeof c.field === "string"
+    && !IDENTITY_FIELDS.has(c.field.split(".")[0]!));
 }
 
 // -------------------------------------------------------------- stage timings
@@ -731,26 +828,39 @@ export type StageTimings = Partial<Record<Stage, StageTiming>>;
  */
 export class StageTimer {
   private totals = new Map<Stage, StageTiming>();
-  constructor(private now: () => number = () => Date.now()) {}
+  private now: () => number;
+  constructor(now: () => number = () => Date.now()) {
+    this.now = typeof now === "function" ? now : () => Date.now();
+  }
+  private readClock(): number | null {
+    try {
+      const t = this.now();
+      return typeof t === "number" && Number.isFinite(t) ? t : null;
+    } catch {
+      return null; // broken clock measures nothing, never throws into the run
+    }
+  }
 
   /** Record one measured span. Non-finite/negative spans are refused
    * (a broken clock must not mint a negative stage). */
   add(stage: Stage, ms: number): void {
-    if (!Number.isFinite(ms) || ms < 0) return;
+    if (!(STAGES as readonly string[]).includes(stage)) return;
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return;
     const t = this.totals.get(stage) ?? { ms: 0, calls: 0 };
-    t.ms += ms;
-    t.calls++;
+    t.ms = Math.min(RESOLVED_STAGE_MS_MAX, t.ms + Math.min(ms, RESOLVED_STAGE_MS_MAX));
+    t.calls = Math.min(RESOLVED_STAGE_CALLS_MAX, t.calls + 1);
     this.totals.set(stage, t);
   }
 
   /** Start a span; call the returned function to close it. */
   start(stage: Stage): () => void {
-    const t0 = this.now();
+    const t0 = this.readClock();
     let closed = false;
     return () => {
       if (closed) return;
       closed = true;
-      this.add(stage, this.now() - t0);
+      const t1 = this.readClock();
+      if (t0 !== null && t1 !== null) this.add(stage, t1 - t0);
     };
   }
 
@@ -804,7 +914,7 @@ export function sanitizeStageTimings(raw: unknown): StageTimings {
     const calls = (v as { calls?: unknown }).calls;
     if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) continue;
     if (typeof calls !== "number" || !Number.isInteger(calls) || calls < 1) continue;
-    out[s] = { ms: Math.round(ms), calls };
+    out[s] = { ms: Math.round(Math.min(ms, RESOLVED_STAGE_MS_MAX)), calls: Math.min(calls, RESOLVED_STAGE_CALLS_MAX) };
   }
   return out;
 }
@@ -812,14 +922,16 @@ export function sanitizeStageTimings(raw: unknown): StageTimings {
 /** Median ms per stage across rows that measured it (absent when none did). */
 export function medianStageTimings(rows: Array<{ stageTimings?: StageTimings }>): Partial<Record<Stage, number>> {
   const out: Partial<Record<Stage, number>> = {};
+  if (!Array.isArray(rows)) return out;
   for (const s of STAGES) {
-    const xs = rows
-      .map((r) => r.stageTimings?.[s]?.ms)
-      .filter((x): x is number => typeof x === "number" && Number.isFinite(x))
+    const xs = rows.slice(0, RESOLVED_CHECKS_MAX)
+      .map((r) => robj(r).stageTimings?.[s]?.ms)
+      .filter((x): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0)
+      .map((x) => Math.min(x, RESOLVED_STAGE_MS_MAX))
       .sort((a, b) => a - b);
     if (!xs.length) continue;
     const mid = Math.floor(xs.length / 2);
-    out[s] = xs.length % 2 ? xs[mid]! : Math.round((xs[mid - 1]! + xs[mid]!) / 2);
+    out[s] = xs.length % 2 ? xs[mid]! : Math.round(xs[mid - 1]! + (xs[mid]! - xs[mid - 1]!) / 2);
   }
   return out;
 }
@@ -836,11 +948,15 @@ export interface UsageProvenance {
 }
 
 export function buildUsageProvenance(p: UsageProvenance): UsageProvenance {
+  const q = robj(p);
+  const tokens = (v: unknown) => Math.min(RESOLVED_CAP_TOKENS_MAX, Math.max(0, finiteOrNull(v) ?? 0));
   return {
-    source: p.source,
-    tokensIn: Math.max(0, finiteOrNull(p.tokensIn) ?? 0),
-    tokensOut: Math.max(0, finiteOrNull(p.tokensOut) ?? 0),
-    ...(p.calls !== undefined && Number.isInteger(p.calls) && p.calls >= 0 ? { calls: p.calls } : {}),
+    source: enumOr(q.source,
+      ["provider", "estimated-chars4", "mixed-ledger", "recorded-estimate", "unknown"] as const, "unknown"),
+    tokensIn: tokens(q.tokensIn),
+    tokensOut: tokens(q.tokensOut),
+    ...(Number.isInteger(q.calls) && q.calls >= 0
+      ? { calls: Math.min(q.calls, RESOLVED_STAGE_CALLS_MAX) } : {}),
   };
 }
 
@@ -856,12 +972,19 @@ export function buildFinalTestResult(input: {
   status: FinalTestResult["status"];
   checks?: Array<{ name: string; pass: boolean }>;
 }): FinalTestResult {
-  const checks = input.checks ?? [];
+  const q = robj(input);
+  const checks = (Array.isArray(q.checks) ? q.checks : []).slice(0, RESOLVED_CHECKS_MAX);
+  let passed = 0;
+  const failedNames: string[] = [];
+  for (const c of checks) {
+    if (robj(c).pass === true) passed++;
+    else if (failedNames.length < 32) failedNames.push(robj(c).name);
+  }
   return {
-    status: input.status,
-    checksPassed: checks.filter((c) => c.pass).length,
+    status: enumOr(q.status, ["pass", "fail", "unavailable", "not-run", "missing"] as const, "missing"),
+    checksPassed: passed,
     checksTotal: checks.length,
-    failedChecks: scrubList(checks.filter((c) => !c.pass).map((c) => c.name), 32),
+    failedChecks: scrubList(failedNames, 32),
   };
 }
 

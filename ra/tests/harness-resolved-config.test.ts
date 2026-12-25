@@ -14,6 +14,12 @@ import { profileFingerprint, selectHarness } from "../src/harness/selector.ts";
 import {
   behaviourChanges,
   buildFinalTestResult,
+  defaultCompletionCriteria,
+  RESOLVED_CAP_TOKENS_MAX,
+  RESOLVED_STAGE_MS_MAX,
+  RESOLVED_TIMEOUT_MS_MAX,
+  RESOLVED_TOKENS_MAX,
+  settingsInputsFromRaConfig,
   buildResolvedConfig,
   buildUsageProvenance,
   diffResolvedConfigs,
@@ -464,4 +470,106 @@ describe("CLI ra harness config / config-diff (P10.3 consumer)", () => {
     expect(bad.code).toBe(2);
     expect(bad.err).toContain("unknown harness profile");
   }, 60_000);
+});
+
+describe("W1-m resolved-config entry bounds", () => {
+  const huge = "x".repeat(100_000);
+  test("scrub: long blob/dotted junk is linear-time, hostile toString degrades", () => {
+    const t0 = Date.now();
+    expect(scrubConfigString(huge)).toBe("[redacted]");
+    expect(scrubConfigString("a.".repeat(50_000)).length).toBeLessThan(400);
+    expect(Date.now() - t0).toBeLessThan(2_000); // pre-fix URL regex: ~5s+ here
+    expect(scrubConfigString({ toString() { throw new Error("boom"); } })).toBe("");
+    expect(scrubConfigString("see https://api.example.com:8080/v1 now")).toBe("see [endpoint redacted] now");
+    expect(scrubConfigString("host api.example.com:8080")).toBe("host [endpoint redacted]");
+  });
+  test("build: null input/profile and string lists degrade bounded, never throw", () => {
+    const c = buildResolvedConfig(null as any);
+    expect(c.profileId).toBe("generic");
+    expect(buildResolvedConfig({ servedModel: "m", profile: null } as any).profileId).toBe("generic");
+    const d = buildResolvedConfig({
+      servedModel: "m", profile: genericProfile(), systemPromptText: 42,
+      toolVerbs: "task", completionCriteria: "done", disabledFeatures: "compaction",
+      verifiedRuntimeFeatures: "x", permissions: "ask",
+    } as any);
+    expect(d.systemPrompt.source).toBe("absent");
+    expect(d.tools.verbs).toEqual([]);
+    expect(d.completion.criteria.length).toBeGreaterThan(0);
+    expect(d.settings.disabledFeatures).toEqual([]);
+    expect(d.settings.permissions.approval).toBe("unknown");
+  });
+  test("build: junk profile/input numerics clamp to validator ranges", () => {
+    const p: any = { ...genericProfile(), contextWindow: NaN, contextBudget: 1e308, temperature: NaN,
+      pressure: { low: NaN, critical: Infinity }, compaction: { thresholdFrac: NaN, verbatimTail: -5, reinjectFiles: 1e9 },
+      toolOutput: { headTailChars: 1e308, errorContextLines: NaN },
+      toolCall: { format: huge, repair: "x", maxRepairAttempts: NaN }, editFormat: huge, promptStyle: 42,
+      reasoning: huge, retry: { selfReview: huge, maxAttempts: 1e9 }, checkpoint: { tag: huge } };
+    const c = buildResolvedConfig({ servedModel: "m", profile: p, temperature: 1e308,
+      maxSteps: -5, maxOutputTokens: 1e308, chatTimeoutMs: -1, runTimeoutMs: 1e308,
+      topK: 1e308, seed: 1e308, tokenCapTokens: 1e308, costCapUsd: 1e308, givenContextTokens: 1e308 } as any);
+    expect(JSON.stringify(c).length).toBeLessThan(10_000);
+    expect(c.context.windowTokens).toBe(256_000);
+    expect(c.context.budgetTokens).toBe(RESOLVED_TOKENS_MAX);
+    expect(c.sampling.temperature).toBe(2);
+    expect(c.limits.maxSteps).toBeNull();
+    expect(c.limits.maxOutputTokens).toBe(RESOLVED_TOKENS_MAX);
+    expect(c.limits.chatTimeoutMs).toBeNull();
+    expect(c.limits.runTimeoutMs).toBe(RESOLVED_TIMEOUT_MS_MAX);
+    expect(c.settings.samplingExtra.seed).toBeNull();
+    expect(c.settings.loopBounds.tokenCapTokens).toBe(RESOLVED_CAP_TOKENS_MAX);
+    expect(c.reviewRetry.maxAttempts).toBe(10);
+  });
+  test("build: hostile routing/selection enums never ride whole", () => {
+    const c = buildResolvedConfig({ servedModel: "m", profile: genericProfile(),
+      routing: { pinned: "yes", fallbackAllowed: 0, capabilityRouter: {}, endpointClass: huge },
+      selection: { candidateId: huge, selected: huge, experimental: "yes", reason: huge, fingerprint: huge, candidate: null },
+    } as any);
+    expect(c.routing).toEqual({ pinned: false, fallbackAllowed: true, capabilityRouter: false, endpointClass: "unknown" });
+    expect(c.selected).toBe("generic");
+    expect(c.experimental).toBe(false);
+    expect(JSON.stringify(c).length).toBeLessThan(10_000);
+  });
+  test("settingsInputsFromRaConfig: null env/config and huge caps bounded", () => {
+    expect(settingsInputsFromRaConfig(null as any, null as any).permissions?.approval).toBe("ask");
+    const r = settingsInputsFromRaConfig({ budget: { session_usd: 1e308 },
+      intelligence: { budgets: { session_tokens: 1e308 } }, agent_limits: { timeout_ms: 1e308 } } as any, {}, 42 as any);
+    expect(r.runTimeoutMs).toBe(RESOLVED_TIMEOUT_MS_MAX);
+    expect(r.tokenCapTokens).toBe(RESOLVED_CAP_TOKENS_MAX);
+  });
+  test("diff/behaviour: cyclic, deep and junk shapes bounded, never throw", () => {
+    const a: any = { x: 1 }; a.self = a;
+    const b: any = { x: 2 }; b.self = b;
+    expect(diffResolvedConfigs(a, b).length).toBeGreaterThan(0);
+    let deepA: any = {}, deepB: any = {}, x = deepA, y = deepB;
+    for (let i = 0; i < 10_000; i++) { x.n = {}; y.n = {}; x = x.n; y = y.n; }
+    expect(diffResolvedConfigs(deepA, deepB).length).toBeLessThanOrEqual(1_000);
+    expect(diffResolvedConfigs(null as any, null as any)).toEqual([]);
+    expect(behaviourChanges([{ field: 42 }, null, "x"] as any)).toEqual([]);
+    expect(behaviourChanges(null as any)).toEqual([]);
+  });
+  test("stage timings: junk stage, overflow and hostile clock bounded", () => {
+    const t = new StageTimer(() => { throw new Error("clock"); });
+    t.add("evil" as any, 5);
+    t.add("tool", 1e308); t.add("tool", 1e308);
+    expect(t.snapshot().tool).toEqual({ ms: RESOLVED_STAGE_MS_MAX, calls: 2 });
+    expect(() => t.start("tool")()).not.toThrow();
+    expect(sanitizeStageTimings({ tool: { ms: 1e308, calls: 1e308 } }).tool)
+      .toEqual({ ms: RESOLVED_STAGE_MS_MAX, calls: 1_000_000 });
+    expect(medianStageTimings(null as any)).toEqual({});
+    expect(medianStageTimings([{ stageTimings: { tool: { ms: 1e308, calls: 1 } } },
+      { stageTimings: { tool: { ms: 1e308, calls: 1 } } }]).tool).toBe(RESOLVED_STAGE_MS_MAX);
+  });
+  test("usage/final/criteria: junk shapes degrade to honest unknowns", () => {
+    expect(buildUsageProvenance(null as any)).toEqual({ source: "unknown", tokensIn: 0, tokensOut: 0 });
+    const u = buildUsageProvenance({ source: huge, tokensIn: 1e308, tokensOut: -5, calls: 1e308 } as any);
+    expect(u.source).toBe("unknown");
+    expect(u.tokensIn).toBe(RESOLVED_CAP_TOKENS_MAX);
+    expect(buildFinalTestResult(null as any).status).toBe("missing");
+    const fin = buildFinalTestResult({ status: huge, checks: [null, { name: huge, pass: false }, "x"] } as any);
+    expect(fin.status).toBe("missing");
+    expect(fin.checksTotal).toBe(3);
+    expect(JSON.stringify(fin).length).toBeLessThan(2_000);
+    expect(defaultCompletionCriteria(null as any).length).toBeGreaterThan(0);
+    expect(defaultCompletionCriteria({ ...genericProfile(), retry: null } as any).length).toBeGreaterThan(0);
+  });
 });

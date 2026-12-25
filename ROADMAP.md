@@ -9265,6 +9265,18 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     negative control pre-fix 10/13
     fail. Logic-only, no screenshots.
     Brand inventory regen --write.
+    Verification at 5f765e9 NOT
+    single-run clean: shard00
+    2024/0, shard01 2233/2, shard02
+    2148/1, anubis 536/2skip/0.
+    Fails: pack-inventory 2 vs live
+    zaryville/mmorpg trees
+    PRE-EXISTING (identical at parent,
+    owed a quiet-tree run), brand-
+    inventory stale from the ROADMAP
+    edit landing after regen (fixed
+    --write, solo 13/0). Ra effective
+    6406/0 + 2 pre-existing.
     Residual: next W1-m delegate
     beyond defaults (identity.ts /
     runtime-features.ts entry

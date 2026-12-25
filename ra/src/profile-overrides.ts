@@ -75,6 +75,18 @@ export const PROFILE_OVERRIDE_KEYS = [
 
 const KEYS_TEXT = PROFILE_OVERRIDE_KEYS.join(" | ");
 
+// W1-m entry bounds (PROVISIONAL): hostile shapes at this seam —
+// throwing getters/proxies, junk override values reaching apply/
+// label un-resolved, cyclic variant profiles, unbounded differing-
+// key echoes — refuse by name, never raw-throw, never inject
+// unbounded/newline text into labels or run records. Normal
+// (planner/registry-produced) values are byte-identical.
+function readField(raw: Record<string, unknown>, key: string): unknown {
+  try { return raw[key]; } catch {
+    throw new Error(`Invalid profileOverrides.${key}: unreadable (throwing getter/proxy refused by name)`);
+  }
+}
+
 function refuse(field: string, value: unknown, expected: string): never {
   throw new Error(
     `Invalid profileOverrides.${field}: ${JSON.stringify(String(value)).slice(0, 80)} (expected ${expected})`,
@@ -96,7 +108,11 @@ export function resolveProfileOverrides(input: unknown): ProfileOverrides | unde
     );
   }
   const raw = input as Record<string, unknown>;
-  for (const key of Object.keys(raw)) {
+  let keys: string[];
+  try { keys = Object.keys(raw); } catch {
+    throw new Error("Invalid profileOverrides: unreadable (throwing proxy refused by name)");
+  }
+  for (const key of keys) {
     if (!(PROFILE_OVERRIDE_KEYS as readonly string[]).includes(key)) {
       throw new Error(
         `Invalid profileOverrides key: ${JSON.stringify(key).slice(0, 80)} (expected ${KEYS_TEXT})`,
@@ -104,46 +120,46 @@ export function resolveProfileOverrides(input: unknown): ProfileOverrides | unde
     }
   }
   const out: ProfileOverrides = {};
-  if (raw.toolCallFormat !== undefined) {
-    if (!TOOL_CALL_FORMATS.includes(raw.toolCallFormat as ToolCallFormat)) {
-      refuse("toolCallFormat", raw.toolCallFormat, TOOL_CALL_FORMATS.join(" | "));
+  if (readField(raw, "toolCallFormat") !== undefined) {
+    if (!TOOL_CALL_FORMATS.includes(readField(raw, "toolCallFormat") as ToolCallFormat)) {
+      refuse("toolCallFormat", readField(raw, "toolCallFormat"), TOOL_CALL_FORMATS.join(" | "));
     }
-    out.toolCallFormat = raw.toolCallFormat as ToolCallFormat;
+    out.toolCallFormat = readField(raw, "toolCallFormat") as ToolCallFormat;
   }
-  if (raw.editFormat !== undefined) {
-    if (!EDIT_FORMATS.includes(raw.editFormat as EditFormat)) {
-      refuse("editFormat", raw.editFormat, EDIT_FORMATS.join(" | "));
+  if (readField(raw, "editFormat") !== undefined) {
+    if (!EDIT_FORMATS.includes(readField(raw, "editFormat") as EditFormat)) {
+      refuse("editFormat", readField(raw, "editFormat"), EDIT_FORMATS.join(" | "));
     }
-    out.editFormat = raw.editFormat as EditFormat;
+    out.editFormat = readField(raw, "editFormat") as EditFormat;
   }
-  if (raw.reasoning !== undefined) {
-    if (!REASONING_LEVELS.includes(raw.reasoning as ReasoningLevel)) {
-      refuse("reasoning", raw.reasoning, REASONING_LEVELS.join(" | "));
+  if (readField(raw, "reasoning") !== undefined) {
+    if (!REASONING_LEVELS.includes(readField(raw, "reasoning") as ReasoningLevel)) {
+      refuse("reasoning", readField(raw, "reasoning"), REASONING_LEVELS.join(" | "));
     }
-    out.reasoning = raw.reasoning as ReasoningLevel;
+    out.reasoning = readField(raw, "reasoning") as ReasoningLevel;
   }
-  if (raw.toolOutputHeadTailChars !== undefined) {
-    const v = raw.toolOutputHeadTailChars;
+  if (readField(raw, "toolOutputHeadTailChars") !== undefined) {
+    const v = readField(raw, "toolOutputHeadTailChars");
     if (typeof v !== "number" || !Number.isInteger(v) || v < HEAD_TAIL_CHARS_MIN || v > HEAD_TAIL_CHARS_MAX) {
       refuse("toolOutputHeadTailChars", v, `an integer head/tail char budget in ${HEAD_TAIL_CHARS_MIN}..${HEAD_TAIL_CHARS_MAX}`);
     }
     out.toolOutputHeadTailChars = v;
   }
-  if (raw.selfReview !== undefined) {
-    if (!SELF_REVIEWS.includes(raw.selfReview as SelfReview)) {
-      refuse("selfReview", raw.selfReview, SELF_REVIEWS.join(" | "));
+  if (readField(raw, "selfReview") !== undefined) {
+    if (!SELF_REVIEWS.includes(readField(raw, "selfReview") as SelfReview)) {
+      refuse("selfReview", readField(raw, "selfReview"), SELF_REVIEWS.join(" | "));
     }
-    out.selfReview = raw.selfReview as SelfReview;
+    out.selfReview = readField(raw, "selfReview") as SelfReview;
   }
-  if (raw.retryMaxAttempts !== undefined) {
-    const v = raw.retryMaxAttempts;
+  if (readField(raw, "retryMaxAttempts") !== undefined) {
+    const v = readField(raw, "retryMaxAttempts");
     if (typeof v !== "number" || !Number.isInteger(v) || v < RETRY_MAX_ATTEMPTS_MIN || v > RETRY_MAX_ATTEMPTS_MAX) {
       refuse("retryMaxAttempts", v, `an integer max-attempts in ${RETRY_MAX_ATTEMPTS_MIN}..${RETRY_MAX_ATTEMPTS_MAX}`);
     }
     out.retryMaxAttempts = v;
   }
-  if (raw.compactionThresholdFrac !== undefined) {
-    const v = raw.compactionThresholdFrac;
+  if (readField(raw, "compactionThresholdFrac") !== undefined) {
+    const v = readField(raw, "compactionThresholdFrac");
     if (typeof v !== "number" || !Number.isFinite(v) || v <= 0.05 || v > 1) {
       refuse("compactionThresholdFrac", v, "a threshold fraction in (0.05, 1]");
     }
@@ -166,6 +182,17 @@ export function applyProfileOverrides(
   overrides: ProfileOverrides | undefined,
 ): HarnessProfile {
   if (!overrides) return profile;
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
+    throw new Error("Invalid profile: unreadable base profile (expected a harness profile object)");
+  }
+  // Re-resolve: junk values must refuse by name here too, never
+  // pass through into the effective profile / run record. An
+  // empty object keeps its historical copy behaviour.
+  let keys: string[];
+  try { keys = Object.keys(overrides); } catch {
+    throw new Error("Invalid profileOverrides: unreadable (throwing proxy refused by name)");
+  }
+  if (keys.length) overrides = resolveProfileOverrides(overrides)!;
   return {
     ...profile,
     toolCall: overrides.toolCallFormat !== undefined
@@ -186,13 +213,23 @@ export function applyProfileOverrides(
   };
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+function canonical(value: unknown, seen = new Set<object>(), depth = 0): string {
+  // Cycle/depth-safe (W1-m): a cyclic or absurdly deep variant
+  // must refuse by name downstream, never RangeError here.
   if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+    if (seen.has(value) || depth > 32) return '"<cyclic-or-deep>"';
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) return `[${value.map((v) => canonical(v, seen, depth + 1)).join(",")}]`;
+      const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v, seen, depth + 1)}`).join(",")}}`;
+    } catch {
+      return '"<unreadable>"';
+    } finally {
+      seen.delete(value);
+    }
   }
   return JSON.stringify(value) ?? "undefined";
 }
@@ -209,6 +246,10 @@ export function profileOverridesBetween(
   base: HarnessProfile,
   variant: HarnessProfile,
 ): ProfileOverrides | undefined {
+  if (!base || typeof base !== "object" || Array.isArray(base) ||
+      !variant || typeof variant !== "object" || Array.isArray(variant)) {
+    throw new Error("Invalid profile: unreadable base/variant profile (expected harness profile objects)");
+  }
   const out: ProfileOverrides = {};
   if (variant.toolCall?.format !== base.toolCall.format) out.toolCallFormat = variant.toolCall?.format;
   if (variant.editFormat !== base.editFormat) out.editFormat = variant.editFormat;
@@ -227,8 +268,10 @@ export function profileOverridesBetween(
     const differing = [...new Set([...Object.keys(base), ...Object.keys(variant)])]
       .filter((k) => canonical((expected as unknown as Record<string, unknown>)[k])
         !== canonical((variant as unknown as Record<string, unknown>)[k]));
+    const shown = differing.slice(0, 12).map((k) => k.slice(0, 64)).join(", ");
+    const more = differing.length > 12 ? `, +${differing.length - 12} more` : "";
     throw new Error(
-      `Invalid profile: variant differs from base '${base.id}' outside the seven ablatable profile fields (${differing.join(", ")}); the bench seam cannot carry that difference, so the variant would run a different profile than its label claims`,
+      `Invalid profile: variant differs from base '${String(base.id).slice(0, 64)}' outside the seven ablatable profile fields (${shown}${more}); the bench seam cannot carry that difference, so the variant would run a different profile than its label claims`,
     );
   }
   return resolved;
@@ -237,6 +280,17 @@ export function profileOverridesBetween(
 /** Deterministic one-line label for version suffixes/stamps, in
  * ablation-variable order. Values are enums/bounded numbers only. */
 export function profileOverridesLabel(overrides: ProfileOverrides): string {
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+    throw new Error("Invalid profileOverrides: unreadable (expected an overrides object)");
+  }
+  // Re-resolve so the label only ever carries enum/bounded-number
+  // values — never unbounded or newline-bearing junk text. An
+  // empty object keeps its historical empty label.
+  let keys: string[];
+  try { keys = Object.keys(overrides); } catch {
+    throw new Error("Invalid profileOverrides: unreadable (throwing proxy refused by name)");
+  }
+  if (keys.length) overrides = resolveProfileOverrides(overrides)!;
   const parts: string[] = [];
   if (overrides.toolCallFormat !== undefined) parts.push(`tool-dialect:${overrides.toolCallFormat}`);
   if (overrides.editFormat !== undefined) parts.push(`edit-protocol:${overrides.editFormat}`);

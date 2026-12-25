@@ -8406,6 +8406,43 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     run; next W1-m delegate beyond
     catalogs; CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m tool/skill-catalog full
+    verification closed at 3cf819d
+    (2026-12-25 loop 0216Z):** shard-00
+    4606/2skip/2 (333 files; 2 known
+    pack temp-HOME), shard-01 2208/1
+    (252; 1 contention timeout),
+    solo real-HOME rerun of both files
+    12/0 -> effective ra 6817/2skip/0;
+    anubis 545/5skip/0 (54). Single-run
+    clean NOT claimed. Log:
+    hidden_files/verify-0216/.
+  - [x] **W1-m profile-overrides entry
+    bounds (2026-12-25 loop 0216Z):**
+    throwing getters/proxies raw-threw;
+    label(null) raw-threw, junk label
+    values unbounded + newline
+    injection; apply(null)/junk
+    overrides passed through unchecked;
+    between(null) raw, cyclic variant
+    RangeError, differing-keys echo
+    unbounded (proven live at 3cf819d).
+    Fix: guarded field reads, label/
+    apply re-resolve (empty-object
+    behaviour preserved), profile
+    guards, cycle/depth-safe canonical,
+    capped differing-key echo. Normal
+    values byte-identical. Proof: +3
+    tests, negative control pre-fix
+    9/3, scoped 12/0, neighbours
+    catalogs 43/0 + brand-inventory/
+    ablation 44/0. Logic-only, no
+    screenshots. Residual: full
+    sharded verification owed next
+    run; next W1-m delegate beyond
+    profile-overrides;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

@@ -260,3 +260,43 @@ describe("agent loop profile overrides (fake provider)", () => {
     } finally { server.stop(true); }
   });
 });
+
+describe("W1-m profile-overrides entry bounds", () => {
+  test("throwing getters/proxies refuse by name, never raw", () => {
+    expect(() => resolveProfileOverrides({ get reasoning() { throw new Error("boom"); } }))
+      .toThrow(/Invalid profileOverrides\.reasoning: unreadable/);
+    const proxy = new Proxy({}, { ownKeys() { throw new Error("boom"); } });
+    expect(() => resolveProfileOverrides(proxy)).toThrow(/Invalid profileOverrides: unreadable/);
+    expect(() => profileOverridesLabel(proxy as never)).toThrow(/Invalid profileOverrides: unreadable/);
+  });
+
+  test("label/apply re-resolve: junk never injects or passes through", () => {
+    expect(() => profileOverridesLabel(null as never)).toThrow(/Invalid profileOverrides: unreadable/);
+    expect(() => profileOverridesLabel({ toolCallFormat: "x".repeat(5000) + "\nINJECTED" } as never))
+      .toThrow(/Invalid profileOverrides\.toolCallFormat/);
+    expect(() => profileOverridesLabel({ retryMaxAttempts: "9\nINJECTED" } as never))
+      .toThrow(/Invalid profileOverrides\.retryMaxAttempts/);
+    expect(profileOverridesLabel({})).toBe("");
+    const base = structuredClone(genericProfile());
+    expect(() => applyProfileOverrides(null as never, { reasoning: "low" }))
+      .toThrow(/Invalid profile: unreadable base profile/);
+    expect(() => applyProfileOverrides(base, { retryMaxAttempts: 99999 }))
+      .toThrow(/Invalid profileOverrides\.retryMaxAttempts/);
+    expect(applyProfileOverrides(base, { reasoning: "low" }).reasoning).toBe("low");
+  });
+
+  test("between: junk profiles, cycles, huge diffs refuse bounded by name", () => {
+    const base = structuredClone(genericProfile());
+    expect(() => profileOverridesBetween(null as never, base)).toThrow(/Invalid profile: unreadable/);
+    const cyclic = structuredClone(genericProfile()) as HarnessProfile & { self?: unknown };
+    cyclic.self = cyclic;
+    expect(() => profileOverridesBetween(base, cyclic))
+      .toThrow(/outside the seven ablatable profile fields \(self\)/);
+    const huge = structuredClone(genericProfile()) as HarnessProfile & Record<string, unknown>;
+    for (let i = 0; i < 5000; i++) huge["x".repeat(50) + i] = i;
+    let msg = "";
+    try { profileOverridesBetween(base, huge); } catch (e) { msg = (e as Error).message; }
+    expect(msg).toContain("+4988 more");
+    expect(msg.length).toBeLessThan(1200);
+  });
+});

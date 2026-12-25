@@ -8899,7 +8899,18 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     pre-fix fails (new exports absent).
     Logic-only, no screenshots.
     Residual: full sharded verification
-    owed next run at new HEAD; next
+    DONE 2026-12-25 at f2ad7e2 (explicit
+    offline lists, temp-HOME, 3 shards):
+    smoke 1/0; ra 6338 pass / 4 fail
+    sharded, all 4 solo-resolved
+    (harness-bounds timeout 5/0;
+    sessionFileFor long-temp-HOME path
+    artifact, short-HOME 7/0;
+    pack-inventory x2 HOME-relative
+    packRoot live-tree, real-HOME 7/0)
+    = effective ra 6342/0, NOT
+    single-run clean; anubis
+    545/5skip/0 (54 files). Next
     W1-m delegate beyond wiring
     (resolved-config/smoke/audit
     delegates); CONFIG_FILE_MAX_BYTES

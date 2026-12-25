@@ -8530,6 +8530,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     instruction/provider-compat/
     completions); CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m promptup-project entry
+    bounds (2026-12-25 loop 0346Z):**
+    root refusals echoed the root whole
+    (100k chars, bidi/control/format chars
+    verbatim); quoted multiword secret
+    values redacted only the first token,
+    remainder leaked into folded
+    conventions; junk prompt raw-threw
+    TypeError; bidi/zero-width format
+    chars survived in conventions (proven
+    live at 3ddcd13). Fix: bounded
+    display-safe root label
+    (format/control stripped, 120-char
+    cap, true length named, normal paths
+    byte-identical), quoted assignment
+    values redact whole, junk prompt
+    refused by name, convention format
+    chars stripped. Proof: owed full
+    verification at 3ddcd13 first (ra
+    shard-00 4333/2 pack temp-HOME pair,
+    shard-01 1956/1 cli harness bounds
+    timeout, solo pack 7/0 + cli-bounds
+    5/0 -> effective ra 6292/0, anubis
+    545/5skip/0; single-run clean NOT
+    claimed; first verify attempt
+    restart-killed mid shard-00, partial
+    banked); +4 tests, negative control
+    pre-fix 0/4, scoped 25/0, neighbours
+    board-plain-promptup + shared-surface
+    35/0. Logic-only, no screenshots.
+    Residual: full sharded verification
+    owed next run; next W1-m delegate
+    beyond promptup-project
+    (resume/skills-portable/system-instruction/provider-compat/completions);
+    unquoted multiword assignments and
+    AGENTS.md dir/binary blocking RA.md
+    left as design; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

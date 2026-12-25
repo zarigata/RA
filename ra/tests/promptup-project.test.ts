@@ -295,3 +295,47 @@ describe("surfaces: CLI / Board / TUI", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe("promptup-project entry bounds (W1-m)", () => {
+  test("root refusals: huge root capped with length named, bidi/control stripped, normal identical", () => {
+    let msg = "";
+    try { loadProjectConventions("../" + "x".repeat(100_000)); } catch (e) { msg = String((e as Error).message); }
+    expect(msg.length).toBeLessThan(300);
+    expect(msg).toContain("100003 chars");
+    expect(() => loadProjectConventions("../\u202Eevil\u0007\u200Broot"))
+      .toThrow("is not allowed (../evilroot)");
+    expect(() => loadProjectConventions("/definitely/not/here-ra"))
+      .toThrow("not found (/definitely/not/here-ra)");
+  });
+
+  test("quoted multiword secret values redact whole, remainder never leaks", () => {
+    const a = stripSecrets('password = "correct horse battery staple" and more');
+    expect(a.text).toBe("password = [redacted] and more");
+    const b = stripSecrets("api_key: 'alpha beta gamma' tail");
+    expect(b.text).toBe("api_key: [redacted] tail");
+    const dir = fixture({ "AGENTS.md": '## Rules\n- Always set password = "correct horse battery" when testing login flows.\n' });
+    try {
+      const loaded = loadProjectConventions(dir)!;
+      expect(loaded.conventions.join(" ")).not.toContain("horse");
+      expect(loaded.redactions).toBeGreaterThan(0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("junk prompt refused by name, never a raw TypeError", () => {
+    const dir = fixture({});
+    try {
+      for (const bad of [null, 42, {}, ["fix"]]) {
+        expect(() => promptUpForProject(bad as never, dir)).toThrow(PromptUpProjectError);
+        expect(() => promptUpForProject(bad as never, dir)).toThrow(/prompt refused/);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("bidi/zero-width format chars stripped from folded conventions", () => {
+    const dir = fixture({ "AGENTS.md": "## Rules\n- Always run tests\u202E before pushing code\u200B please now.\n" });
+    try {
+      const loaded = loadProjectConventions(dir)!;
+      expect(loaded.conventions).toEqual(["Always run tests before pushing code please now."]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

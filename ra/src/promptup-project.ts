@@ -34,13 +34,21 @@ export function stripSecrets(body: string): { text: string; redactions: number }
   let text = guarded.text.replace(/__VIBEGUARD_\d+__/g, "[redacted]");
   let extra = 0;
   text = text.replace(
-    /\b(password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)\b(\s*[:=]\s*)\S+/gi,
+    /\b(password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)\b(\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi,
     (_m, k: string, sepEq: string) => {
       extra++;
       return `${k}${sepEq}[redacted]`;
     },
   );
   return { text, redactions: guarded.count + extra };
+}
+
+/** Bounded, display-safe root label for refusals: control/format
+ * chars (bidi, zero-width) stripped, huge roots capped with the
+ * true length named. Normal short paths stay byte-identical. */
+function rootLabel(root: string): string {
+  const clean = root.replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, "");
+  return clean.length > 120 ? `${clean.slice(0, 120)}… (${root.length} chars)` : clean;
 }
 
 function looksBinary(buf: Buffer): boolean {
@@ -64,7 +72,7 @@ export function loadProjectConventions(root: string): ProjectConventions | null 
   }
   if (root.split(/[\\/]/).includes("..")) {
     throw new PromptUpProjectError(
-      `promptup: project root refused: '..' path traversal is not allowed (${root})`,
+      `promptup: project root refused: '..' path traversal is not allowed (${rootLabel(root)})`,
     );
   }
   const rootAbs = resolve(root);
@@ -72,10 +80,10 @@ export function loadProjectConventions(root: string): ProjectConventions | null 
   try {
     rootStat = statSync(rootAbs);
   } catch {
-    throw new PromptUpProjectError(`promptup: project root refused: not found (${root})`);
+    throw new PromptUpProjectError(`promptup: project root refused: not found (${rootLabel(root)})`);
   }
   if (!rootStat.isDirectory()) {
-    throw new PromptUpProjectError(`promptup: project root refused: not a directory (${root})`);
+    throw new PromptUpProjectError(`promptup: project root refused: not a directory (${rootLabel(root)})`);
   }
   const rootReal = realpathSync(rootAbs);
 
@@ -127,7 +135,7 @@ export function loadProjectConventions(root: string): ProjectConventions | null 
     const extracted = extractConventions(text);
     return {
       source: name,
-      conventions: extracted.conventions,
+      conventions: extracted.conventions.map((c) => c.replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, "")),
       truncated: truncated || extracted.truncated,
       redactions,
     };
@@ -137,5 +145,10 @@ export function loadProjectConventions(root: string): ProjectConventions | null 
 
 /** PromptUp for a prompt written inside `root` (CLI / Board / TUI entry). */
 export function promptUpForProject(prompt: string, root: string): PromptUpResult {
+  if (typeof prompt !== "string") {
+    throw new PromptUpProjectError(
+      `promptup: prompt refused: ${Array.isArray(prompt) ? "array" : typeof prompt} (expected a string)`,
+    );
+  }
   return promptUpLocal(prompt, { project: loadProjectConventions(root) });
 }

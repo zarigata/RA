@@ -2173,7 +2173,9 @@ if (args[0] === "harness") {
     let evidence;
     try { evidence = a.collectLiveEvidence(it.defaultRunsDir(root)); }
     catch (e) { console.error(`ra harness audit: ${boundCliText((e as Error).message, "error", "harness audit", CLI_PROSE_MAX)}`); process.exit(EXIT.USAGE); }
-    const report = a.auditHarness({ evidence, servedIds, maxAgeDays, removalWarnDays });
+    let report;
+    try { report = a.auditHarness({ evidence, servedIds, maxAgeDays, removalWarnDays }); }
+    catch (e) { console.error(`ra harness audit: ${boundCliText((e as Error).message, "error", "harness audit", CLI_PROSE_MAX)}`); process.exit(EXIT.USAGE); }
     console.log(asJson ? JSON.stringify(report, null, 2) : a.formatAuditReport(report));
     process.exit(report.ok ? 0 : 1);
   }

@@ -118,6 +118,18 @@ export const AUDIT_SUMMARY_MAX_BYTES = 8 * 1024 * 1024;
  * refuses by name instead of reporting stale/absent from a subset. */
 export const AUDIT_RUNS_SCAN_MAX = 4096;
 
+/** PROVISIONAL (W1-m audit entry bounds, 2026-12-25): served-id list
+ * cap (real gateways serve hundreds). Past this the audit refuses by
+ * name instead of minting a finding per id from an unbounded list
+ * (probe: 200k ids -> 200k findings, 31 MB JSON). Mirrors the
+ * runs-scan refusal: never audit a silent subset. */
+export const AUDIT_SERVED_MAX = 8192;
+
+/** PROVISIONAL (W1-m audit entry bounds): served-id echo cap in
+ * findings/JSON; longer ids are named truncated, never echoed whole
+ * (probe: one 1 MB id became a 1 MB subject). Mirrors render id cap. */
+export const AUDIT_SERVED_ID_MAX_CHARS = 512;
+
 export class AuditError extends Error {
   constructor(message: string) { super(message); this.name = "AuditError"; }
 }
@@ -144,7 +156,9 @@ export function collectLiveEvidence(runsDir: string): Map<string, ProfileEvidenc
     const bounded = readJsonFileBounded(join(runsDir, name), AUDIT_SUMMARY_MAX_BYTES);
     if (!bounded.ok) continue;
     const summary = bounded.value as { live?: unknown; date?: unknown; scores?: unknown; checkpoint?: unknown };
-    if (summary.live !== true || typeof summary.date !== "string") continue;
+    // Only a real YYYY-MM-DD day is evidence: an unreadable date
+    // previously flowed into the age check as NaN and read as fresh.
+    if (summary.live !== true || !isRemovalDate(summary.date)) continue;
     if (!Array.isArray(summary.scores)) continue;
     for (const score of summary.scores) {
       const profileId = (score as { profileId?: unknown }).profileId;
@@ -184,9 +198,15 @@ interface StemVersion {
 
 /** Split a bare model id into stem + first dotted version run. */
 export function stemVersion(bareId: string): StemVersion | null {
+  if (typeof bareId !== "string") return null;
   const m = bareId.match(/^(.*?)(\d+(?:\.\d+)*)/);
   if (!m || !m[1]) return null;
-  return { stem: m[1], version: m[2]!.split(".").map(Number) };
+  const parts = m[2]!.split(".");
+  // W1-m entry bounds: a 400-digit component parses to Infinity and
+  // a 100k-part version is junk, not a version — refuse (null)
+  // instead of letting Infinity win every superseded comparison.
+  if (parts.length > 8 || parts.some((p) => p.length > 15)) return null;
+  return { stem: m[1], version: parts.map(Number) };
 }
 
 function versionGreater(a: number[], b: number[]): boolean {
@@ -212,13 +232,23 @@ export interface AuditInput {
 
 export function auditHarness(input: AuditInput): AuditReport {
   const profiles = input.profiles ?? listHarnessProfiles();
-  const maxAgeDays = input.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS;
+  // W1-m entry bounds: NaN/Infinity maxAgeDays made `ageDays > cap`
+  // always false — stale evidence silently read clean. Mirror the
+  // removalWarnDays guard; negative clamps to 0 (CLI refuses it).
+  const maxAgeDays =
+    input.maxAgeDays != null && Number.isFinite(input.maxAgeDays)
+      ? Math.max(0, Math.floor(input.maxAgeDays))
+      : DEFAULT_MAX_AGE_DAYS;
   const removalWarnDays =
     input.removalWarnDays != null && Number.isFinite(input.removalWarnDays)
       ? Math.floor(input.removalWarnDays)
       : DEFAULT_REMOVAL_WARN_DAYS;
   const removalWarnings: AuditFinding[] = [];
   const now = input.now ?? new Date();
+  // An invalid clock NaNs every age/removal comparison into silence.
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+    throw new AuditError("harness audit: `now` is not a valid date — refusing to audit against an unreadable clock");
+  }
   const findings: AuditFinding[] = [];
 
   const audited = profiles.filter(
@@ -233,6 +263,16 @@ export function auditHarness(input: AuditInput): AuditReport {
         kind: "evidence-missing",
         subject: p.id,
         detail: `evalStatus is live-eval but no live bench summary names this profile`,
+      });
+      continue;
+    }
+    if (!isRemovalDate(ev.latestLiveDate)) {
+      // Unreadable evidence date is named, never silently fresh
+      // (NaN age previously passed every cap).
+      findings.push({
+        kind: "stale-evidence",
+        subject: p.id,
+        detail: `latest live evidence date ${boundAuditRender(ev.latestLiveDate, "evidence date", AUDIT_SERVED_ID_MAX_CHARS)} is not a real calendar date (YYYY-MM-DD) — freshness cannot be proven; re-bench or fix the summary`,
       });
       continue;
     }
@@ -317,14 +357,29 @@ export function auditHarness(input: AuditInput): AuditReport {
   // Served-id checks.
   let servedChecked: number | null = null;
   if (input.servedIds) {
-    servedChecked = input.servedIds.length;
+    // W1-m entry bounds: refuse an unbounded/non-string served list
+    // by name (non-strings crashed inside the resolver); duplicates
+    // are one served id, not one finding each.
+    if (!Array.isArray(input.servedIds)) {
+      throw new AuditError("harness audit: servedIds must be a list of model ids");
+    }
+    if (input.servedIds.length > AUDIT_SERVED_MAX) {
+      throw new AuditError(`harness audit: ${input.servedIds.length} served ids exceeds the ${AUDIT_SERVED_MAX}-id cap — refusing to audit from an unbounded list; prune the served file`);
+    }
+    const servedIds = [...new Set(input.servedIds)];
+    for (const [i, sid] of servedIds.entries()) {
+      if (typeof sid !== "string") {
+        throw new AuditError(`harness audit: servedIds[${i}] is not a model id string`);
+      }
+    }
+    servedChecked = servedIds.length;
     const servedProfileIds = new Set<string>();
-    for (const servedId of input.servedIds) {
+    for (const servedId of servedIds) {
       const { profile, source } = resolveHarnessDetailed(servedId, profiles);
       if (source === "inferred") {
         findings.push({
           kind: "unmapped-served",
-          subject: servedId,
+          subject: boundAuditRender(servedId, "served id", AUDIT_SERVED_ID_MAX_CHARS),
           detail: `served id resolves only by inference (${profile.family}/${profile.tier}) — add a profile or a named exclusion`,
         });
       } else {
@@ -334,7 +389,7 @@ export function auditHarness(input: AuditInput): AuditReport {
           findings.push({
             kind: "checkpoint-moved",
             subject: profile.id,
-            detail: `pinned checkpoint ${profile.checkpoint.tag} but served id ${servedId} carries checkpoint ${servedTag} — the alias moved under the pin`,
+            detail: `pinned checkpoint ${profile.checkpoint.tag} but served id ${boundAuditRender(servedId, "served id", AUDIT_SERVED_ID_MAX_CHARS)} carries checkpoint ${servedTag} — the alias moved under the pin`,
           });
         }
       }
@@ -343,7 +398,7 @@ export function auditHarness(input: AuditInput): AuditReport {
       if (servedProfileIds.has(p.id)) continue;
       const own = stemVersion(p.id);
       const newer = own
-        ? input.servedIds.find((sid) => {
+        ? servedIds.find((sid) => {
             const sv = stemVersion(sid.includes("/") ? sid.slice(sid.lastIndexOf("/") + 1) : sid);
             return sv && sv.stem === own.stem && versionGreater(sv.version, own.version);
           })
@@ -352,7 +407,7 @@ export function auditHarness(input: AuditInput): AuditReport {
         findings.push({
           kind: "superseded-id",
           subject: p.id,
-          detail: `gateway serves ${newer} and no served id resolves to this profile — evidence may describe superseded weights`,
+          detail: `gateway serves ${boundAuditRender(newer, "served id", AUDIT_SERVED_ID_MAX_CHARS)} and no served id resolves to this profile — evidence may describe superseded weights`,
         });
       } else if (input.evidence.has(p.id)) {
         findings.push({

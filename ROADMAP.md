@@ -8682,6 +8682,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     beyond ablation (harness arms/
     selector/audit delegates);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m harness audit entry
+    bounds (2026-12-25 loop 0616Z):**
+    audit delegate defects REAL:
+    maxAgeDays NaN/Infinity and invalid
+    `now`/unreadable evidence date all
+    NaN-silenced stale checks (false
+    clean); 200k served ids -> 200k
+    findings/31 MB JSON, 1 MB id echoed
+    whole as subject, duplicates one
+    finding each, non-string ids crashed
+    in resolver; stemVersion 400-digit
+    component -> Infinity, 100k parts.
+    Fix (PROVISIONAL caps): maxAgeDays
+    finite-guard mirror removalWarnDays
+    (non-finite -> default 14, negative
+    -> 0), invalid now AuditError by
+    name, unreadable evidence date named
+    stale-evidence, collectLiveEvidence
+    requires real YYYY-MM-DD, served
+    list cap 8192 refusal by name (8192
+    not 4096: checkpoint test pins 5001
+    processed), dedupe, non-string named
+    refusal, served-id echo truncated at
+    512 in subject/detail, stemVersion
+    >8 parts/>15-digit component -> null,
+    CLI audit refusal exits usage 2 not
+    stack crash. Proof: +9 tests scoped
+    audit 22/0, neighbours checkpoint+
+    removal-watcher+render-bounds+matrix+
+    selector 133/0 total across 6 files;
+    negative control import-error on old
+    code (new exports), pre-fix probe is
+    defect proof. Logic-only, no
+    screenshots. Residual: full sharded
+    verification owed next run at new
+    HEAD; next W1-m delegate beyond audit
+    (harness arms/selector delegates);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

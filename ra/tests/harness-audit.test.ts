@@ -11,6 +11,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AUDIT_SERVED_MAX,
+  AuditError,
   auditHarness,
   collectLiveEvidence,
   stemVersion,
@@ -179,5 +181,86 @@ describe("ra harness audit CLI", () => {
   test("bad max-age-days is a usage error (exit 2)", () => {
     const r = spawnSync("bun", [CLI, "harness", "audit", "--max-age-days", "soon"], { encoding: "utf8" });
     expect(r.status).toBe(2);
+  });
+});
+
+describe("auditHarness entry bounds (W1-m 2026-12-25)", () => {
+  const profiles = [fixtureProfile("acme-2.0")];
+  const stale = evidence([["acme-2.0", "2026-11-20"]]);
+
+  test("NaN/Infinity/negative maxAgeDays never read stale evidence clean", () => {
+    for (const v of [NaN, Infinity, -Infinity]) {
+      const r = auditHarness({ profiles, evidence: stale, now: NOW, maxAgeDays: v });
+      expect(r.maxAgeDays).toBe(14);
+      expect(r.findings.map((f) => f.kind)).toEqual(["stale-evidence"]);
+    }
+    const neg = auditHarness({ profiles, evidence: stale, now: NOW, maxAgeDays: -5 });
+    expect(neg.maxAgeDays).toBe(0);
+    expect(neg.ok).toBe(false);
+  });
+
+  test("invalid now refuses by name instead of NaN-silence", () => {
+    expect(() => auditHarness({ profiles, evidence: stale, now: new Date(NaN) })).toThrow(AuditError);
+    expect(() => auditHarness({ profiles, evidence: stale, now: "soon" as never })).toThrow(/not a valid date/);
+  });
+
+  test("unreadable evidence date is named stale, never silently fresh", () => {
+    const ev = new Map([["acme-2.0", { profileId: "acme-2.0", latestLiveDate: "not-a-date", runs: 1 }]]);
+    const r = auditHarness({ profiles, evidence: ev, now: NOW });
+    expect(r.ok).toBe(false);
+    expect(r.findings[0]!.kind).toBe("stale-evidence");
+    expect(r.findings[0]!.detail).toContain("not a real calendar date");
+  });
+
+  test("collectLiveEvidence ignores summaries with unreadable dates", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-audit-baddate-"));
+    try {
+      writeFileSync(join(dir, "bench-a-summary.json"), JSON.stringify({ live: true, date: "2026-13-40", scores: [{ profileId: "acme-2.0" }] }));
+      writeFileSync(join(dir, "bench-b-summary.json"), JSON.stringify({ live: true, date: "2026-12-09", scores: [{ profileId: "acme-2.0" }] }));
+      const ev = collectLiveEvidence(dir);
+      expect(ev.get("acme-2.0")).toEqual({ profileId: "acme-2.0", latestLiveDate: "2026-12-09", runs: 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("served list past the cap refuses by name; duplicates count once", () => {
+    const many = Array.from({ length: AUDIT_SERVED_MAX + 1 }, (_, i) => `zeta-${i}`);
+    expect(() => auditHarness({ profiles, evidence: stale, servedIds: many, now: NOW })).toThrow(/served ids exceeds/);
+    const dup = auditHarness({ profiles, evidence: evidence([["acme-2.0", "2026-12-10"]]), servedIds: ["zeta-9", "zeta-9", "acme-2.0"], now: NOW });
+    expect(dup.servedChecked).toBe(2);
+    expect(dup.findings.filter((f) => f.kind === "unmapped-served")).toHaveLength(1);
+  });
+
+  test("non-string served id refuses by name, not a resolver crash", () => {
+    expect(() => auditHarness({ profiles, evidence: stale, servedIds: [123 as never], now: NOW })).toThrow(/not a model id string/);
+  });
+
+  test("huge served id is named truncated in findings, never echoed whole", () => {
+    const big = "x".repeat(100_000) + "-9";
+    const r = auditHarness({ profiles, evidence: evidence([["acme-2.0", "2026-12-10"]]), servedIds: [big, "acme-2.0"], now: NOW });
+    const f = r.findings.find((x) => x.kind === "unmapped-served")!;
+    expect(f.subject.length).toBeLessThan(600);
+    expect(f.subject).toContain("truncated");
+    expect(JSON.stringify(r).length).toBeLessThan(10_000);
+  });
+
+  test("stemVersion refuses Infinity/over-part versions", () => {
+    expect(stemVersion("acme-" + "9".repeat(400))).toBeNull();
+    expect(stemVersion("acme-1" + ".1".repeat(100))).toBeNull();
+    expect(stemVersion("acme-2.0")).toEqual({ stem: "acme-", version: [2, 0] });
+  });
+
+  test("CLI: served file past the cap is a usage error naming the cap", () => {
+    const root = mkdtempSync(join(tmpdir(), "ra-audit-cap-"));
+    try {
+      const served = join(root, "served.json");
+      writeFileSync(served, JSON.stringify(Array.from({ length: AUDIT_SERVED_MAX + 1 }, (_, i) => `zeta-${i}`)));
+      const r = spawnSync("bun", [CLI, "harness", "audit", "--cwd", root, "--served-file", served], { encoding: "utf8" });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("served ids exceeds");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

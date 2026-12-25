@@ -93,6 +93,21 @@ describe("probeLiveness", () => {
     expect(resolveLivenessTimeoutMs(250.9, 1500)).toBe(250);
   });
 
+  test("junk opts never throw: null/non-object/non-function fetch degrade", async () => {
+    const down = { up: false, status: null, ok: false };
+    // Port 9 (discard) on loopback: connection refused, no real service.
+    expect(await probeLiveness("http://127.0.0.1:9/", null as never)).toEqual(down);
+    expect(await probeLiveness("http://127.0.0.1:9/", "junk" as never)).toEqual(down);
+    expect(await probeLiveness("http://127.0.0.1:9/", { timeoutMs: 100, fetchImpl: "nope" as never })).toEqual(down);
+  });
+
+  test("junk fallback sanitises: NaN/negative/huge cannot defeat clamp", () => {
+    expect(resolveLivenessTimeoutMs(undefined, Number.NaN)).toBe(1500);
+    expect(resolveLivenessTimeoutMs(undefined, -5)).toBe(1500);
+    expect(resolveLivenessTimeoutMs(undefined, 10 ** 12)).toBe(LIVENESS_TIMEOUT_CEILING_MS);
+    expect(resolveLivenessTimeoutMs(undefined, 250.9)).toBe(250);
+  });
+
   test("callers wired: legion defaultProbe + cli health use the shared probe", () => {
     const legion = readFileSync(join(import.meta.dir, "../src/legion/run-cli.ts"), "utf8");
     expect(legion).toContain('probeLiveness(url, { timeoutMs: 1500 })');

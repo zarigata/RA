@@ -8242,6 +8242,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     beyond diff.ts;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m liveness-probe junk-opts
+    bounds (2026-12-25 loop 0016Z):**
+    probe claimed never-throws but
+    null opts raw-threw TypeError
+    (proven live at 12c2a0e) and
+    junk fallback (NaN/-5/1e12)
+    passed through the timeout
+    clamp unsanitised. Fix:
+    non-object opts degrade to
+    defaults, non-function
+    fetchImpl falls back to real
+    fetch, fallback sanitises to
+    the clamp band (default
+    1500ms). Proof: +2 tests in
+    ra/tests/liveness-probe.test.ts
+    (already offline-registered),
+    negative control pre-fix
+    9 pass/2 fail, scoped+
+    neighbours 30/0 (3 files),
+    brand-inventory 12/0.
+    Logic-only, no screenshots.
+    Residual: full sharded
+    verification owed next run;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

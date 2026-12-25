@@ -19,7 +19,12 @@ export type LivenessFetch = (url: string, init: RequestInit) => Promise<Response
 export const LIVENESS_TIMEOUT_CEILING_MS = 60_000;
 
 export function resolveLivenessTimeoutMs(value: number | undefined, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback;
+  // Junk fallback (NaN/negative/huge) must not defeat the clamp either:
+  // it sanitises to the same band, defaulting to 1500ms.
+  const safeFallback = typeof fallback === "number" && Number.isFinite(fallback) && fallback > 0
+    ? Math.min(Math.floor(fallback), LIVENESS_TIMEOUT_CEILING_MS)
+    : 1_500;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return safeFallback;
   return Math.min(Math.floor(value), LIVENESS_TIMEOUT_CEILING_MS);
 }
 
@@ -38,8 +43,12 @@ export async function probeLiveness(
   url: string,
   opts: { timeoutMs: number; fetchImpl?: LivenessFetch },
 ): Promise<LivenessResult> {
-  const timeoutMs = resolveLivenessTimeoutMs(opts.timeoutMs, 1_500);
-  const fetchImpl = opts.fetchImpl ?? ((u: string, init: RequestInit) => fetch(u, init));
+  // Never throws includes junk opts: null/non-object degrades to defaults.
+  const safeOpts = opts && typeof opts === "object" ? opts : ({} as typeof opts);
+  const timeoutMs = resolveLivenessTimeoutMs(safeOpts.timeoutMs, 1_500);
+  const fetchImpl = typeof safeOpts.fetchImpl === "function"
+    ? safeOpts.fetchImpl
+    : ((u: string, init: RequestInit) => fetch(u, init));
   const ctrl = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {

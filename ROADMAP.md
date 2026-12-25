@@ -9282,6 +9282,51 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     runtime-features.ts entry
     delegates); CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m delegate beyond
+    defaults: identity.ts entry
+    bounds DONE 2026-12-25 (loop
+    1546Z):** hostile probe found a
+    prototype leak — a served id
+    "constructor"/"toString"/
+    "__proto__" with ANY identity
+    config (even empty assume map)
+    returned the inherited member
+    as the assumed model (now own-
+    key lookup only; explicit user
+    mapping for such ids still
+    wins); gateway owned_by/
+    provider text flowed unbounded
+    with terminal escapes into the
+    suspicion label (now cleaned/
+    capped 128); NaN/Infinity/
+    negative/string context windows
+    manufactured strong suspicion,
+    1e308 rendered a 611-char label
+    (now junk context ignored, cap
+    100M); non-string/huge/control-
+    char assume values and array/
+    string assume maps resolved
+    junk; hostile shapes threw raw
+    (now null/undefined). Valid
+    paths byte-unchanged (label
+    pinned verbatim). Proof: +11
+    tests harness-identity-bounds
+    11/0, scoped identity 21/0,
+    neighbours probe/wiring/
+    defaults 66/0 temp-HOME;
+    negative control pre-fix 8/11
+    fail. Logic-only, no
+    screenshots. Brand inventory
+    regen --write. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-1546.
+    Residual: next W1-m delegate
+    beyond identity (runtime-
+    features.ts entry delegate);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-
+    tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

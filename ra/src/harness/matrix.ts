@@ -706,7 +706,7 @@ export const HARNESS_PROFILES: HarnessProfile[] = [
     contextWindow: 1_000_000,
     contextBudget: 320_000,
     roles: { planner: 4, builder: 4, critic: 4, scout: 3 },
-    notes: "OpenRouter #29 (0.60%, rising). Newest GLM; inherits 5.3 shape until live evals differentiate. Evidence refresh 2026-12-10 (meta-watch): Loop Transformer flagship; included in GLM Coding Plan [maker/plan tier] — plan inclusion is distribution, not a benchmark score; no tuned claim until live evals.",
+    notes: "OpenRouter #29 (0.60%, rising). Newest GLM; inherits 5.3 shape until live evals differentiate. Evidence refresh 2026-12-10 (meta-watch): Loop Transformer flagship; included in GLM Coding Plan [maker/plan tier] — plan inclusion is distribution, not a benchmark score; no tuned claim until live evals. Weights refresh 2026-12-25 (meta-watch, queued 2026-12-24): open weights public Dec 23 (754B Loop Transformer, ~780 GB MXFP8 safetensors, 1M ctx [secondary, HF repo read by sources]); custom licence with $1B MaaS security-review gate — read licence before serving. Datacentre-class: never a local lane, no Ollama pick (llama.cpp b13688 text support does not change that). Smoke-passed only — not tuned.",
   }),
   profile("qwen3.8-flash", "Qwen3.8 Flash (hosted)", "qwen", "mid-cloud", ["qwen3.8-flash"], {
     costTier: "low",
@@ -1220,6 +1220,20 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
     notes: "Matrix-refresh 2026-12-24 (daily meta-watch, queued 2026-12-23): public Dec 18, adapted from Gemini 4 Hydrogen, $1.50/$7.50 per Mtok, 1M ctx (1,048,576 shared input/thinking/output) [vendor via secondary, not run]. Positioned for coding/subagents/high-volume work — Neon planner, Helium executor [vendor positioning]; AA Index v5.1 55 at xhigh and SWE-sweep 18.9% with Antigravity parallel subagents are harness-paired/vendor-via-secondary, never bare-model scores. Hydrogen evidence does NOT transfer to this checkpoint. Migration drops temperature/top_p/top_k/cached_content [vendor via secondary] — declare tools natively. Dated alias only: bare 'gemini'/'helium' claim no checkpoint. Smoke-passed only — not tuned until live evals land.",
+  }),
+  // ---- Matrix-refresh candidate 2026-12-25 (daily meta-watch,
+  // queued 2026-12-24). Kimi K3.2 Flash Dec 22, 1M ctx, announced
+  // $0.30/$1.20 [vendor via secondary]; API docs Dec 23 confirm
+  // pricing, self-serve keys not yet live. Dated id MUST win over
+  // kimi-k3.1-pro's "kimi-k3" substring alias (pre-fix probe:
+  // kimi-k3.2-flash resolved to kimi-k3.1-pro). Smoke-passed
+  // only — not tuned; K3.1 Pro evidence must never describe Flash.
+  profile("kimi-k3.2-flash", "Kimi K3.2 Flash", "moonshot-kimi", "mid-cloud", ["kimi-k3.2-flash"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "Matrix-refresh 2026-12-25 (daily meta-watch, queued 2026-12-24): released Dec 22 in Kimi apps/Kimi Code, 1M ctx, native image/video input, low/high/max thinking effort [vendor via secondary, not run]. Announced $0.30/$1.20 per Mtok ($0.006 cached input); API docs Dec 23 confirm flat pricing across the 1M window but self-serve API access not yet live (contact sales) and open weights pending [secondary]. AA Index v5.1 43 (Max) and vendor Code Arena/SWE-sweep numbers are secondary/vendor, never bare-model proof. Vendor limitations [vendor via secondary]: over-explains, overthinks at Max effort (low/high recommended daily), may explore files/directories outside task scope in local environments — keep directory boundaries and approvals on. Positioned as cheap parallel executor under K3.1 Pro [vendor positioning]; K3.1 Pro evidence does NOT transfer to this checkpoint. Dated alias only: bare 'kimi'/'kimi-k3' claim no Flash checkpoint, and this profile never claims kimi-k3.1-pro. Smoke-passed only — not tuned until live evals land.",
   }),
 ];
 

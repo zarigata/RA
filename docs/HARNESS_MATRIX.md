@@ -7,6 +7,20 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-25, daily meta-watch)
+
+130 profiles. +`kimi-k3.2-flash` (Dec 22, 1M ctx, announced
+$0.30/$1.20 [vendor via secondary, not run]; API docs Dec 23
+confirm pricing, self-serve keys not yet live, weights
+pending; vendor limitations in notes — over-explains, Max
+overthinking, out-of-scope file exploration; dated alias
+only, never claims `kimi-k3.1-pro` via the `kimi-k3`
+substring alias — pre-fix probe resolved Flash to Pro).
+`glm-5.4` notes refreshed: open weights Dec 23, ~780 GB
+datacentre-class, $1B MaaS licence gate — never a local
+lane. Smoke-passed only — not tuned. Smoke gate:
+**6258/6258 across 130 profiles**.
+
 ## Coverage (2026-12-24, daily meta-watch)
 
 129 profiles. +`gemini-helium` (public Dec 18, adapted from

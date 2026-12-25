@@ -9020,20 +9020,46 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     entry delegates remain);
     CONFIG_FILE_MAX_BYTES
     director-gated.
-  - [ ] **Matrix-refresh 2026-12-24 (meta-watch):**
-    dated `kimi-k3.2-flash` profile (Dec 22, 1M
-    ctx, announced $0.30/$1.20 [vendor via
-    secondary], API/weights pending), smoke-passed
-    only; pin it never claims `kimi-k3.1-pro` via
-    the `kimi-k3` alias; vendor limitation list
-    (over-explains, Max overthinking, out-of-scope
-    file exploration) in notes. `glm-5.4` notes
-    refresh: open weights Dec 23, ~780 GB
+  - [x] **Matrix-refresh 2026-12-24 (meta-watch)
+    DONE 2026-12-25 (daily crew):** dated
+    `kimi-k3.2-flash` profile (Dec 22, 1M ctx,
+    announced $0.30/$1.20 [vendor via secondary];
+    API docs Dec 23 confirm pricing, self-serve
+    keys not yet live, weights pending),
+    smoke-passed only, never tuned; alias-collision
+    pin green (negative control pre-fix:
+    kimi-k3.2-flash resolved to kimi-k3.1-pro via
+    the `kimi-k3` substring alias); vendor
+    limitation list in notes. `glm-5.4` notes
+    refreshed: open weights Dec 23, ~780 GB
     datacentre-class, $1B MaaS licence gate —
-    never a local lane. Watch: 5.6 rows (started
-    Dec 24), GPT-6.3 replication, Omega
-    harness-lift replication, Kimi Flash API/
-    weights dates, cross-project messaging GA.
+    never a local lane. 130 profiles, smoke
+    6258/6258. Meta-watch Dec 25 entry banked
+    (Christmas quiet; Ollama 0.40.26 CORRECTED,
+    vLLM 0.36, Dify per-agent MCP scoping).
+    Verification at 809e902 CLOSED effective:
+    shards 2161/1 + 2208/3 + 1987/0, anubis
+    545/5skip/0; solo reruns timeout file 5/0
+    temp-HOME, pack-inventory 10/0 real-HOME
+    (temp-HOME artifact), brand-inventory defect
+    REAL (symlink-following scan count flipped
+    4521/4522 with fixture target state) — fixed
+    same run: scanner never follows symlinks,
+    +1 regression test, regen deterministic.
+    NOT single-run clean. Residual: full sharded
+    verification OWED at new HEAD next run.
+  - [ ] **Skill supply-chain audit (meta-watch
+    2026-12-25):** top skills.sh skill reportedly
+    delivered a credential stealer Dec 25
+    [secondary, single source]. Verify skill
+    install/import paths pin provenance (source,
+    hash, named approval), never execute
+    unreviewed skill code; hostile probe first.
+    PROVISIONAL priority above W1-m delegates
+    until probe verdict. Watch: 5.6 rows, GPT-6.3
+    replication, Omega harness-lift replication,
+    Kimi Flash API/weights dates, cross-project
+    messaging GA.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).
 - [ ] W5 V1.0 GATE (IN PROGRESS 2026-12-11: fresh-clone proof 1635/0, CHANGELOG.md written; NVIDIA wave complete 8/8 with 0/5 tuned earned — iteration-2 repairs landed 2026-12-11 (TOOL:/bold-verb dialects, completion-repair bound, kimi retry raise, minimax search-replace pacing, laguna token discipline, nemotron aggressive repair; ra 1653/0, anubis 394/5skip/0, smoke 5672/5672); remaining = captain re-gates per benchmarks/ITERATION2_FIRE_LIST.md (≥4 tuned families) + hybrid 900s, then version 1.0.0): release criteria — all suites green; audit blockers zero; live tuned cells for ≥4 families; hybrid 900s re-fire evidence; docs complete; install path clean (`ra` runs from fresh clone); CHANGELOG. Version 1.0.0 only when the gate passes. Repairs landed ≠ tuned earned.

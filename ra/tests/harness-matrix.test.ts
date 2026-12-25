@@ -29,9 +29,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 129 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(129);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(129);
+  test("top-100 + P6.4 coverage fill: exactly 130 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(130);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(130);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -190,6 +190,41 @@ describe("harness resolution", () => {
     expect(helium.notes).toContain("never bare-model scores");
     expect(helium.notes).toContain("temperature/top_p/top_k/cached_content");
     expect(helium.notes).toContain("Smoke-passed only");
+  });
+
+  test("matrix-refresh 2026-12-25: kimi-k3.2-flash dated profile, never claims kimi-k3.1-pro; glm-5.4 weights notes", () => {
+    const flash = resolveHarness("kimi-k3.2-flash");
+    expect(flash.id).toBe("kimi-k3.2-flash");
+    expect(flash.family).toBe("moonshot-kimi");
+    expect(flash.tier).toBe("mid-cloud");
+    expect(flash.evalStatus).toBe("smoke-passed"); // smoke only, never "tuned"
+    expect(flash.contextWindow).toBe(1_000_000);
+    expect(resolveHarness("moonshot/kimi-k3.2-flash").id).toBe("kimi-k3.2-flash");
+    expect(resolveHarnessDetailed("kimi-k3.2-flash").source).toBe("exact");
+    expect(unknownModelWarning("kimi-k3.2-flash")).toBeNull();
+    // Alias-collision pin (negative control pre-fix: kimi-k3.2-flash
+    // resolved to kimi-k3.1-pro via its "kimi-k3" substring alias).
+    expect(flash.id).not.toBe("kimi-k3.1-pro");
+    // Pro/base keep their lanes; bare names claim no Flash checkpoint.
+    expect(resolveHarness("kimi-k3.1-pro").id).toBe("kimi-k3.1-pro");
+    for (const bare of ["kimi", "kimi-k3", "kimi-flash"]) {
+      expect(resolveHarnessDetailed(bare).profile.id).not.toBe("kimi-k3.2-flash");
+    }
+    // Honest labels + vendor limitation list.
+    expect(flash.notes).toContain("$0.30/$1.20");
+    expect(flash.notes).toContain("[vendor via secondary, not run]");
+    expect(flash.notes).toContain("self-serve API access not yet live");
+    expect(flash.notes).toContain("over-explains");
+    expect(flash.notes).toContain("outside task scope");
+    expect(flash.notes).toContain("does NOT transfer");
+    expect(flash.notes).toContain("Smoke-passed only");
+    // glm-5.4 weights refresh: open but datacentre-class, never local.
+    const glm = resolveHarness("glm-5.4");
+    expect(glm.notes).toContain("open weights public Dec 23");
+    expect(glm.notes).toContain("780 GB");
+    expect(glm.notes).toContain("$1B MaaS");
+    expect(glm.notes).toContain("never a local lane");
+    expect(glm.tier).not.toContain("local");
   });
 
   test("matrix-refresh 2026-12-07: mai-code/jev-router/nemotron-cascade + minimax-m4 evidence", () => {
@@ -446,9 +481,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 129 profiles pass the offline gate", () => {
+  test("all 130 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(129);
+    expect(report.totals.profiles).toBe(130);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -465,12 +500,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 129 profiles; --json is parseable", () => {
+  test("list prints 130 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("129 profiles");
+    expect(text.stdout).toContain("130 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(129);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(130);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

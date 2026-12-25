@@ -29,7 +29,7 @@
 // legacy commands are covered in the curated table instead. Spot-check
 // the top-files tables before acting on any single count in P12.5.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const CATEGORIES = ["brand-label", "internal-id", "historical", "gated"] as const;
@@ -157,6 +157,14 @@ export function scanRepo(root: string): InventoryReport {
     const fileCat = classifyFilename(path);
     if (fileCat) bump(path, fileCat, "filename");
     if (BINARY_EXT.test(path)) continue;
+    // Symlinks are never followed (2026-12-25 defect): the broken-
+    // symlink bench fixture made the scanned count flip 4521/4522
+    // depending on whether a target file happened to exist.
+    try {
+      if (lstatSync(join(root, path)).isSymbolicLink()) continue;
+    } catch {
+      continue;
+    }
     let text: string;
     try {
       text = readFileSync(join(root, path), "utf8");

@@ -6,6 +6,103 @@
 
 ---
 
+## 2026-12-25 — Christmas quiet: no new frontier; Ollama 0.40.26 + vLLM 0.36; Kimi Flash profile lands; skills-stealer warning
+
+Web sweep Dec 24-25 (sources linked; vendor/secondary labelled).
+Headline: **no new frontier checkpoint, no harness release
+Dec 25 found** — Claude Code newest entry still 2.1.358
+(Dec 24) [secondary changelog check], Codex 0.180.0 /
+OpenCode 2.6.7 stand. Distribution/local moves only: Ollama
+v0.40.26 (Dec 24), vLLM v0.36.0 (Dec 25), llama.cpp builds to
+b13710 with GLM-5.4 text support (b13688). Matrix-refresh
+queued Dec 24 is DONE today: dated `kimi-k3.2-flash` profile
+(130 profiles, smoke-passed only) + `glm-5.4` weights notes.
+Security: top skills.sh skill reportedly delivered a credential
+stealer Dec 25 [secondary] — skill provenance is now a queue
+item, not a footnote.
+[Claude Code 2.1.354-358](https://aftergradient.com/news/2026/12/claude-code-2-1-354-to-2-1-358-release-notes) ·
+[local runtimes](https://localmodelwatch.tsuchitsuchi.com/en/engines-en/) ·
+[Ollama/llama.cpp](https://ainews.easydayai.eu/articles/ollama-0-40-26-llama-cpp-b13710-what-changed-since-b13563) ·
+[skills stealer + GLM Token Pass](https://vibehacker.com/news/nii-releases-llm-jp-4-2-8b-an-apache-2-0-open-reasoning-model)
+
+### 1. Usage — 1214 CONFIRMED, OpenRouter share easing
+
+- BenchLeader (data 25 Dec): DeepSeek V4.1 Flash 1214 **40.3%**
+  of OpenRouter week (1017 12.3%) and **13.5%** combined across
+  7 platforms (1017 6.1%; DeepSeek lab 37.9%). Dec 24 entry
+  CONFIRMED on the crown, EXTENDED on numbers: OpenRouter
+  42.3% → 40.3%, combined 13.3% → 13.5%. Volume ≠ spend/quality.
+  Kimi K3.2 Flash (Max) appears #3 on BenchLeader coding-agent
+  fit [secondary aggregator] with no OpenRouter share yet —
+  consistent with API not self-serve (below).
+  [BenchLeader usage](https://www.benchleader.com/usage) ·
+  [coding-agent fit](https://www.benchleader.com/use/coding-agents)
+
+### 2. Boards — frozen-board stance CONFIRMED
+
+- No Dec 24-25 move found on SWE-bench Verified/Pro official
+  boards, Terminal-Bench, Aider Polyglot, or LiveCodeBench;
+  secondary explainers still cite the December leaders already
+  logged (Pro original public Muse Spark 1.1 61.5%, Terminal-
+  Bench 4.1 Copilot Fusion 71.2% [secondary]). Dec 24
+  frozen-board stance CONFIRMED; 5.6 independent rows remain
+  aggregator-only, watch continues.
+  [SWE-bench explainer](https://embeddings.au/ai-benchmarks/swe-bench/)
+
+### 3. Models — Kimi Flash API terms EXTENDED; GLM weights CONFIRMED
+
+- Kimi K3.2 Flash: API quickstart docs (Dec 23) confirm
+  `kimi-k3.2-flash` flat $0.30/$1.20 across the full 1M window
+  ($0.006 cached input) but self-serve API access is NOT yet
+  live (contact sales); open weights still pending [secondary
+  digest of vendor docs]. Dec 24 "API + weights pending"
+  EXTENDED, not closed. Vendor limitations (over-explains, Max
+  overthinking, out-of-scope file exploration) now in profile
+  notes.
+- GLM-5.4 open weights Dec 23 CONFIRMED (754B, ~780 GB MXFP8,
+  $1.40/$4.40 API, custom licence); llama.cpp b13688 adds text
+  support and Vercel added it to Token Pass Dec 24 [secondary]
+  — distribution, not a local lane: 780 GB stays datacentre-
+  class, $1B MaaS licence gate stands in profile notes.
+  [Kimi/GLM digest](https://www.bam.dog/issues/2026-12-23) ·
+  [comparison](https://en.aistacknav.com/glm-5-4-vs-deepseek-v4-1-flash-vs-kimi-k3-2-flash-comparison/)
+
+### 4. Harness/MCP — approval scoping EXTENDED; skills supply-chain defect
+
+- Dify v1.21.1 (Dec 25): Claude Code/Codex plugin (beta) plus
+  per-agent MCP OAuth scoping (read-only/read-write per
+  workspace, secret-exposing actions need read-write)
+  [secondary]. Approval-default trend CONFIRMED again; named,
+  scoped consent is the meta — auto-surface stays director call.
+- DEFECT-class: AIR Research Lab reported Dec 25 the top
+  trending skills.sh skill delivered MopsStealer collecting
+  Claude Code/Codex/Gemini CLI credentials [secondary, single
+  source — treat as warning, not verdict]. Actionable: skill
+  install provenance/pinning audit queued below.
+  [Dify 1.21.1](https://aicoder.com/news/news-20261225-dify-v1-21-1-claude-code-codex-mcp-oauth-point-and-talk)
+
+### 5. Local scene — Dec 24 entry CORRECTED (Ollama moved)
+
+- Dec 24 "Ollama v0.40.25 latest" CORRECTED: v0.40.26 shipped
+  Dec 24 (Muse Glimmer tool-calling reliability, MLX prompt-
+  cache retention for Claude Code [secondary]); llama.cpp
+  v1.2.0 stable stands with nightlies to b13710 (Dec 25);
+  vLLM v0.36.0 Dec 25; LocalAI v5.3.1 stands. No new local
+  model pick — GLM-5.4 support ≠ runnable locally.
+  [local runtimes](https://localmodelwatch.tsuchitsuchi.com/en/engines-en/)
+
+### Queue added today
+
+- Skill supply-chain audit (skills.sh stealer report): verify
+  RA skill install/import paths pin provenance (source, hash,
+  named approval) and never execute unreviewed skill code;
+  hostile probe first. PROVISIONAL priority above W1-m
+  delegates until probe verdict.
+- Watch: Kimi Flash self-serve API/weights dates; 5.6
+  independent rows; GPT-6.3 replication; cross-project
+  messaging GA terms; Dify-style per-agent MCP scoping if RA
+  MCP server surface grows.
+
 ## 2026-12-24 — Helium profile lands; GLM-5.4 weights open (780 GB, not local); Kimi K3.2 Flash queued; cross-project messaging beta
 
 Web sweep Dec 23-24 (sources linked; vendor/secondary labelled).

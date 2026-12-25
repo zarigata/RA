@@ -461,7 +461,7 @@ describe("proposal build / apply / revert", () => {
       const mod = (await import(tempPath)) as typeof import("../src/harness/matrix.ts");
       const reloaded = mod.listHarnessProfiles().find((p) => p.id === target.id)!;
       expect(profileHash(reloaded)).toBe(profileHash(target));
-      expect(mod.listHarnessProfiles()).toHaveLength(129) // 128 + gemini-helium 2026-12-24;
+      expect(mod.listHarnessProfiles()).toHaveLength(130) // 129 + kimi-k3.2-flash 2026-12-25;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

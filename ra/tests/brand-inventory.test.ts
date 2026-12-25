@@ -6,7 +6,9 @@
 // are flagged historical, prove no mass-replace / visible-label change
 // happened in this slice, and pin the checked-in doc to a fresh scan.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CATEGORIES,
@@ -143,6 +145,25 @@ describe("checked-in inventory doc", () => {
       "no** search-replace",
     ]) {
       expect(doc).toContain(needle);
+    }
+  });
+});
+
+describe("symlink determinism (2026-12-25 defect)", () => {
+  test("scan never follows symlinks: broken or repaired fixture links scan identically", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-brand-symlink-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: dir });
+      writeFileSync(join(dir, "real.txt"), "RA real file\n");
+      symlinkSync("missing.txt", join(dir, "broken.link"));
+      symlinkSync("real.txt", join(dir, "good.link"));
+      execFileSync("git", ["add", "-A"], { cwd: dir });
+      const r = scanRepo(dir);
+      // Only real.txt is scanned; both links skipped whether their
+      // target exists or not (pre-fix count flipped with target state).
+      expect(r.filesScanned).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

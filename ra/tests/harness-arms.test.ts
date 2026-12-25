@@ -453,3 +453,70 @@ describe("arm legs in the recorded bench lane (P10.4)", () => {
     expect(rows.every((r) => r.profileId === "minimal" && r.pass)).toBe(true);
   }, 60_000);
 });
+
+describe("W1-m arms entry bounds", () => {
+  test("junk id degrades to generic honestly labelled, never undefined/mislabelled", () => {
+    for (const bad of ["evil", null, undefined, 42, {}, [], "x".repeat(100_000)]) {
+      expect(armProfile(bad as never).id).toBe("generic");
+      const arm = harnessArm(bad as never);
+      expect(arm.id).toBe("generic");
+      expect(arm.profile.id).toBe("generic");
+      expect(validateArm(arm)).toEqual([]);
+    }
+    expect(armRunConfig("evil" as never).armId).toBe("generic");
+  });
+
+  test("junk opts / impossible maxSteps degrade to bounded default, valid kept", () => {
+    for (const bad of [null, "x", 42, []]) {
+      expect(harnessArm("bare", bad as never).maxSteps).toBe(ARM_MAX_STEPS);
+    }
+    for (const bad of [NaN, Infinity, -Infinity, -5, 0, 257, 1e15, 2.5, "24", {}, [], null]) {
+      expect(harnessArm("bare", { maxSteps: bad as never }).maxSteps).toBe(ARM_MAX_STEPS);
+    }
+    expect(harnessArm("bare", { maxSteps: 1 }).maxSteps).toBe(1);
+    expect(harnessArm("bare", { maxSteps: 256 }).maxSteps).toBe(256);
+  });
+
+  test("validateArm returns named errors on hostile shapes, never throws/echoes unbounded", () => {
+    for (const bad of [null, undefined, "x", 42, [], {}]) {
+      const errs = validateArm(bad as never);
+      expect(errs.length).toBeGreaterThan(0);
+      expect(errs.join(" ").length).toBeLessThan(2_000);
+    }
+    const minimal = harnessArm("minimal");
+    expect(validateArm({ ...minimal, tools: null as never }).join(" ")).toContain("tools must be an array");
+    expect(validateArm({ ...minimal, tools: "read" as never }).join(" ")).toContain("tools must be an array");
+    const giant = validateArm({ ...minimal, tools: Array(5_000).fill("x".repeat(1_000)) });
+    expect(giant.join(" ")).toContain("exceeds the 100-item cap");
+    expect(giant.join(" ").length).toBeLessThan(2_000);
+    const bare = harnessArm("bare");
+    const circ: Record<string, unknown> = {}; circ.self = circ;
+    expect(validateArm({ ...bare, profile: { ...bare.profile, pressure: circ } } as never).join(" "))
+      .toContain("same budget");
+    expect(validateArm({ ...minimal, profile: { ...minimal.profile, retry: null } } as never).length)
+      .toBeGreaterThan(0);
+    const giantId = validateArm({ ...bare, profile: { ...bare.profile, id: "y".repeat(100_000) } });
+    expect(giantId.join(" ").length).toBeLessThan(2_000);
+    expect(giantId.join(" ")).toContain("truncated: 100000 chars");
+  });
+
+  test("validateArm catches flag/tool/instruction drift on every arm", () => {
+    const generic = harnessArm("generic");
+    expect(validateArm({ ...generic, tools: ["webfetch"] }).join(" ")).toContain("generic tools");
+    expect(validateArm({ ...generic, delegation: true } as never).join(" ")).toContain("must not delegate");
+    expect(validateArm({ ...generic, moa: true } as never).join(" ")).toContain("must not run MoA");
+    expect(validateArm({ ...generic, critique: true } as never).join(" ")).toContain("must not critique");
+    expect(validateArm({ ...generic, singleModel: false } as never).join(" ")).toContain("single model");
+    expect(validateArm({ ...generic, verifier: "self" } as never).join(" ")).toContain("deterministic-independent");
+    const bare = harnessArm("bare");
+    expect(validateArm({ ...bare, systemInstruction: "other" }).join(" ")).toContain("drifted");
+    expect(validateArm({ ...bare, id: "evil" } as never).join(" ")).toContain("unknown arm id");
+  });
+
+  test("registries frozen: pushed poison never widens an arm", () => {
+    expect(Object.isFrozen(ARM_IDS)).toBe(true);
+    expect(Object.isFrozen(MINIMAL_TOOL_CATEGORIES)).toBe(true);
+    const { DELEGATION_VERBS } = require("../src/harness/arms.ts") as typeof import("../src/harness/arms.ts");
+    expect(Object.isFrozen(DELEGATION_VERBS)).toBe(true);
+  });
+});

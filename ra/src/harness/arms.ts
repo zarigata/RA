@@ -23,7 +23,28 @@
 import { genericProfile, validateProfile, type HarnessProfile } from "./matrix.ts";
 
 export type ArmId = "generic" | "bare" | "minimal";
-export const ARM_IDS: readonly ArmId[] = ["generic", "bare", "minimal"];
+// W1-m arms entry bounds (PROVISIONAL, 2026-12-25): registries
+// frozen (pushed poison must never widen an arm), id echo 512 /
+// tools scan 100 mirror prior W1-m slices. Junk id degrades to the
+// generic control honestly labelled (selector generic-default law),
+// junk opts/maxSteps degrade to the bounded default, validateArm
+// returns named errors instead of throwing/echoing unbounded.
+export const ARM_ID_MAX_CHARS = 512;
+export const ARM_TOOLS_MAX = 100;
+export const ARM_IDS: readonly ArmId[] = Object.freeze(["generic", "bare", "minimal"] as const);
+function boundArmId(v: unknown): string {
+  const t = typeof v === "string" ? v : String(v ?? "");
+  return t.length <= ARM_ID_MAX_CHARS ? t
+    : `${t.slice(0, ARM_ID_MAX_CHARS)}… [truncated: ${t.length} chars exceeds the ${ARM_ID_MAX_CHARS}-char cap]`;
+}
+function safeArmJson(v: unknown): string {
+  const seen = new WeakSet<object>();
+  return JSON.stringify(v, (_k, x) => {
+    if (typeof x === "string" && x.length > 4096) return `${x.slice(0, 4096)}…[${x.length} chars]`;
+    if (x && typeof x === "object") { if (seen.has(x)) return "[circular]"; seen.add(x); }
+    return x;
+  }) ?? "undefined";
+}
 
 export function isArmId(v: unknown): v is ArmId {
   return v === "generic" || v === "bare" || v === "minimal";
@@ -66,17 +87,17 @@ export const MINIMAL_ARM_TOOLS = Object.freeze(["read", "grep", "edit", "bash", 
 export const BASH_ONLY_ARM_TOOLS = Object.freeze(["bash", "done"] as const);
 
 /** Doc category per minimal verb (HARNESS-REGRESSION-P0 item 4). */
-export const MINIMAL_TOOL_CATEGORIES: Readonly<Record<string, string>> = {
+export const MINIMAL_TOOL_CATEGORIES: Readonly<Record<string, string>> = Object.freeze({
   read: "read",
   grep: "search",
   edit: "edit",
   bash: "execute",
   test: "test",
   done: "completion",
-};
+});
 
 /** Verbs that would break an arm's no-recursion contract. */
-export const DELEGATION_VERBS = ["task", "mcp"] as const;
+export const DELEGATION_VERBS = Object.freeze(["task", "mcp"] as const);
 
 /**
  * The one system instruction for the bare and minimal arms. A single
@@ -145,9 +166,11 @@ export function minimalProfile(): HarnessProfile {
 /** Synthetic profile for an arm id (generic = the P4.10 control). */
 export function armProfile(id: ArmId): HarnessProfile {
   switch (id) {
-    case "generic": return genericProfile();
     case "bare": return bareProfile();
     case "minimal": return minimalProfile();
+    // Generic control + any junk id (never undefined, never a
+    // mislabelled bare/minimal): generic-default law.
+    default: return genericProfile();
   }
 }
 
@@ -178,13 +201,16 @@ export interface HarnessArm {
 }
 
 export function harnessArm(id: ArmId, opts: { maxSteps?: number } = {}): HarnessArm {
-  const maxSteps = opts.maxSteps ?? ARM_MAX_STEPS;
+  const safeId: ArmId = isArmId(id) ? id : "generic";
+  const o = opts && typeof opts === "object" && !Array.isArray(opts) ? opts : {};
+  const maxSteps = typeof o.maxSteps === "number" && Number.isInteger(o.maxSteps)
+    && o.maxSteps >= 1 && o.maxSteps <= 256 ? o.maxSteps : ARM_MAX_STEPS;
   return {
-    id,
-    profile: armProfile(id),
-    tools: id === "minimal" ? MINIMAL_ARM_TOOLS : GENERIC_ARM_TOOLS,
-    systemInstruction: id === "generic" ? GENERIC_SCAFFOLD_HEAD : ARM_INSTRUCTION,
-    singleInstruction: id !== "generic",
+    id: safeId,
+    profile: armProfile(safeId),
+    tools: safeId === "minimal" ? MINIMAL_ARM_TOOLS : GENERIC_ARM_TOOLS,
+    systemInstruction: safeId === "generic" ? GENERIC_SCAFFOLD_HEAD : ARM_INSTRUCTION,
+    singleInstruction: safeId !== "generic",
     maxSteps,
     singleModel: true,
     delegation: false,
@@ -201,46 +227,82 @@ export function harnessArm(id: ArmId, opts: { maxSteps?: number } = {}): Harness
  */
 export function validateArm(arm: HarnessArm): string[] {
   const errors: string[] = [];
-  errors.push(...validateProfile(arm.profile).map((e) => `profile: ${e}`));
-  if (arm.profile.id !== arm.id) errors.push(`profile id '${arm.profile.id}' does not match arm '${arm.id}'`);
-  if (!Number.isInteger(arm.maxSteps) || arm.maxSteps < 1 || arm.maxSteps > 256) {
+  if (!arm || typeof arm !== "object" || Array.isArray(arm)) {
+    return ["arm is not an object — refused, never coerced"];
+  }
+  const a: any = arm;
+  if (!isArmId(a.id)) errors.push(`unknown arm id '${boundArmId(a.id)}' (expected generic, bare or minimal)`);
+  const profileOk = a.profile && typeof a.profile === "object" && !Array.isArray(a.profile);
+  if (!profileOk) {
+    errors.push("profile is not an object — refused, never coerced");
+  } else {
+    try {
+      errors.push(...validateProfile(a.profile).map((e) => `profile: ${boundArmId(e)}`));
+    } catch {
+      errors.push("profile: invalid shape (nested profile fields refused, never coerced)");
+    }
+    if (a.profile.id !== a.id) {
+      errors.push(`profile id '${boundArmId(a.profile.id)}' does not match arm '${boundArmId(a.id)}'`);
+    }
+  }
+  if (!Number.isInteger(a.maxSteps) || a.maxSteps < 1 || a.maxSteps > 256) {
     errors.push("maxSteps must be an integer in 1..256 (bounded loop)");
   }
+  if (a.singleModel !== true) errors.push("arm must pin a single model");
+  if (a.delegation !== false) errors.push("arm must not delegate");
+  if (a.moa !== false) errors.push("arm must not run MoA");
+  if (a.critique !== false) errors.push("arm must not critique");
+  if (a.verifier !== "deterministic-independent") errors.push("arm verifier must be deterministic-independent");
+  const tools: unknown[] = Array.isArray(a.tools) ? a.tools : [];
+  if (!Array.isArray(a.tools)) errors.push("tools must be an array of tool verbs");
+  if (tools.length > ARM_TOOLS_MAX) {
+    errors.push(`tools list has ${tools.length} entries, exceeds the ${ARM_TOOLS_MAX}-item cap`);
+  }
+  const scanned = tools.slice(0, ARM_TOOLS_MAX);
   for (const verb of DELEGATION_VERBS) {
-    if (arm.tools.includes(verb)) errors.push(`delegation verb '${verb}' is not allowed in any arm`);
+    if (scanned.includes(verb)) errors.push(`delegation verb '${verb}' is not allowed in any arm`);
   }
-  if (arm.id === "minimal") {
+  const gotTools = scanned.map((t) => boundArmId(t)).sort().join(",");
+  if (a.id === "minimal") {
     const want = [...MINIMAL_ARM_TOOLS].sort().join(",");
-    const got = [...arm.tools].sort().join(",");
-    if (got !== want) errors.push(`minimal tools must be exactly ${want} (got ${got})`);
-    if (!arm.singleInstruction) errors.push("minimal arm must be a single system instruction");
-    if (arm.systemInstruction !== ARM_INSTRUCTION) errors.push("minimal instruction drifted from ARM_INSTRUCTION");
-    if (arm.profile.retry.selfReview !== "none") errors.push("minimal arm must not self-review (critique)");
-    if (arm.profile.retry.maxAttempts !== 1) errors.push("minimal arm must be single-attempt");
+    if (gotTools !== want) errors.push(`minimal tools must be exactly ${want} (got ${boundArmId(gotTools)})`);
+    if (!a.singleInstruction) errors.push("minimal arm must be a single system instruction");
+    if (a.systemInstruction !== ARM_INSTRUCTION) errors.push("minimal instruction drifted from ARM_INSTRUCTION");
+    if (profileOk && a.profile.retry?.selfReview !== "none") errors.push("minimal arm must not self-review (critique)");
+    if (profileOk && a.profile.retry?.maxAttempts !== 1) errors.push("minimal arm must be single-attempt");
   }
-  if (arm.id === "bare") {
+  if (a.id === "bare") {
     const g = genericProfile();
-    if ([...arm.tools].join(",") !== [...GENERIC_ARM_TOOLS].join(",")) {
+    if (scanned.join(",") !== [...GENERIC_ARM_TOOLS].join(",")) {
       errors.push("bare tools must equal the generic control's tools");
     }
-    // Same budget as generic: every behaviour number identical.
-    const budgetFields: Array<keyof HarnessProfile> = [
-      "contextWindow", "contextBudget", "temperature", "reasoning", "editFormat", "promptStyle",
-    ];
-    for (const f of budgetFields) {
-      if (JSON.stringify(arm.profile[f]) !== JSON.stringify(g[f])) {
-        errors.push(`bare ${f} must equal generic (same budget)`);
+    if (profileOk) {
+      // Same budget as generic: every behaviour number identical.
+      const budgetFields: Array<keyof HarnessProfile> = [
+        "contextWindow", "contextBudget", "temperature", "reasoning", "editFormat", "promptStyle",
+      ];
+      for (const f of budgetFields) {
+        if (safeArmJson(a.profile[f]) !== safeArmJson(g[f])) {
+          errors.push(`bare ${f} must equal generic (same budget)`);
+        }
+      }
+      for (const f of ["pressure", "toolCall", "retry", "compaction", "toolOutput"] as const) {
+        if (safeArmJson(a.profile[f]) !== safeArmJson(g[f])) {
+          errors.push(`bare ${f} must equal generic (same budget)`);
+        }
       }
     }
-    for (const f of ["pressure", "toolCall", "retry", "compaction", "toolOutput"] as const) {
-      if (JSON.stringify(arm.profile[f]) !== JSON.stringify(g[f])) {
-        errors.push(`bare ${f} must equal generic (same budget)`);
-      }
-    }
-    if (!arm.singleInstruction) errors.push("bare arm must be a single system instruction (no tool hint)");
+    if (!a.singleInstruction) errors.push("bare arm must be a single system instruction (no tool hint)");
+    if (a.systemInstruction !== ARM_INSTRUCTION) errors.push("bare instruction drifted from ARM_INSTRUCTION");
   }
-  if (arm.id === "generic" && arm.singleInstruction) {
-    errors.push("generic control carries head + tool hint, not a single instruction");
+  if (a.id === "generic") {
+    if (a.singleInstruction) {
+      errors.push("generic control carries head + tool hint, not a single instruction");
+    }
+    if (scanned.join(",") !== [...GENERIC_ARM_TOOLS].join(",")) {
+      errors.push("generic tools must equal the generic control's tools");
+    }
+    if (a.systemInstruction !== GENERIC_SCAFFOLD_HEAD) errors.push("generic instruction drifted from GENERIC_SCAFFOLD_HEAD");
   }
   return errors;
 }

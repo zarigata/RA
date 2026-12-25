@@ -111,7 +111,7 @@ export interface ArmRunConfig {
 export function armRunConfig(id: ArmId, opts: { maxSteps?: number } = {}): ArmRunConfig {
   const arm = harnessArm(id, opts);
   return {
-    armId: id,
+    armId: arm.id,
     profile: arm.profile,
     systemInstruction: arm.systemInstruction,
     tools: [...arm.tools],

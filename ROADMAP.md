@@ -8758,6 +8758,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     HEAD; next W1-m delegate beyond
     selector (harness arms delegates);
     CONFIG_FILE_MAX_BYTES director-gated.
+  - [x] **W1-m harness arms entry bounds +
+    selector full verification (2026-12-25
+    loop 0716Z):** verification at
+    ff6089a: preflight missing=0
+    (530=297+233), smoke 1/0, shard-00
+    4359/2 pack temp-HOME pair, shard-01
+    1960/2 (sessionFileFor temp-HOME,
+    profileSummary REAL stale pin —
+    selector bound marker superseded the
+    render marker; pin fixed this run),
+    anubis 545/5skip/0; solo real-HOME
+    3 files 20/1 => 3 resolved.
+    Effective ra 6319/1-real, single-run
+    clean NOT claimed. Arms defects REAL:
+    junk id => undefined profile +
+    mislabelled arm, null opts crash,
+    impossible maxSteps accepted
+    (NaN/Inf/-5/1e15/2.5/string),
+    validateArm crashed on null/{}/tools
+    null/circular/retry null, giant tools
+    echoed 5,005,065 chars, giant profile
+    id echoed whole, ARM_IDS/DELEGATION/
+    categories mutable, generic tools +
+    delegation/MoA/critique/verifier flags
+    + bare instruction unchecked. Fix
+    (PROVISIONAL caps id 512/tools 100):
+    junk id degrades to generic honestly
+    labelled (armRunConfig stamps arm.id),
+    junk opts/maxSteps degrade to bounded
+    default, validateArm named errors
+    bounded echo, registries frozen, flag/
+    tool/instruction drift checked all arms.
+    Proof: +5 tests scoped arms+warm 36/0,
+    neighbours 5 files 98/0, wiring+
+    resolved 86/0 with arms; negative
+    control old code 24 pass/5 fail.
+    Logic-only, no screenshots. Residual:
+    full sharded verification owed next
+    run at new HEAD; next W1-m delegate
+    beyond arms (matrix/wiring delegates);
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

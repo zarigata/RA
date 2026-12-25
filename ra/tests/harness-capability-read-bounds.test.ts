@@ -52,7 +52,9 @@ describe("harness store bounds", () => {
       rmSync(p);
       if (mkfifo(p)) expect(readDefaultsSnapshot(d)).toBeNull();
       rmSync(p, { force: true });
-      writeFileSync(p, JSON.stringify({ takenAt: "t", rationale: "r", profiles: {} }));
+      // Valid shape required since loop 1516Z: {takenAt:"t",profiles:{}}
+      // was the fail-open shape that diffed 0/0 past the drift gate.
+      writeFileSync(p, JSON.stringify({ takenAt: "2026-12-20T00:00:00.000Z", rationale: "r", profiles: { "some-profile": {} } }));
       expect(readDefaultsSnapshot(d)?.rationale).toBe("r");
       writeFileSync(p, "{nope");
       expect(readDefaultsSnapshot(d)).toBeNull();

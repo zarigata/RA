@@ -9225,6 +9225,51 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     entry delegates);
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m delegate beyond
+    failures: defaults.ts entry
+    bounds DONE 2026-12-25 (loop
+    1516Z):** hostile probe found the
+    April guard failing OPEN — a
+    shape-corrupt snapshot
+    ({"profiles":{}}, array/string
+    profiles) read back as a snapshot
+    and diffed 0 changes / 0 removed,
+    so defaults-diff exited 0 (now
+    shape gate: bounded takenAt/
+    rationale + 1..4096 plain-object
+    entries; read = no snapshot,
+    diff = named refusal); NaN/
+    Infinity/null temperatures
+    collided in the fingerprint, junk
+    profiles threw raw, extra/circular
+    subfields smuggled/threw (now
+    known scalar fields only, finite/
+    bounded, named refusals; live
+    130/130 fingerprints identical);
+    rationale unbounded (a >4 MiB one
+    wrote a snapshot the bounded
+    reader refused; now 4096-char cap,
+    write refuses over-cap bodies,
+    benchmarks dir created); removed/
+    change reports unbounded (now
+    profile cap, diff depth 16 / keys
+    256, bounded change values,
+    __proto__ keys named not
+    polluting). Neighbour fixture that
+    pinned the fail-open shape fixed
+    to a valid snapshot. Proof: +13
+    tests harness-defaults-bounds
+    13/0, scoped defaults/capability
+    28/0, neighbours failures/plain-
+    defaults/brand 49/0 temp-HOME;
+    negative control pre-fix 10/13
+    fail. Logic-only, no screenshots.
+    Brand inventory regen --write.
+    Residual: next W1-m delegate
+    beyond defaults (identity.ts /
+    runtime-features.ts entry
+    delegates); CONFIG_FILE_MAX_BYTES
+    director-gated.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

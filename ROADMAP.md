@@ -8368,6 +8368,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     verification owed next run;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m permissions-view full
+    verification closed at 82829ff
+    (2026-12-25 loop 0146Z):** sharded
+    offline shard-00 4602/2skip/2
+    (333 files; 2 pack temp-HOME fails
+    solo real-HOME 7/0), shard-01
+    2209/0 (252), effective ra
+    6813/2skip/0; anubis 545/5skip/0
+    (54). Single-run clean NOT claimed
+    (VM reboot killed first attempt
+    mid shard-00, relaunched).
+  - [x] **W1-m tool/skill-catalog
+    entry bounds (2026-12-25 loop
+    0146Z):** null/non-array catalogs,
+    null entries, throwing getters,
+    non-string fields/query raw-threw
+    (proven live at 82829ff); huge
+    name/server rendered unbounded,
+    newline in server injected prompt
+    lines. Fix: shared guarded
+    normalization in tool-catalog.ts
+    (scan cap 10000 PROVISIONAL,
+    name/server collapsed+capped 128,
+    desc pre-capped 4096, junk
+    entries skipped, junk query named
+    error), skill-catalog delegates.
+    Normal renders byte-identical.
+    Proof: +4 tests (2+2 in existing
+    tool/skill-catalog test files),
+    negative control pre-fix 27/4,
+    scoped 31/0, neighbours 61/0
+    (4 files) + brand-inventory/
+    catalog-economy 22/0. Logic-only,
+    no screenshots. Residual: full
+    sharded verification owed next
+    run; next W1-m delegate beyond
+    catalogs; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

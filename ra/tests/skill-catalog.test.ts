@@ -156,3 +156,20 @@ describe("hint + dispatch wiring", () => {
     expect(out).toContain("more — find one with SKILLSEARCH");
   });
 });
+
+describe("skill-catalog hostile entry bounds (W1-m)", () => {
+  test("junk list/entries degrade, never throw; names bounded, missing desc blank", () => {
+    expect(renderSkillCatalog(null as never)).toBeNull();
+    expect(renderSkillCatalog([null, 42, {}, { name: "  " }] as never)).toBeNull();
+    const evil = { name: "x", get description() { throw new Error("boom"); } };
+    const out = renderSkillCatalog([evil, { name: "n".repeat(100_000) }] as never)!;
+    expect(out.length).toBeLessThan(500);
+    expect(renderSkillCatalog([{ name: "deploy", description: "ships it" }])).toContain("deploy — ships it");
+  });
+
+  test("junk query/catalog named, never throws; search still ranks normal hits", () => {
+    expect(searchSkillCatalog(null as never, "x")).toContain("no skills are available");
+    expect(searchSkillCatalog([null, { name: "deploy", description: "ships" }] as never, 42 as never)).toContain("needs a query");
+    expect(searchSkillCatalog([null, { name: "deploy", description: "ships" }] as never, "deploy")).toContain("deploy — ships");
+  });
+});

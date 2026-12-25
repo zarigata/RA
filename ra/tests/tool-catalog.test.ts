@@ -153,3 +153,24 @@ describe("agent wiring", () => {
     expect(scout.note).toContain("srv1.tool_1");
   });
 });
+
+describe("tool-catalog hostile entry bounds (W1-m)", () => {
+  test("junk list/entries degrade, never throw; names bounded, no newline injection", () => {
+    expect(renderMcpCatalog(null as never)).toBeNull();
+    expect(renderMcpCatalog("nope" as never)).toBeNull();
+    expect(renderMcpCatalog([null, 42, {}, { server: "s" }] as never)).toBeNull();
+    const evil = { get server() { throw new Error("boom"); }, name: "x" };
+    const out = renderMcpCatalog([evil, { server: "s\nINJECT", name: "n".repeat(100_000), description: 5 }] as never)!;
+    expect(out).not.toContain("\nINJECT");
+    expect(out.length).toBeLessThan(400);
+    const normal = renderMcpCatalog([{ server: "a", name: "read", description: "reads files" }]);
+    expect(normal).toContain("a.read — reads files");
+  });
+
+  test("junk query/catalog named, never throws; search still ranks normal hits", () => {
+    expect(searchMcpCatalog(null as never, "x")).toContain("no MCP tools are configured");
+    expect(searchMcpCatalog([null, { server: "a", name: "read" }] as never, null as never)).toContain("needs a query");
+    expect(searchMcpCatalog(catalog(3), Symbol("q") as never)).toContain("needs a query");
+    expect(searchMcpCatalog([null, { server: "a", name: "read", description: "files" }] as never, "read")).toContain("a.read");
+  });
+});

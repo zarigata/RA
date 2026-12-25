@@ -13,7 +13,7 @@
  * pinned head 8, search results 20.
  */
 
-import { CATALOG_INLINE_MAX, CATALOG_PINNED, CATALOG_SEARCH_MAX } from "./tool-catalog.ts";
+import { CATALOG_INLINE_MAX, CATALOG_PINNED, CATALOG_SEARCH_MAX, catalogDesc, catalogEntries, catalogField, catalogName, catalogQuery } from "./tool-catalog.ts";
 
 export interface CatalogSkill {
   name: string;
@@ -23,7 +23,21 @@ export interface CatalogSkill {
 
 const DESC_INLINE = 100;
 const DESC_SEARCH = 200;
-const QUERY_MAX = 200;
+
+
+/** Hostile-entry bounds (W1-m): see tool-catalog.ts. Junk entries
+ * (null, throwing getters, blank/non-string name) are skipped;
+ * missing/non-string description/whenToUse degrade to blank. */
+function normalizeSkills(list: unknown): CatalogSkill[] {
+  const out: CatalogSkill[] = [];
+  for (const e of catalogEntries(list)) {
+    const name = catalogName(catalogField(e, "name"));
+    if (!name) continue;
+    const whenToUse = catalogDesc(catalogField(e, "whenToUse"));
+    out.push({ name, description: catalogDesc(catalogField(e, "description")), ...(whenToUse ? { whenToUse } : {}) });
+  }
+  return out;
+}
 
 function line(s: CatalogSkill, descMax: number): string {
   const desc = s.description.replace(/\s+/g, " ").trim();
@@ -38,7 +52,8 @@ function line(s: CatalogSkill, descMax: number): string {
  * the inline cap every skill is named; above it, a pinned head +
  * omitted count + search verb.
  */
-export function renderSkillCatalog(skills: CatalogSkill[]): string | null {
+export function renderSkillCatalog(input: CatalogSkill[]): string | null {
+  const skills = normalizeSkills(input);
   if (!skills.length) return null;
   if (skills.length <= CATALOG_INLINE_MAX) {
     return [
@@ -76,8 +91,9 @@ function score(s: CatalogSkill, terms: string[]): number {
  * first. Bounded query and result count; no match names the
  * catalog size instead of returning silence.
  */
-export function searchSkillCatalog(skills: CatalogSkill[], rawQuery: string): string {
-  const query = rawQuery.replace(/\s+/g, " ").trim().slice(0, QUERY_MAX);
+export function searchSkillCatalog(input: CatalogSkill[], rawQuery: string): string {
+  const skills = normalizeSkills(input);
+  const query = catalogQuery(rawQuery);
   if (!skills.length) return "Error: no skills are available in this run.";
   if (!query) return `Error: SKILLSEARCH needs a query (searches ${skills.length} skills by name/description).`;
   const terms = query.toLowerCase().split(" ").filter(Boolean).slice(0, 8);

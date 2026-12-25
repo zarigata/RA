@@ -25,6 +25,59 @@ const DESC_INLINE = 100;
 const DESC_SEARCH = 200;
 const QUERY_MAX = 200;
 
+
+/** Hostile-entry bounds (W1-m): catalogs arrive from MCP servers /
+ * skill frontmatter, so entries are untrusted shapes. Non-array
+ * lists, null entries, throwing getters/proxies, and non-string
+ * fields degrade to skipped/blank — never a raw throw, never
+ * foreign code beyond one guarded read per field. Name/server are
+ * whitespace-collapsed (no newline injection into the prompt) and
+ * capped; descriptions are pre-capped before any regex/scan.
+ * Scan cap PROVISIONAL: counts name usable entries scanned. */
+export const CATALOG_SCAN_MAX = 10_000;
+const NAME_MAX = 128;
+const DESC_SCAN_MAX = 4_096;
+
+export function catalogField(entry: unknown, key: string): unknown {
+  if (!entry || (typeof entry !== "object" && typeof entry !== "function")) return undefined;
+  try { return (entry as Record<string, unknown>)[key]; } catch { return undefined; }
+}
+
+export function catalogName(value: unknown): string {
+  return typeof value === "string" ? value.slice(0, NAME_MAX * 4).replace(/\s+/g, " ").trim().slice(0, NAME_MAX) : "";
+}
+
+export function catalogDesc(value: unknown): string {
+  return typeof value === "string" ? value.slice(0, DESC_SCAN_MAX) : "";
+}
+
+export function catalogEntries(list: unknown): unknown[] {
+  if (!Array.isArray(list)) return [];
+  let len = 0;
+  try { len = Math.min(list.length, CATALOG_SCAN_MAX); } catch { return []; }
+  const out: unknown[] = [];
+  for (let i = 0; i < len; i++) {
+    try { out.push(list[i]); } catch { /* hostile element: skip */ }
+  }
+  return out;
+}
+
+export function catalogQuery(raw: unknown): string {
+  return typeof raw === "string" ? raw.slice(0, DESC_SCAN_MAX).replace(/\s+/g, " ").trim().slice(0, QUERY_MAX) : "";
+}
+
+function normalizeTools(list: unknown): CatalogTool[] {
+  const out: CatalogTool[] = [];
+  for (const e of catalogEntries(list)) {
+    const server = catalogName(catalogField(e, "server"));
+    const name = catalogName(catalogField(e, "name"));
+    if (!server || !name) continue;
+    const description = catalogDesc(catalogField(e, "description"));
+    out.push(description ? { server, name, description } : { server, name });
+  }
+  return out;
+}
+
 function line(t: CatalogTool, descMax: number): string {
   const desc = (t.description ?? "").replace(/\s+/g, " ").trim();
   return `  ${t.server}.${t.name}${desc ? ` — ${desc.slice(0, descMax)}` : ""}`;
@@ -35,7 +88,8 @@ function line(t: CatalogTool, descMax: number): string {
  * catalog. At or under the inline cap the output is the legacy form
  * verbatim; above it, a pinned head + omitted count + search verb.
  */
-export function renderMcpCatalog(tools: CatalogTool[]): string | null {
+export function renderMcpCatalog(input: CatalogTool[]): string | null {
+  const tools = normalizeTools(input);
   if (!tools.length) return null;
   if (tools.length <= CATALOG_INLINE_MAX) {
     // Legacy form verbatim (no whitespace collapsing on this path).
@@ -73,8 +127,9 @@ function score(t: CatalogTool, terms: string[]): number {
  * Bounded query and result count; no match names the catalog size
  * instead of returning silence.
  */
-export function searchMcpCatalog(tools: CatalogTool[], rawQuery: string): string {
-  const query = rawQuery.replace(/\s+/g, " ").trim().slice(0, QUERY_MAX);
+export function searchMcpCatalog(input: CatalogTool[], rawQuery: string): string {
+  const tools = normalizeTools(input);
+  const query = catalogQuery(rawQuery);
   if (!tools.length) return "Error: no MCP tools are configured in this run.";
   if (!query) return `Error: MCPSEARCH needs a query (searches ${tools.length} MCP tools by name/server/description).`;
   const terms = query.toLowerCase().split(" ").filter(Boolean).slice(0, 8);

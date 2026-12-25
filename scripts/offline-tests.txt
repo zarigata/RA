@@ -594,3 +594,4 @@ ra/tests/tui-fuzzy-entry-bounds.test.ts
 ra/tests/bench-validity-entry-bounds.test.ts
 ra/tests/provider-compat-entry-bounds.test.ts
 ra/tests/steer-entry-bounds.test.ts
+ra/tests/promptup-entry-bounds.test.ts

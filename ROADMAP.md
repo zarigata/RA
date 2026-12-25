@@ -9695,6 +9695,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond steer:
+    promptup entry bounds DONE 2026-12-25
+    (loop 2016Z):** hostile probe broke
+    the project-conventions contract — a
+    hostile `source` crashed the
+    idempotence RegExp (SyntaxError) and
+    echoed ESC/newlines into change
+    notes, junk conventions/items and
+    throwing getters raw-threw, a
+    100k-char convention folded verbatim
+    into the brief, redactions 1e308
+    echoed as a count, skipped text
+    echoed unbounded, junk prompt and
+    junk extractConventions body
+    raw-threw. Now PROVISIONAL: source
+    whitelist AGENTS.md/RA.md or the
+    project is ignored whole (base
+    result, never folded under a forged
+    label), conventions array-only,
+    pool capped 40 before scoring, items
+    control/format-stripped and capped
+    200 chars with truncated labelled,
+    redactions clamped integer
+    [0, 1e6], skipped capped 200
+    stripped, getter isolation, junk
+    prompt refused by name (type only,
+    user words never truncated),
+    extractConventions junk-safe with
+    8192-char line scan cap; valid
+    loader output byte-identical. Proof:
+    +8 tests promptup-entry-bounds,
+    scoped with promptup/promptup-
+    project/promptup-cli 83/0; negative
+    control pre-fix import-fail (caps
+    absent) + probe defects above.
+    Logic-only, no screenshots.
+    Verification numbers banked in claim
+    file ra-loop-2026-12-25-2016.
+    Residual: W1-m delegate queue beyond
+    promptup (next unbounded entry
+    delegate); CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

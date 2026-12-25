@@ -767,8 +767,17 @@ export async function promptUp(
   prompt: string,
   opts?: { polish?: (draft: string) => Promise<string>; project?: ProjectConventions | null },
 ): Promise<PromptUpResult> {
-  const local = promptUpLocal(prompt, { project: opts?.project });
-  if (!opts?.polish) return local;
+  let polish: ((draft: string) => Promise<string>) | undefined;
+  let project: ProjectConventions | null | undefined;
+  try {
+    polish = typeof opts?.polish === "function" ? opts.polish : undefined;
+    project = opts?.project;
+  } catch {
+    polish = undefined; // throwing opts getter: local result stands
+    project = undefined;
+  }
+  const local = promptUpLocal(prompt, { project });
+  if (!polish) return local;
   // Nothing to polish: empty input, or a prompt that was already perfect.
   if (!prompt.trim() || local.improved === local.original) return local;
   // A huge draft is not a small-model job.
@@ -776,7 +785,7 @@ export async function promptUp(
 
   let polished: string;
   try {
-    polished = await opts.polish(local.improved);
+    polished = await polish(local.improved);
   } catch {
     return local; // provider failure: local result stands, never throws
   }
@@ -816,18 +825,75 @@ export const PROJECT_CONVENTION_CAP = 6;
 const CONVENTION_POOL_CAP = 40;
 const CONVENTION_MAX_CHARS = 200;
 
+// W1-m entry bounds (PROVISIONAL, 2026-12-25): the project shape is
+// caller/on-disk-derived, so promptUpLocal re-validates it instead of
+// trusting the type — a hostile source broke the idempotence RegExp
+// (SyntaxError) and echoed ESC/newlines into change notes, a 100k-char
+// convention folded verbatim into the brief, redactions 1e308 echoed
+// as a count, junk conventions/getters raw-threw. Valid loader output
+// (source AGENTS.md/RA.md, <=40 conventions <=200 chars, sane counts)
+// passes byte-identical; anything else is sanitized or ignored whole
+// (base result), never folded partially under a forged label.
+export const PROJECT_REDACTIONS_MAX = 1_000_000;
+export const PROJECT_SKIPPED_MAX_CHARS = 200;
+const PROJECT_SOURCES = new Set(["AGENTS.md", "RA.md"]);
+const CONTROL_FORMAT_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
+
+function sanitizeProject(raw: unknown): ProjectConventions | null {
+  try {
+    if (!raw || typeof raw !== "object") return null;
+    const p = raw as Record<string, unknown>;
+    const source = p.source;
+    if (typeof source !== "string" || !PROJECT_SOURCES.has(source)) return null;
+    const rawConventions = p.conventions;
+    if (!Array.isArray(rawConventions)) return null;
+    let truncated = p.truncated === true;
+    const conventions: string[] = [];
+    for (const item of rawConventions.slice(0, CONVENTION_POOL_CAP)) {
+      if (typeof item !== "string") continue;
+      let clean = item.replace(CONTROL_FORMAT_RE, "");
+      if (!clean.trim()) continue;
+      if (clean.length > CONVENTION_MAX_CHARS) {
+        clean = clean.slice(0, CONVENTION_MAX_CHARS - 1).trimEnd() + "…";
+        truncated = true;
+      }
+      conventions.push(clean);
+    }
+    if (rawConventions.length > CONVENTION_POOL_CAP) truncated = true;
+    const rawRedactions = p.redactions;
+    const redactions =
+      typeof rawRedactions === "number" && Number.isFinite(rawRedactions) && rawRedactions > 0
+        ? Math.min(Math.floor(rawRedactions), PROJECT_REDACTIONS_MAX)
+        : 0;
+    const rawSkipped = p.skipped;
+    const skipped =
+      typeof rawSkipped === "string" && rawSkipped
+        ? rawSkipped.replace(CONTROL_FORMAT_RE, "").slice(0, PROJECT_SKIPPED_MAX_CHARS)
+        : undefined;
+    return { source, conventions, truncated, redactions, ...(skipped ? { skipped } : {}) };
+  } catch {
+    return null; // throwing getter etc: ignore the project whole
+  }
+}
+
 const CONVENTION_SIGNAL =
   /\b(must|never|always|don'?t|do not|avoid|prefer|use|using|run|test|tests|verify|check|lint|format|style|commit|push|keep|only|before|after|write|name|follow|ensure|require|no new|zero|offline)\b/i;
 const CONVENTION_HEADING = /\b(convention|rule|style|test|command|constraint|law|guideline|workflow|build|verify)/i;
 
 /** Extract candidate convention lines from redacted AGENTS.md/RA.md text. */
 export function extractConventions(body: string): { conventions: string[]; truncated: boolean } {
+  // W1-m: junk body extracts nothing (never raw-throws into the loader);
+  // a single huge line is scanned only to a bounded prefix — conventions
+  // cap at 200 chars anyway, and the cut is labelled truncated.
+  if (typeof body !== "string" || !body) return { conventions: [], truncated: false };
   const out: string[] = [];
   const seen = new Set<string>();
   let truncated = false;
   let inFence = false;
   let headingRelevant = false;
-  for (const rawLine of body.split("\n")) {
+  for (const rawLineFull of body.split("\n")) {
+    const rawLine = rawLineFull.length > 8192 ? rawLineFull.slice(0, 8192) : rawLineFull;
+    if (rawLine !== rawLineFull) truncated = true;
     const line = rawLine.trim();
     if (/^```/.test(line)) { inFence = !inFence; continue; }
     if (inFence) continue; // code blocks are not prose conventions
@@ -939,8 +1005,21 @@ export function promptUpLocal(
   prompt: string,
   opts?: { project?: ProjectConventions | null },
 ): PromptUpResult {
+  // W1-m: junk prompt refused by name (type only, never echoed) —
+  // mirroring promptUpForProject; user words are never truncated.
+  if (typeof prompt !== "string") {
+    throw new Error(
+      `promptup: prompt refused: ${Array.isArray(prompt) ? "array" : typeof prompt} (expected a string)`,
+    );
+  }
   const base = promptUpLocalBase(prompt);
-  const project = opts?.project;
+  let rawProject: unknown;
+  try {
+    rawProject = opts?.project;
+  } catch {
+    rawProject = undefined; // throwing opts getter: no project, base stands
+  }
+  const project = sanitizeProject(rawProject);
   if (!project) return base;
   const meta: ProjectPromptMeta = {
     source: project.source, folded: 0, truncated: project.truncated,

@@ -8185,6 +8185,44 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     timeout solo re-run;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m teams/board flush
+    cyclic stall (2026-12-24 loop
+    2346Z):** owed solo re-run
+    failed 5/1 AGAIN — not
+    contention. Root cause: Bun
+    indented JSON.stringify stalls
+    ~6-11 s before throwing on a
+    cyclic graph (externally
+    mutated board state); compact
+    throws in ms. Fix: flush
+    compact-serialises first and
+    pretty-prints the parsed plain
+    copy (hostile toJSON/getters
+    run once, cannot turn cyclic
+    on a second pass; normal
+    boards byte-identical, pin).
+    Proof: +1 test (cyclic refuse
+    fast + file untouched,
+    toJSON-once, undefined refuse,
+    format pin); scoped 7/0,
+    neighbours 31/0 (5 files);
+    cyclic finish 5.9 s -> ~0.1 s.
+    Full sharded OWED: first
+    attempt reboot-killed, systemd
+    env broke subprocess tests,
+    shell chunks load-starved past
+    return clock (chunk-00 partial
+    702 pass/0 fail at kill);
+    single-run clean NOT claimed.
+    Logic-only, no screenshots.
+    Residual: full sharded
+    verification owed next run +
+    next W1-m delegate beyond
+    diff.ts; other indented
+    stringify sites are internal
+    data (audit if externally
+    mutable); CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

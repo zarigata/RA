@@ -8222,6 +8222,25 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     stringify sites are internal
     data (audit if externally
     mutable); CONFIG_FILE_MAX_BYTES
+    director-gated. **Full
+    verification CLOSED 2026-12-25
+    loop 0016Z at dcdf704:**
+    sharded offline temp-HOME
+    shard-00 4600 pass/2 skip/2
+    fail (333 files), shard-01
+    2204/1 (252 files); all 3
+    fails solo-proven outside
+    slice (pack-inventory
+    temp-HOME x2, solo real-HOME
+    7/0; cli render-bounds 13.5s
+    load timeout, solo temp-HOME
+    5/0) -> effective ra 6807
+    pass/2 skip/0; anubis
+    545/5skip/0 (54 files).
+    Single-run clean NOT claimed.
+    Residual: next W1-m delegate
+    beyond diff.ts;
+    CONFIG_FILE_MAX_BYTES
     director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`

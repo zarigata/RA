@@ -9906,6 +9906,50 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond tui
+    markdown: tui/palette.ts entry
+    bounds DONE 2026-12-25 (loop
+    2316Z):** render bounds capped
+    label/detail/rows, but hostile
+    probe raw-threw on null/junk
+    sources or elements and throwing
+    getters (one junk row masked the
+    whole palette), echoed ANSI/OSC/
+    control verbatim in label/detail/
+    insert/command text (OSC-8 link,
+    CSI clear, BEL, NUL), and
+    searchPalette/groupRows scanned
+    unbounded entry lists (200k rows,
+    empty query rescanned per
+    category). Now PROVISIONAL: safe
+    accessors everywhere (junk rows
+    skipped, never coerced), display/
+    insert/command escape+control
+    stripped (tab survives, command
+    keeps newline), identity payloads
+    intact per render-bounds pin,
+    search/group scan cap 8,192
+    (paletteItems emits <=8,006),
+    oversized query matches nothing,
+    empty query single-pass buckets;
+    valid output byte-identical
+    (snapshot old-vs-new 0 diffs).
+    Proof: +4 tests
+    tui-palette-entry-bounds (603
+    offline entries), negative
+    control pre-fix 0 pass/1 fail
+    import (caps absent). Logic-only,
+    no screenshots. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-2316. Residual:
+    W1-m delegate queue beyond tui
+    palette (next unbounded entry
+    delegate, e.g. tui/explorer.ts
+    or tui/overlays.ts);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

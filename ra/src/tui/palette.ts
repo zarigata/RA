@@ -47,12 +47,57 @@ export const PALETTE_LABEL_MAX_CHARS = 512;
 export const PALETTE_DETAIL_MAX_CHARS = 2_048;
 export const PALETTE_SOURCE_ROWS_MAX = 1_000;
 export const PALETTE_SEARCH_LIMIT_MAX = 400;
+
+/* W1-m entry bounds (PROVISIONAL, loop 2316Z): render bounds above
+ * capped label/detail/rows, but entry delegates still leaked — null/
+ * junk sources or elements and throwing getters raw-threw (one junk
+ * row masked the whole palette), junk fields coerced to
+ * "[object Object]", label/detail/insert text echoed ANSI/OSC/
+ * control verbatim (OSC-8 link, CSI clear), and searchPalette/
+ * groupRows scanned/mapped unbounded entry lists (200k rows; empty
+ * query rescanned per category). Now: every source/element/field is
+ * read through safe accessors (junk rows skipped, never coerced),
+ * display text has escape/control sequences stripped (tab survives;
+ * command text keeps tab/newline), search/group scans cap at
+ * PALETTE_ENTRIES_SCAN_MAX (paletteItems itself emits <= 8,006, so
+ * legitimate palettes are untouched), oversized queries match
+ * nothing. Action identity payloads (session/model/theme/skill ids)
+ * stay intact per the render-bounds pin; only their labels strip.
+ * Valid sources/entries render byte-identical. */
+export const PALETTE_ENTRIES_SCAN_MAX = 8_192;
+export const PALETTE_QUERY_MAX_CHARS = 512;
+const PALETTE_CATEGORIES = new Set(["command", "custom", "agent", "skill", "file", "session", "model", "theme"]);
+function safeGet(obj: unknown, key: string): unknown {
+  try { return (obj as Record<string, unknown> | null)?.[key]; } catch { return undefined; }
+}
+function safeList(v: unknown, cap: number): unknown[] {
+  if (!Array.isArray(v)) return [];
+  let len = 0;
+  try { len = v.length; } catch { return []; }
+  const out: unknown[] = [];
+  for (let i = 0; i < Math.min(len, cap); i++) {
+    try { out.push(v[i]); } catch { /* throwing element getter: skip row */ }
+  }
+  return out;
+}
+const palStr = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+function stripPalControls(s: string, keepNewline = false): string {
+  return s
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-Z\\-_]/g, "")
+    .replace(keepNewline ? /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g : /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, " ");
+}
+const PAL_CONTROL_RE = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/;
 function boundPalette(text: unknown, cap: number, label: string): string {
-  const s = typeof text === "string" ? text : text == null ? "" : String(text);
-  return s.length <= cap ? s : `${s.slice(0, cap)}… [${label} truncated in palette render: ${s.length} chars exceeds the ${cap}-char cap]`;
+  const s = typeof text === "string" ? text : "";
+  if (s.length <= cap) return PAL_CONTROL_RE.test(s) ? stripPalControls(s) : s;
+  // Strip only a bounded head; the note still names the true length.
+  const head = stripPalControls(s.slice(0, cap + 1_024)).slice(0, cap);
+  return `${head}… [${label} truncated in palette render: ${s.length} chars exceeds the ${cap}-char cap]`;
 }
 const boundLabel = (t: unknown) => boundPalette(t, PALETTE_LABEL_MAX_CHARS, "label");
-const boundDetail = (t: unknown) => t === undefined ? undefined : boundPalette(t, PALETTE_DETAIL_MAX_CHARS, "detail");
+const boundDetail = (t: unknown) => typeof t === "string" ? boundPalette(t, PALETTE_DETAIL_MAX_CHARS, "detail") : undefined;
 
 /**
  * Refused user theme files as palette rows (W1-m residual). Doctor
@@ -64,10 +109,17 @@ const boundDetail = (t: unknown) => t === undefined ? undefined : boundPalette(t
  * no-user-themes palette is byte-identical.
  */
 export function themeProblemEntries(problems: UserThemeProblem[]): PaletteEntry[] {
-  const list = Array.isArray(problems) ? problems : [];
-  const entries: PaletteEntry[] = list.slice(0, THEME_PROBLEM_ENTRY_CAP).map((p) => {
-    const file = scrubEndpointText(String(p?.file ?? "(unnamed file)"), 80) || "(unnamed file)";
-    const reason = scrubEndpointText(String(p?.reason ?? "refused"), 160) || "refused";
+  let total = 0;
+  try { total = Array.isArray(problems) ? problems.length : 0; } catch { total = 0; }
+  const scrub = (v: unknown, cap: number, fallback: string): string => {
+    const s = palStr(v);
+    if (!s) return fallback;
+    try { return stripPalControls(scrubEndpointText(stripPalControls(s), cap)) || fallback; }
+    catch { return fallback; }
+  };
+  const entries: PaletteEntry[] = safeList(problems, THEME_PROBLEM_ENTRY_CAP).map((p) => {
+    const file = scrub(safeGet(p, "file"), 80, "(unnamed file)");
+    const reason = scrub(safeGet(p, "reason"), 160, "refused");
     return {
       label: `theme-refused:${file}`,
       category: "theme" as const,
@@ -75,7 +127,7 @@ export function themeProblemEntries(problems: UserThemeProblem[]): PaletteEntry[
       action: { type: "theme-problem" as const, file, reason },
     };
   });
-  const more = list.length - entries.length;
+  const more = total - entries.length;
   if (more > 0) {
     entries.push({
       label: `theme-refused:+${more} more`,
@@ -99,36 +151,55 @@ export function paletteItems(sources: {
   skills?: Array<{ name: string; detail?: string }>;
 }): PaletteEntry[] {
   const items: PaletteEntry[] = [];
-  for (const c of (sources.commands ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
-    items.push({ label: boundLabel(c.label), category: "command", detail: boundDetail(c.detail), action: { type: "command", command: c.command } });
+  const src = (key: string) => safeList(safeGet(sources, key), PALETTE_SOURCE_ROWS_MAX);
+  for (const c of src("commands")) {
+    const label = palStr(safeGet(c, "label")), command = palStr(safeGet(c, "command"));
+    if (label === undefined || command === undefined) continue;
+    items.push({ label: boundLabel(label), category: "command", detail: boundDetail(safeGet(c, "detail")), action: { type: "command", command: stripPalControls(command, true) } });
   }
-  for (const a of (sources.agents ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
+  for (const a of src("agents")) {
+    const name = palStr(safeGet(a, "name"));
+    if (name === undefined) continue;
+    const model = palStr(safeGet(a, "model"));
     // Plain functional label by default; the inserted agent:<name>
     // resolves back to the persisted role key at parse time.
-    const display = roleDisplayName(a.name).replace(/ /g, "-");
+    let roleName = "";
+    try { roleName = roleDisplayName(stripPalControls(name)); } catch { continue; }
+    if (typeof roleName !== "string") continue;
+    const display = roleName.replace(/ /g, "-");
     items.push({
       label: boundLabel(`agent:${display}`),
       category: "agent",
-      detail: boundDetail(a.model ? `delegate a task to ${roleDisplayName(a.name)} (${a.model})` : `delegate a task to ${roleDisplayName(a.name)}`),
+      detail: boundDetail(model ? `delegate a task to ${roleName} (${model})` : `delegate a task to ${roleName}`),
       action: { type: "insert", text: `agent:${display} ` },
     });
   }
-  for (const f of (sources.files ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
-    items.push({ label: boundLabel(f), category: "file", detail: "insert file reference", action: { type: "insert", text: `@${f} ` } });
+  for (const f of src("files")) {
+    if (typeof f !== "string") continue;
+    items.push({ label: boundLabel(f), category: "file", detail: "insert file reference", action: { type: "insert", text: `@${stripPalControls(f)} ` } });
   }
-  for (const s of (sources.sessions ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
-    items.push({ label: boundLabel(`session:${s.id}`), category: "session", detail: boundDetail(s.detail ?? "switch session"), action: { type: "session", id: s.id } });
+  for (const s of src("sessions")) {
+    const id = palStr(safeGet(s, "id"));
+    if (id === undefined) continue;
+    const detail = palStr(safeGet(s, "detail"));
+    items.push({ label: boundLabel(`session:${id}`), category: "session", detail: boundDetail(detail ?? "switch session"), action: { type: "session", id } });
   }
-  for (const m of (sources.models ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
-    const slot = /glm|gpt-oss|flash|5\.2|kimi|deepseek|gemma|minimax|nemotron|qwen/i.test(m) && /small/i.test(m) ? "small" : undefined;
+  for (const m of src("models")) {
+    if (typeof m !== "string") continue;
+    const slot = m.length <= PALETTE_LABEL_MAX_CHARS && /glm|gpt-oss|flash|5\.2|kimi|deepseek|gemma|minimax|nemotron|qwen/i.test(m) && /small/i.test(m) ? "small" : undefined;
     items.push({ label: boundLabel(`model:${m}`), category: "model", detail: "use as implementation model (big)", action: { type: "model", slot: (slot as "big" | "small" | undefined) ?? "big", model: m } });
     items.push({ label: boundLabel(`model-small:${m}`), category: "model", detail: "use as planning model (small)", action: { type: "model", slot: "small", model: m } });
   }
-  for (const t of (sources.themes ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
-    items.push({ label: boundLabel(`theme:${t.id}`), category: "theme", detail: boundDetail(t.name), action: { type: "theme", theme: t.id } });
+  for (const t of src("themes")) {
+    const id = palStr(safeGet(t, "id"));
+    if (id === undefined) continue;
+    items.push({ label: boundLabel(`theme:${id}`), category: "theme", detail: boundDetail(safeGet(t, "name")), action: { type: "theme", theme: id } });
   }
-  for (const sk of (sources.skills ?? []).slice(0, PALETTE_SOURCE_ROWS_MAX)) {
-    items.push({ label: boundLabel(`skill:${sk.name}`), category: "skill", detail: boundDetail(sk.detail ?? `inject /${sk.name}`), action: { type: "skill", name: sk.name } });
+  for (const sk of src("skills")) {
+    const name = palStr(safeGet(sk, "name"));
+    if (name === undefined) continue;
+    const detail = palStr(safeGet(sk, "detail"));
+    items.push({ label: boundLabel(`skill:${name}`), category: "skill", detail: boundDetail(detail ?? `inject /${name}`), action: { type: "skill", name } });
   }
   items.push(...nativeCommandEntries());
   items.push({ label: "/exit", category: "command", detail: `quit ${BRAND.proseName}`, action: { type: "exit" } });
@@ -140,24 +211,52 @@ export function paletteItems(sources: {
  * match naturally ("/the" finds theme:…). Otherwise everything is searched.
  * Empty queries keep source order grouped by category.
  */
+/** Validate/sanitise one entry; valid entries keep identity. */
+function safeEntry(e: unknown): PaletteEntry | undefined {
+  const label = palStr(safeGet(e, "label"));
+  const category = safeGet(e, "category");
+  const action = safeGet(e, "action");
+  if (label === undefined || typeof category !== "string" || !PALETTE_CATEGORIES.has(category)) return undefined;
+  if (!action || typeof action !== "object" || typeof safeGet(action, "type") !== "string") return undefined;
+  const detail = safeGet(e, "detail");
+  const cleanLabel = boundLabel(label);
+  const cleanDetail = boundDetail(detail);
+  if (cleanLabel === label && cleanDetail === detail) return e as PaletteEntry;
+  return { ...(e as PaletteEntry), label: cleanLabel, detail: cleanDetail };
+}
+
 export function searchPalette(query: string, entries: PaletteEntry[], limitArg = 40): PaletteRow[] {
   const limit = clampTuiCap(limitArg, 40, PALETTE_SEARCH_LIMIT_MAX);
-  const q = (typeof query === "string" ? query : "").startsWith("/") ? query.slice(1) : query;
-  if (!q.trim()) {
+  const raw = typeof query === "string" ? query : "";
+  const q = raw.startsWith("/") ? raw.slice(1) : raw;
+  if (q.length > 4_096) return [];
+  const trimmed = q.trim();
+  if (trimmed.length > PALETTE_QUERY_MAX_CHARS) return [];
+  const scanned: PaletteEntry[] = [];
+  for (const e of safeList(entries, PALETTE_ENTRIES_SCAN_MAX)) {
+    const clean = safeEntry(e);
+    if (clean) scanned.push(clean);
+  }
+  if (!trimmed) {
     const categoryOrder = ["command", "custom", "agent", "skill", "file", "session", "model", "theme"] as const;
+    const buckets = new Map<string, PaletteEntry[]>(categoryOrder.map((c) => [c, []]));
+    for (const e of scanned) buckets.get(e.category)!.push(e);
     const rows: PaletteRow[] = [];
     for (const cat of categoryOrder) {
-      for (const e of entries) if (e.category === cat && rows.length < limit) rows.push({ entry: e, indices: [] });
+      for (const e of buckets.get(cat)!) {
+        if (rows.length >= limit) return rows;
+        rows.push({ entry: e, indices: [] });
+      }
     }
     return rows;
   }
-  const items: FuzzyItem<PaletteEntry>[] = entries.map((e) => ({
+  const items: FuzzyItem<PaletteEntry>[] = scanned.map((e) => ({
     text: e.label,
     value: e,
     category: e.category,
     detail: e.detail,
   }));
-  const hits = fuzzyFilter(q.trim(), items, limit);
+  const hits = fuzzyFilter(trimmed, items, limit);
   return hits.map((h) => ({ entry: h.item.value, indices: h.indices }));
 }
 
@@ -176,12 +275,15 @@ const GROUP_LABEL: Record<PaletteEntry["category"], string> = {
 export function groupRows(rows: PaletteRow[]): Array<{ kind: "header"; label: string } | { kind: "row"; row: PaletteRow }> {
   const out: Array<{ kind: "header"; label: string } | { kind: "row"; row: PaletteRow }> = [];
   let last = "";
-  for (const row of rows) {
-    if (row.entry.category !== last) {
-      last = row.entry.category;
-      out.push({ kind: "header", label: GROUP_LABEL[last] });
+  for (const row of safeList(rows, PALETTE_ENTRIES_SCAN_MAX)) {
+    const entry = safeEntry(safeGet(row, "entry"));
+    if (!entry) continue;
+    const cleanRow = entry === safeGet(row, "entry") ? (row as PaletteRow) : { ...(row as PaletteRow), entry };
+    if (entry.category !== last) {
+      last = entry.category;
+      out.push({ kind: "header", label: GROUP_LABEL[last as PaletteEntry["category"]] });
     }
-    out.push({ kind: "row", row });
+    out.push({ kind: "row", row: cleanRow });
   }
   return out;
 }
@@ -195,6 +297,7 @@ export async function collectProjectFiles(cwd: string, limitArg = 400): Promise<
   // always false (unbounded depth-2 walk); hidden entries never
   // counted either. Clamp PROVISIONAL, count every scanned entry.
   const limit = clampTuiCap(limitArg, 400, PALETTE_FILES_LIMIT_MAX);
+  if (typeof cwd !== "string" || !cwd || cwd.length > 4_096) return [];
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
   const run = promisify(execFile);
@@ -242,12 +345,19 @@ export function nativeCommandEntries(): PaletteEntry[] {
 
 /** One palette row per skill; selecting injects /<name> into the editor. */
 export function skillPaletteEntries(skills: Array<{ name: string; detail?: string }>): PaletteEntry[] {
-  return (Array.isArray(skills) ? skills : []).slice(0, PALETTE_SOURCE_ROWS_MAX).map((sk) => ({
-    label: boundLabel(`skill:${sk.name}`),
-    category: "skill" as const,
-    detail: boundDetail(sk.detail ?? `inject /${sk.name}`),
-    action: { type: "skill" as const, name: sk.name },
-  }));
+  const out: PaletteEntry[] = [];
+  for (const sk of safeList(skills, PALETTE_SOURCE_ROWS_MAX)) {
+    const name = palStr(safeGet(sk, "name"));
+    if (name === undefined) continue;
+    const detail = palStr(safeGet(sk, "detail"));
+    out.push({
+      label: boundLabel(`skill:${name}`),
+      category: "skill" as const,
+      detail: boundDetail(detail ?? `inject /${name}`),
+      action: { type: "skill" as const, name },
+    });
+  }
+  return out;
 }
 
 /** Palette session rows from metadata summaries (newest first, capped). */
@@ -255,10 +365,16 @@ export function sessionPaletteEntries(
   summaries: ReadonlyArray<{ id: string; cwd: string }>,
   limit = 20,
 ): PaletteEntry[] {
-  return (Array.isArray(summaries) ? summaries : []).slice(0, clampTuiCap(limit, 20, 100)).map((s) => ({
-    label: boundLabel(`session:${s.id}`),
-    category: "session" as const,
-    detail: boundDetail(s.cwd),
-    action: { type: "session" as const, id: s.id },
-  }));
+  const out: PaletteEntry[] = [];
+  for (const s of safeList(summaries, clampTuiCap(limit, 20, 100))) {
+    const id = palStr(safeGet(s, "id"));
+    if (id === undefined) continue;
+    out.push({
+      label: boundLabel(`session:${id}`),
+      category: "session" as const,
+      detail: boundDetail(safeGet(s, "cwd")),
+      action: { type: "session" as const, id },
+    });
+  }
+  return out;
 }

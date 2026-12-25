@@ -177,3 +177,34 @@ describe("error visibility (fake provider, error buried mid-output)", () => {
     }
   }, 60_000);
 });
+
+describe("W1-m tool-output entry bounds", () => {
+  test("junk shapes degrade, never throw; NaN caps cannot unbound the store", () => {
+    expect(isErrorLine(null as never)).toBe(false);
+    expect(shapeToolOutput(null as never, null as never, null as never).text).toBe("");
+    const big = `error boom\n${"y\n".repeat(6000)}`;
+    const nanBudget = shapeToolOutput(big, { headTailChars: NaN, errorContextLines: NaN }, new ToolOutputStore());
+    expect(nanBudget.shaped).toBe(true);
+    expect(nanBudget.text.length).toBeLessThanOrEqual(10_600);
+    const noStore = shapeToolOutput(big, { headTailChars: 100, errorContextLines: 1 }, null as never);
+    expect(noStore.id).toBeUndefined();
+    expect(noStore.text).toContain("not stored");
+    expect(noStore.text).not.toContain("OUTPUT undefined");
+    const store = new ToolOutputStore({ maxEntries: NaN, maxTotalChars: NaN });
+    for (let i = 0; i < 200; i++) store.put("z".repeat(1000));
+    expect(store.size).toBe(64);
+    expect(new ToolOutputStore(null as never).put(null as never)).toBe("out-1");
+    const s2 = new ToolOutputStore();
+    const id = s2.put("a\nb\nc");
+    expect(s2.get(id, NaN, NaN)).toBe("1|a\n2|b\n3|c");
+  });
+  test("tail caps honoured for junk numbers; lines=0 keeps no tail lines", () => {
+    expect(errorPreservingTail(null as never)).toBe("");
+    const many = `error first\n${"y\n".repeat(100)}`;
+    expect(errorPreservingTail(many, NaN, NaN).length).toBeLessThanOrEqual(4000);
+    expect(errorPreservingTail(many, -1, -5).length).toBeLessThanOrEqual(64);
+    const zero = errorPreservingTail(many, 0, 4000);
+    expect(zero).toContain("error first");
+    expect(zero.split("\n").length).toBeLessThanOrEqual(4);
+  });
+});

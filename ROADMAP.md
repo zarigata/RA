@@ -8267,6 +8267,57 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     verification owed next run;
     CONFIG_FILE_MAX_BYTES
     director-gated.
+  - [x] **W1-m liveness-probe full
+    verification CLOSED 2026-12-25
+    loop 0046Z at 0a0e2e6:** sharded
+    offline temp-HOME shard-00
+    4600 pass/2 skip/2 fail (333
+    files), shard-01 2206/1 (252);
+    all 3 fails solo-proven outside
+    slice (pack-inventory temp-HOME
+    x2, solo real-HOME 7/0; cli
+    render-bounds 13.5s load
+    timeout, solo temp-HOME 5/0)
+    -> effective ra 6809 pass/2
+    skip/0; anubis 545/5skip/0
+    (54 files). Single-run clean
+    NOT claimed. Logic-only, no
+    screenshots. Residual: next
+    W1-m delegate beyond
+    liveness-probe;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
+  - [x] **W1-m tool-output entry
+    bounds (2026-12-25 loop 0046Z):**
+    junk shapes raw-threw (null
+    raw/policy/store/caps/text),
+    NaN store caps defeated
+    eviction (200 entries kept,
+    unbounded session store),
+    NaN/negative budgets and tail
+    caps unhonoured, lines=0
+    sliced whole output back in,
+    missing store would label a
+    phantom OUTPUT id. Fix:
+    unreadable degrades to
+    defaults/empty, numbers
+    sanitise to documented bands
+    (headTail 1..100000 default
+    10000, store caps finite),
+    no-store marker names re-run
+    instead of retrieval. Proof:
+    +2 tests in
+    ra/tests/tool-output.test.ts
+    (already offline-registered),
+    negative control pre-fix
+    9 pass/2 fail, scoped+
+    neighbours 32/0 (3 files,
+    brand inventory regen).
+    Logic-only, no screenshots.
+    Residual: full sharded
+    verification owed next run;
+    CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh 2026-12-23 (meta-watch;
     DONE 2026-12-24 daily):** dated `gemini-helium`
     profile (public Dec 18, adapted from Gemini 4

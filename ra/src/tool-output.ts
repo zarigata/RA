@@ -38,9 +38,28 @@ const ERROR_PATTERNS: RegExp[] = [
   /^(Error|error|ERROR)[:\s]/,
 ];
 
+/** W1-m entry bounds (PROVISIONAL, 2026-12-25): junk shapes raw-threw
+ *  (null raw/policy/store/caps/text), NaN store caps defeated eviction
+ *  (unbounded session store), NaN/negative budgets and tail caps were
+ *  not honoured, and lines=0 sliced the whole output back in.
+ *  Unreadable degrades to defaults/empty, numbers sanitise to the
+ *  documented bands; normal behaviour byte-identical. */
+const finiteOr = (v: unknown, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
+const clampInt = (v: unknown, fallback: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, Math.floor(finiteOr(v, fallback))));
+const safeGet = (v: unknown, key: string): unknown => {
+  try { return v && typeof v === "object" ? (v as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+};
+export const TOOL_OUTPUT_HEAD_TAIL_DEFAULT = 10_000;
+export const TOOL_OUTPUT_HEAD_TAIL_MAX = 100_000; // matrix band 1000..100000
+export const TOOL_OUTPUT_STORE_MAX_ENTRIES = 10_000;
+export const TOOL_OUTPUT_STORE_MAX_CHARS = 64_000_000;
+
 /** Does this line carry error signal that must survive shaping? */
 export function isErrorLine(line: string): boolean {
-  return ERROR_PATTERNS.some((re) => re.test(line));
+  return typeof line === "string" && ERROR_PATTERNS.some((re) => re.test(line));
 }
 
 export interface ToolOutputStoreCaps {
@@ -66,14 +85,15 @@ export class ToolOutputStore {
   private readonly maxTotalChars: number;
 
   constructor(caps: ToolOutputStoreCaps = {}) {
-    this.maxEntries = Math.max(1, Math.floor(caps.maxEntries ?? 64));
-    this.maxTotalChars = Math.max(1024, Math.floor(caps.maxTotalChars ?? 8_000_000));
+    this.maxEntries = clampInt(safeGet(caps, "maxEntries"), 64, 1, TOOL_OUTPUT_STORE_MAX_ENTRIES);
+    this.maxTotalChars = clampInt(safeGet(caps, "maxTotalChars"), 8_000_000, 1024, TOOL_OUTPUT_STORE_MAX_CHARS);
   }
 
   put(text: string): string {
+    const safe = typeof text === "string" ? text : "";
     const id = `out-${++this.seq}`;
-    this.outputs.set(id, { lines: text.split("\n"), chars: text.length });
-    this.totalChars += text.length;
+    this.outputs.set(id, { lines: safe.split("\n"), chars: safe.length });
+    this.totalChars += safe.length;
     while (this.outputs.size > 1 && (this.outputs.size > this.maxEntries || this.totalChars > this.maxTotalChars)) {
       const oldest = this.outputs.keys().next().value as string;
       this.totalChars -= this.outputs.get(oldest)!.chars;
@@ -87,8 +107,8 @@ export class ToolOutputStore {
     const entry = this.outputs.get(id);
     if (!entry) return null;
     const lines = entry.lines;
-    const a = Math.max(1, start ?? 1);
-    const b = Math.min(lines.length, end ?? lines.length);
+    const a = Math.max(1, Math.floor(finiteOr(start, 1)));
+    const b = Math.min(lines.length, Math.floor(finiteOr(end, lines.length)));
     if (a > b) return "";
     return lines.slice(a - 1, b).map((l, i) => `${a + i}|${l}`).join("\n");
   }
@@ -117,13 +137,17 @@ const MARKER_ALLOWANCE = 600;
  * always in the head.
  */
 export function shapeToolOutput(raw: string, policy: ToolOutputPolicy, store: ToolOutputStore): ShapedToolOutput {
-  const lines = raw.split("\n");
+  const safeRaw = typeof raw === "string" ? raw : "";
+  const lines = safeRaw.split("\n");
   const totalLines = lines.length;
-  if (raw.length <= policy.headTailChars) {
-    return { text: raw, shaped: false, totalLines, omittedLines: 0, errorLinesKept: 0 };
+  const budget = clampInt(safeGet(policy, "headTailChars"), TOOL_OUTPUT_HEAD_TAIL_DEFAULT, 1, TOOL_OUTPUT_HEAD_TAIL_MAX);
+  if (safeRaw.length <= budget) {
+    return { text: safeRaw, shaped: false, totalLines, omittedLines: 0, errorLinesKept: 0 };
   }
-  const id = store.put(raw);
-  const budget = policy.headTailChars;
+  const usableStore = store && typeof (store as ToolOutputStore).put === "function" ? store : null;
+  let id: string | undefined;
+  try { id = usableStore?.put(safeRaw); } catch { id = undefined; }
+  if (typeof id !== "string" || !id) id = undefined;
   const headBudget = Math.floor(budget * 0.4);
   const tailBudget = Math.floor(budget * 0.4);
   const errorBudget = budget - headBudget - tailBudget;
@@ -146,7 +170,7 @@ export function shapeToolOutput(raw: string, policy: ToolOutputPolicy, store: To
   }
 
   // Error excerpts from the omitted middle, ± context lines.
-  const ctx = Math.max(0, policy.errorContextLines);
+  const ctx = clampInt(safeGet(policy, "errorContextLines"), 0, 0, 50);
   const kept = new Set<number>();
   for (let i = headEnd; i < tailStart; i++) {
     if (!isErrorLine(lines[i]!)) continue;
@@ -168,7 +192,9 @@ export function shapeToolOutput(raw: string, policy: ToolOutputPolicy, store: To
   }
 
   const omitted = tailStart - headEnd;
-  const marker = `[RA tool-output ${id}: lines ${headEnd + 1}–${tailStart} of ${totalLines} omitted (${omitted} lines). ${errorLinesKept ? `${errorLinesKept} error line(s) preserved below. ` : ""}Retrieve exact lines with: OUTPUT ${id} <start>-<end>]`;
+  const marker = id
+    ? `[RA tool-output ${id}: lines ${headEnd + 1}–${tailStart} of ${totalLines} omitted (${omitted} lines). ${errorLinesKept ? `${errorLinesKept} error line(s) preserved below. ` : ""}Retrieve exact lines with: OUTPUT ${id} <start>-<end>]`
+    : `[RA tool-output: lines ${headEnd + 1}–${tailStart} of ${totalLines} omitted (${omitted} lines). ${errorLinesKept ? `${errorLinesKept} error line(s) preserved below. ` : ""}Full output not stored (no usable store); re-run the tool to retrieve.]`;
   const parts = [
     lines.slice(0, headEnd).join("\n"),
     marker,
@@ -178,7 +204,9 @@ export function shapeToolOutput(raw: string, policy: ToolOutputPolicy, store: To
   let text = parts.join("\n");
   if (text.length > budget + MARKER_ALLOWANCE) {
     // Pathological single-line outputs: hard-trim the tail segment.
-    text = `${text.slice(0, budget)}\n[RA tool-output ${id}: hard-trimmed; retrieve with OUTPUT ${id} <start>-<end>]`;
+    text = id
+      ? `${text.slice(0, budget)}\n[RA tool-output ${id}: hard-trimmed; retrieve with OUTPUT ${id} <start>-<end>]`
+      : `${text.slice(0, budget)}\n[RA tool-output: hard-trimmed; full output not stored, re-run the tool]`;
   }
   return { text, shaped: true, id, totalLines, omittedLines: omitted, errorLinesKept };
 }
@@ -190,21 +218,24 @@ export function shapeToolOutput(raw: string, policy: ToolOutputPolicy, store: To
  * error is usually the informative one.
  */
 export function errorPreservingTail(text: string, lines = 12, maxChars = 4000): string {
+  const safeText = typeof text === "string" ? text : "";
+  const safeLines = clampInt(lines, 12, 0, 10_000);
+  const safeMaxChars = clampInt(maxChars, 4000, 64, 1_000_000);
   // W2: line count alone does not bound size — 12 lines can be 12 MB.
   // Cap each rendered line and the total; the cap is labelled.
   const capLine = (l: string): string => (l.length > 400 ? `${l.slice(0, 400)}…[line capped]` : l);
-  const ls = text.split("\n");
-  if (ls.length <= lines && text.length <= maxChars) return text;
-  const tailStart = Math.max(0, ls.length - lines);
+  const ls = safeText.split("\n");
+  if (ls.length <= safeLines && safeText.length <= safeMaxChars) return safeText;
+  const tailStart = Math.max(0, ls.length - safeLines);
   const earlyErrors: string[] = [];
   for (let i = 0; i < tailStart && earlyErrors.length < 6; i++) {
     if (isErrorLine(ls[i]!)) earlyErrors.push(`${i + 1}|${capLine(ls[i]!)}`);
   }
   const head = earlyErrors.length ? `[earlier error lines]\n${earlyErrors.join("\n")}\n…\n` : "…\n";
-  let out = `${head}${ls.slice(-lines).map(capLine).join("\n")}`;
-  if (out.length > maxChars) {
-    const keepHead = Math.min(head.length, Math.floor(maxChars * 0.4));
-    out = `${out.slice(0, keepHead)}…[tail capped at ${maxChars} chars]…\n${out.slice(-(maxChars - keepHead))}`;
+  let out = `${head}${ls.slice(tailStart).map(capLine).join("\n")}`;
+  if (out.length > safeMaxChars) {
+    const keepHead = Math.min(head.length, Math.floor(safeMaxChars * 0.4));
+    out = `${out.slice(0, keepHead)}…[tail capped at ${safeMaxChars} chars]…\n${out.slice(-(safeMaxChars - keepHead))}`;
   }
   return out;
 }

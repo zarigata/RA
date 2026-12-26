@@ -10009,6 +10009,55 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond tui
+    overlays: anubis routing.ts
+    entry bounds DONE 2026-12-26
+    (loop 0046Z; lanes/lane/
+    completions/resume/promptup-
+    project already entry-bounded):**
+    Symbol model, throwing config/
+    env/provider getters and
+    non-string baseURL/RA_ROUTING
+    raw-threw, junk small_model
+    (42) was returned as the model,
+    a string budget cap was coerced.
+    Now PROVISIONAL: safe accessors
+    at every entry (unreadable =
+    absent: local-first, no cap, not
+    cloud), only non-empty string
+    model pins count, numbers never
+    coerced, own-key provider lookup
+    (__proto__ safe), model/baseURL
+    scan caps, ROUTING_MODES frozen;
+    sane output byte-identical
+    (snapshot old-vs-new 0 diffs).
+    Proof: +4 tests routing-entry-
+    bounds (605 offline entries),
+    negative control pre-fix 1
+    pass/3 fail, scoped neighbours
+    48/0, full sharded at 467733f
+    anubis 540/2skip/0 (53 files),
+    ra 6,540 pass/8 fail of 6,548
+    (timeout/fake-provider shard
+    flakes), every failing file
+    green solo (board-p55 10/0,
+    workflows 19/0, tool-output
+    20/0, tool-set-preset 13/0,
+    sessions-v2 9/0, cli-session-
+    mcp-render-bounds 4/0,
+    checkpoint-rewind-import 8/0)
+    — effective 6,548/0, no clean
+    single-pass green claimed.
+    Logs: goal hidden_files
+    verify-0046/. Logic-only, no
+    screenshots.
+    Residual: W1-m delegate queue
+    beyond routing (next unbounded
+    entry delegate);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

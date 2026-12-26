@@ -10621,6 +10621,41 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (remaining legion/* runtime: apply-profiles-cli hostile
     re-read audit); CONFIG_FILE_MAX_BYTES director-gated;
     contention fails owed quiet-tree solo re-runs.
+  - [x] **W1-m delegate beyond legion/cache: apply-profiles-cli
+    hostile-content bounds DONE 2026-12-26 (daily evolution):**
+    argv/file inputs carry no hostile getters, but draft CONTENT
+    was trusted past the byte caps — probe pre-fix duplicate id
+    in one batch inserted 3x (count pins then counted
+    duplicates), >256 entries / oversize entry died as uncaught
+    stack dumps, updateCountPins throwing (total >100k) ran
+    AFTER the matrix write leaving a partial apply, and
+    applyCandidatesToMatrix had the same in-batch duplicate
+    hole (its idempotence checked only the original source).
+    Now PROVISIONAL: batch seen-set dedupe in both paths, both
+    outputs fully computed before either write, pilot refusals
+    rethrown as refuse-by-name with nothing written; sane
+    inserts/pins/stdout unchanged. Proof: +5 tests
+    legion-apply-profiles-hostile-bounds (628 offline entries),
+    negative control 0 pass/5 fail pre-fix, scoped neighbours
+    26/0 (bench-external-read-bounds + legion-readdir-refusal +
+    pilot-toolworkers hostile + new) and 52/0 (harness-matrix +
+    pilot-fix-workflow + lead-pilot entry bounds). Full sharded
+    verify + brand regen + screenshot banked in the daily
+    checkpoint (claims/ra-daily-2026-12-26.md). Logic-only.
+    Residual: legion/* runtime hostile audit complete;
+    CONFIG_FILE_MAX_BYTES director-gated; contention fails owed
+    quiet-tree solo re-runs.
+  - [ ] **Meta 2026-12-26 queue:** matrix-refresh audit
+    (`ling-3.3-flash` dated profile, `hy4.1-flash` vs existing
+    `hy4-flash` alias check, `kimi-k3.2-flash` access-notes
+    refresh — OpenRouter live Dec 25, direct contact-sales,
+    weights pending; smoke-passed only); MCP Inspector 2.21
+    follow-up (IPv6 blocked-address completeness +
+    Server-Cards catalog-import provenance before any import
+    path); skills loading/provenance audit with the Dec 25
+    supply-chain item (SEP-2640 SHA-256 manifest pattern,
+    Qwen Code 0.32 installed-path execution as the warning).
+    See docs/META_LOG.md 2026-12-26.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

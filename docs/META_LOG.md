@@ -6,6 +6,137 @@
 
 ---
 
+## 2026-12-26 — Qwen Code 0.32 breaks Skills loading; Kimi Flash API live via OpenRouter; MCP Inspector security release; Ling-3.3/Hy4.1 open weights
+
+Web sweep Dec 25-26 (sources linked; vendor/secondary labelled).
+Headline: **no new frontier checkpoint** — Claude Code 2.1.358
+(Dec 24) / Codex 0.180.0 (Dec 23) / OpenCode 2.6.7 stand
+[secondary changelog trackers], so Dec 25 "no harness release"
+is EXTENDED, not repeated: Qwen Code 0.32.0 (Dec 26) ships a
+breaking Skills-loading change + experimental Swarm runtime,
+and T3 Code v0.1.18 adds on-demand MCP servers. Kimi K3.2 Flash
+API went live Dec 25 via OpenRouter/Vercel at list rates while
+Moonshot direct stays contact-sales and weights stay pending.
+Open-weight drops Ling-3.3-flash (MIT) + Hy4.1 Flash are
+full-node class, not local picks. MCP Inspector 2.21.0 patches
+three security flaws; v1 line EOL Jan 1, 2027.
+[Qwen Code 0.32.0](https://vibecoding.inc/articles/qwen-code-cli-v0-32-0-ships-breaking-skills-change-and-swarm-runtime) ·
+[agent changelog](https://agentvera.dev/en/agent-changelog/) ·
+[MCP Inspector](https://vibecoding.inc/articles/mcp-inspector-patches-security-flaws-adds-server-cards) ·
+[Kimi Flash access](https://ai-on-mac.com/articles/kimi-k3-2-flash-mac-en/)
+
+### 1. Usage — 1214 crown CONFIRMED, share flat
+
+- BenchLeader (data 26 Dec): DeepSeek V4.1 Flash 1214 **40.2%**
+  of OpenRouter week (1017 11.8%) and **13.5%** combined across
+  7 platforms (1017 5.6%; DeepSeek lab 37.5%). Dec 25 entry
+  CONFIRMED, numbers EXTENDED: OpenRouter 40.3% → 40.2%,
+  combined flat 13.5%. OpenRouter's own rankings (through
+  Dec 25) agree on order: 1214 107T tokens/week (+25%), 1017
+  31.4T (−53%) [primary]. Volume ≠ spend/quality.
+  [BenchLeader usage](https://www.benchleader.com/usage) ·
+  [OpenRouter rankings](https://openrouter.ai/rankings?week=2026-12-24)
+
+### 2. Boards — frozen-board stance CONFIRMED; harness-lift claim logged
+
+- No Dec 25-26 move found on SWE-bench Verified/Pro,
+  Terminal-Bench, Aider Polyglot, or LiveCodeBench official
+  boards; aggregators still cite the December leaders already
+  logged (Terminal-Bench 4.1 Copilot Fusion 71.2% [secondary]).
+  Dec 25 frozen-board stance CONFIRMED.
+- EXTENDED (evidence class, not a board move): Future AGI's
+  Dec 21 LiveCodeBench issue reports its Omega harness lifting
+  DeepSeek V4.1 Flash 1214 on Aider Polyglot-225 pass@1
+  45.33% → 80.44% and LiveCodeBench v6 85.88% → 92.80%
+  [vendor self-report in a public issue, deterministic
+  grading claimed, not board-accepted]. Harness lift of this
+  size is exactly RA's thesis — and exactly why provenance
+  labelling matters; no profile number changes on it.
+  [Omega submission](https://github.com/LiveCodeBench/LiveCodeBench/issues/179) ·
+  [benchmark index](https://llmbenchmark.ai/benchmarks)
+
+### 3. Models — Kimi Flash EXTENDED; Ling/Hy4.1 weights; LLM-jp local candidate
+
+- Kimi K3.2 Flash: Dec 25 "self-serve API NOT yet live"
+  CORRECTED in part — OpenRouter + Vercel AI Gateway went
+  live Dec 25 at $0.30/$1.20 ($0.006 cached), served by
+  Moonshot; direct platform still contact-sales Dec 26, open
+  weights still pending (no HF weights, no Ollama tag)
+  [secondary, primary repos checked by sources]. AA Index
+  44 [secondary]. Existing `kimi-k3.2-flash` profile stands;
+  access-notes refresh queued.
+- Ling-3.3-flash (Ant inclusionAI, Dec 25): MIT open weights,
+  560B total / 25B active, 1M ctx, no hosted free API,
+  self-deploy needs a full node [secondary]. Hy4.1 Flash
+  (Tencent): open weights, 220B / ~12B active, 1M ctx, INT4
+  available, Tencent Hy License [secondary]. Neither is a
+  local lane; dated-profile audit queued (alias-collision
+  check first — `hy4-flash` already exists).
+- LLM-jp-4.2-8b-thinking (NII, Dec 25): ~8.6B dense, Apache
+  2.0, FP8 + GGUF + EAGLE-3 draft published, RL experts for
+  math/code/SWE merged [vendor via secondary]. Genuinely
+  local-runnable class — watch/profile candidate, no
+  independent coding score yet.
+  [Ling/Hy4.1](https://dev.to/xdguo19/free-llm-update-dec-26-2026-ling-33-flash-and-hy41-flash-open-weights-1m-context-1inj) ·
+  [LLM-jp-4.2](https://tsnmedia.org/llm-jp-4-2-8b-thinking/) ·
+  [Kimi/GLM/Ling digest](https://www.bam.dog/issues/2026-12-25)
+
+### 4. Harness/MCP/skills — Skills semantics move; Inspector security
+
+- Qwen Code 0.32.0 (Dec 26, CLI+Desktop+SDK): BREAKING —
+  Serve no longer copies Skills per turn; skills run from
+  installed paths (relative imports/hooks/discovery
+  preserved); experimental multi-agent Swarm runtime
+  [vendor via secondary]. Installed-path execution raises
+  the provenance bar — same direction as Dec 25's stealer
+  warning, which remains single-source uncorroborated today.
+- MCP Inspector v2.21.0 + v1.0.10 backport (Dec 26): three
+  vulns fixed (MCP App keyboard-focus hijack, incomplete
+  IPv6 blocked-address checks, download-prompt persistence),
+  Server Cards catalog import (`--server-card`), v1 EOL
+  Jan 1, 2027 [official via secondary]. RA audit queued:
+  IPv6 blocked-address coverage + catalog-import provenance.
+- Skills over MCP (SEP-2640) GA since Dec 18: server
+  publishes SKILL.md folders as resources with per-file
+  SHA-256 digests for host approval [secondary + SDK docs].
+  Digest-bound approval is the mitigation pattern for the
+  skills supply-chain queue item; auto-surface stays a
+  director call.
+- T3 Code v0.1.18 (Dec 26): built-in Copilot, on-demand MCP
+  servers (start on first use) [secondary] — lazy MCP start
+  CONFIRMS RA's pooled/lazy direction.
+  [Skills over MCP](https://blog.bokvi.com/blog/skills-over-mcp-ga/) ·
+  [T3 Code](https://vibehacker.com/news/t3-code-v0-1-18-adds-built-in-github-copilot-and-a-2026-usage-recap)
+
+### 5. Local scene — Ollama stands; llama.cpp nightlies move
+
+- No Ollama release past v0.40.26 (Dec 24) found Dec 25-26 —
+  Dec 25 entry CONFIRMED. llama.cpp nightlies b13710 →
+  b13714 [secondary tracker]; v1.2.0 stable stands. LM
+  Studio 0.4.32 (Dec 19) is the newest found [secondary].
+  No new local model pick: Ling/Hy4.1/GLM-5.4 weights are
+  datacentre-class; LLM-jp-4.2-8b is the only new
+  home-runnable candidate and it is unproven for coding.
+  [releases tracker](https://forthejob.dev/releases) ·
+  [Ollama vs LM Studio](https://thepromptbench.com/local-models/ollama-vs-lmstudio/)
+
+### Queue added today
+
+- Matrix-refresh audit: `ling-3.3-flash` dated profile +
+  `hy4.1-flash` vs existing `hy4-flash` alias check +
+  `kimi-k3.2-flash` access-notes refresh (OpenRouter live,
+  direct contact-sales, weights pending). Smoke-passed only.
+- MCP Inspector follow-up: audit RA MCP client/inspector
+  surface for IPv6 blocked-address completeness and
+  Server-Cards-style catalog import provenance (named
+  approval + digest pin) before any import path exists.
+- Skills loading audit (with Dec 25 supply-chain item):
+  verify RA never executes skill code from unpinned paths;
+  SEP-2640 SHA-256 manifest pattern as the approval model.
+- Watch: Kimi Flash weights/self-serve dates; Qwen Swarm
+  runtime shape; Omega harness-lift replication; LLM-jp-4.2
+  independent coding scores; 5.6 independent rows.
+
 ## 2026-12-25 — Christmas quiet: no new frontier; Ollama 0.40.26 + vLLM 0.36; Kimi Flash profile lands; skills-stealer warning
 
 Web sweep Dec 24-25 (sources linked; vendor/secondary labelled).

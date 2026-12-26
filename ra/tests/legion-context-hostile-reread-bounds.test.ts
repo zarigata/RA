@@ -8,8 +8,8 @@
 // no files, unreadable element -> that entry only), control-char
 // paths invalid. Sane packets byte-identical.
 
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildContextPacket, compressReturn } from "../src/legion/context.ts";
@@ -17,6 +17,7 @@ import { buildContextPacket, compressReturn } from "../src/legion/context.ts";
 const dir = mkdtempSync(join(tmpdir(), "ra-ctx-hostile-"));
 writeFileSync(join(dir, "a.txt"), "hello");
 writeFileSync(join(dir, "b.txt"), "world");
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("context packet hostile re-read bounds", () => {
   test("sane packet unchanged", () => {

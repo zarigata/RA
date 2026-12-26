@@ -70,10 +70,24 @@ export function savePrefs(patch: Partial<TuiPrefs>, path = prefsPath()): PrefsSa
     };
   }
   const merged: TuiPrefs = { ...loadPrefs(path), ...patch };
+  // Save/load cap symmetry: unknown keys are preserved by design, so a
+  // compact near-cap file re-serialised pretty (or a huge patch value)
+  // crossed PREFS_MAX_BYTES and the loader then read {} — onboarded
+  // lost, later saves refusing the oversize file forever. Pretty when
+  // it fits (byte-identical normal path), compact when only that fits
+  // (keys never shed silently), else refuse by name, file untouched.
+  let body = JSON.stringify(merged, null, 2) + "\n";
+  if (Buffer.byteLength(body) > PREFS_MAX_BYTES) body = JSON.stringify(merged) + "\n";
+  if (Buffer.byteLength(body) > PREFS_MAX_BYTES) {
+    return {
+      ok: false, path, prefs: merged,
+      error: `prefs would serialise to ${Buffer.byteLength(body)} bytes, over the ${PREFS_MAX_BYTES}-byte read cap; refusing to write an unloadable prefs file — trim unknown keys in ${path}, then retry`,
+    };
+  }
   try {
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(merged, null, 2) + "\n");
+    writeFileSync(tmp, body);
     renameSync(tmp, path);
     return { ok: true, path, prefs: merged };
   } catch (e) {

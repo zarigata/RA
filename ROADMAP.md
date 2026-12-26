@@ -1191,6 +1191,29 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   `16 * 10216 * 1024` (~160 MiB, same value as director-gated
   CONFIG_FILE_MAX_BYTES family) — audit only, do not change
   without director word on the family.
+- [x] TUI prefs save/load cap symmetry (2026-12-26 loop 2216Z):
+  savePrefs serialised merged prefs pretty and unbounded while
+  loadPrefs refuses over PREFS_MAX_BYTES (256 KiB, oversize reads
+  as {}) — proven live on b24ea80: compact 261,208-byte tui.json
+  (4,300 unknown keys preserved by design + onboarded:true) loaded,
+  one theme save re-serialised pretty to 278,437 bytes, reload {}
+  (onboarded lost, wizard re-asks), later saves refused forever;
+  huge patch likewise wrote unloadable file. Fix at savePrefs
+  funnel: pretty when it fits (byte-identical normal), compact when
+  only that fits (keys never shed silently), else refuse by name,
+  file byte-identical, UTF-8 bytes. Proof: tui-prefs-save-cap 4/0
+  registered offline (negative control pre-fix 1 pass/3 fail),
+  neighbours 15/0 across 3 files, brand inventory regen,
+  `docs/assets/tui-prefs-save-cap-2026-12-26.txt`. Logic-only, no
+  screenshots. Full sharded verify (4 shards, temp HOME,
+  claims/verify-2216.log.*): ra offline 6,760 pass/4 fail across
+  584 files — brand-inventory drift (regen, solo with drift 16/0) +
+  pack-inventory temp-HOME class (solo real-HOME 7/0) + 1 shard-00
+  fail name tail-truncated in log, NOT claimed green, solo re-check
+  owed; anubis 586 pass/2 skip/0 fail (59 files, temp HOME).
+  Residual candidates: char-vs-byte write checks in mcp-tasks /
+  mcp-skills approvals / mcp tool cache (`body.length` vs byte cap,
+  multibyte keys/names); approvals config family director-gated.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

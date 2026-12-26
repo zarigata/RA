@@ -1,0 +1,15 @@
+TUI prefs save-cap proof (2026-12-26 loop 2216Z, logic-only)
+Pre-fix (b24ea80): savePrefs serialised the merged prefs pretty and
+unbounded while loadPrefs refuses over PREFS_MAX_BYTES (256 KiB,
+oversize reads as {}). Unknown keys are preserved by design, so a
+compact 261,208-byte tui.json (4,300 unknown keys + onboarded:true)
+loaded fine, then one theme save re-serialised pretty to 278,437
+bytes: reload read {}, onboarded lost (wizard re-asks), and every
+later save refused the oversize file forever. A huge patch value
+(300k theme) likewise wrote a 300,018-byte unloadable file.
+Post-fix at the savePrefs funnel: pretty when it fits (byte-identical
+normal path), compact when only that fits (keys never shed silently),
+else refuse by name with the existing file byte-identical; UTF-8
+bytes counted, not chars.
+Tests: tui-prefs-save-cap 4/0 registered offline (negative control
+pre-fix 1 pass/3 fail), neighbours combined 15/0 across 3 files.

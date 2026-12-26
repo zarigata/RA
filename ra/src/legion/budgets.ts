@@ -79,6 +79,13 @@ export class BudgetLedger {
   settle(id: string, actualTokens: number): number {
     const key = saneId(id);
     if (key === null) return 0;
+    // Hostile re-read bound (W1-m, 2026-12-26; PROVISIONAL): settle
+    // only against an outstanding reservation. A duplicate settle
+    // double-counted spend (100 settled twice -> 200 spent, phantom
+    // over-cap), and settling a never-reserved id recorded spend
+    // from nowhere. Both now record nothing and return 0; reserving
+    // the id again re-arms settle. Sane reserve->settle unchanged.
+    if (!this.reserved.has(key)) return 0;
     this.reserved.delete(key);
     const cap = this.caps.get(key);
     // Junk actuals settle at the cap: spend is never under-counted

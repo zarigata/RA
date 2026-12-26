@@ -40,16 +40,25 @@ export function scopesOverlap(a: string, b: string): boolean {
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
-/** Snapshot caller scopes; any junk shape degrades to whole-tree. */
+/** Snapshot caller scopes; any junk shape degrades to whole-tree.
+ *  Hostile re-read bounds (W1-m, 2026-12-26; PROVISIONAL): length is
+ *  read ONCE and elements are read by index, never via the iterator
+ *  protocol — a Proxy whose length said 1 but whose iterator yielded
+ *  100k scopes (or never ended) copied unbounded past CLAIM_SCOPES_MAX,
+ *  and a length getter flipping between reads changed the verdict
+ *  mid-snapshot. Non-integer/negative length is whole-tree. */
 function snapshotScopes(scopes: string[]): string[] | null {
   try {
     if (!Array.isArray(scopes)) return [""];
-    if (scopes.length === 0) return null; // claims nothing
-    if (scopes.length > CLAIM_SCOPES_MAX) return [""];
+    const len: unknown = scopes.length;
+    if (typeof len !== "number" || !Number.isInteger(len) || len < 0) return [""];
+    if (len === 0) return null; // claims nothing
+    if (len > CLAIM_SCOPES_MAX) return [""];
     const copy: string[] = [];
-    for (const s of scopes) {
+    for (let i = 0; i < len; i++) {
+      const s: unknown = scopes[i];
       if (isWholeTree(s)) return [""];
-      copy.push(s);
+      copy.push(s as string);
     }
     return copy;
   } catch {

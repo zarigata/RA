@@ -623,3 +623,4 @@ ra/tests/legion-run-cli-hostile-entry-bounds.test.ts
 ra/tests/legion-pilot-toolworkers-hostile-reread-bounds.test.ts
 ra/tests/legion-usage-hostile-reread-bounds.test.ts
 ra/tests/legion-context-hostile-reread-bounds.test.ts
+ra/tests/legion-claims-budgets-hostile-reread-bounds.test.ts

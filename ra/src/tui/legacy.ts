@@ -31,13 +31,84 @@ export interface TuiOptions {
   editReview?: "review" | "auto";
 }
 
-export async function startLegacyTui(opts: TuiOptions): Promise<void> {
+// W1-m entry bounds (loop 0446Z, PROVISIONAL): probe pre-fix
+// raw-threw TypeError/ENAMETOOLONG on null/junk/missing/huge cwd,
+// echoed a 100k-char sessionId unbounded to stderr, and persisted
+// junk effort/permissionMode/editReview/model (100k-char and
+// control-char modelOverride) into the session store. Snapshot
+// every field once through safe getters; junk optional fields are
+// dropped by name (fall back to session/config as if absent),
+// hostile values are never stringified/echoed, and a missing or
+// unusable cwd refuses by name instead of minting a session in
+// the wrong place. Sane inputs pass through unchanged.
+const LEGACY_CWD_MAX_CHARS = 4096;
+const LEGACY_MODEL_MAX_CHARS = 256;
+const LEGACY_SESSION_ID_MAX_CHARS = 128;
+const LEGACY_REMOTE_URL_MAX_CHARS = 2048;
+const LEGACY_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+function legacySafeGet(raw: unknown, key: string): unknown {
+  try {
+    return (raw as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function legacyCleanString(v: unknown, max: number): string | undefined {
+  return typeof v === "string" && v.length > 0 && v.length <= max && !LEGACY_CONTROL_RE.test(v)
+    ? v
+    : undefined;
+}
+
+function legacyEnum<T extends string>(v: unknown, allowed: readonly T[]): T | undefined {
+  return typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : undefined;
+}
+
+export function snapshotLegacyTuiOptions(raw: unknown): { options: TuiOptions; dropped: string[] } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("ra: legacy TUI options must be an object with a cwd string — refusing to start.");
+  }
+  const cwd = legacyCleanString(legacySafeGet(raw, "cwd"), LEGACY_CWD_MAX_CHARS);
+  if (!cwd) {
+    throw new Error("ra: legacy TUI cwd must be a non-empty path string (bounded, no control characters) — refusing to start.");
+  }
+  const dropped: string[] = [];
+  const pick = <T>(name: string, value: T | undefined): T | undefined => {
+    if (value === undefined && legacySafeGet(raw, name) !== undefined) dropped.push(name);
+    return value;
+  };
+  const options: TuiOptions = {
+    cwd,
+    headless: legacySafeGet(raw, "headless") ? true : undefined,
+    remoteUrl: pick("remoteUrl", legacyCleanString(legacySafeGet(raw, "remoteUrl"), LEGACY_REMOTE_URL_MAX_CHARS)) ?? null,
+    sessionId: pick("sessionId", (() => {
+      const v = legacyCleanString(legacySafeGet(raw, "sessionId"), LEGACY_SESSION_ID_MAX_CHARS);
+      return v && /^[A-Za-z0-9._-]+$/.test(v) ? v : undefined;
+    })()),
+    model: pick("model", (() => {
+      const v = legacyCleanString(legacySafeGet(raw, "model"), LEGACY_MODEL_MAX_CHARS);
+      return v && !/\s/.test(v) ? v : undefined;
+    })()),
+    effort: pick("effort", legacyEnum(legacySafeGet(raw, "effort"), ["low", "standard", "high"] as const)),
+    permissionMode: pick("permissionMode", legacyEnum(legacySafeGet(raw, "permissionMode"), ["ask", "auto", "read-only", "plan"] as const)),
+    editReview: pick("editReview", legacyEnum(legacySafeGet(raw, "editReview"), ["review", "auto"] as const)),
+  };
+  return { options, dropped };
+}
+
+export async function startLegacyTui(rawOpts: TuiOptions): Promise<void> {
+  const { options: opts, dropped } = snapshotLegacyTuiOptions(rawOpts);
+  if (dropped.length) {
+    console.error(`ra: ignoring invalid legacy TUI option(s): ${dropped.join(", ")} — using session/config defaults instead.`);
+  }
   ensureRaDirs();
   loadEnv(ANUBIS_HOME);
   // Check for active session pointer (set by `ra sessions --switch`)
   const activeSession = getActiveSession();
   if (activeSession && !opts.remoteUrl) {
-    opts.cwd = activeSession.cwd;
+    const activeCwd = legacyCleanString(activeSession.cwd, LEGACY_CWD_MAX_CHARS);
+    if (activeCwd) opts.cwd = activeCwd;
   }
   const config = applyEnvOverrides(applyProjectOverride(loadRaConfig(ANUBIS_HOME), opts.cwd));
   const remote = opts.remoteUrl ? new RemoteClient({ url: opts.remoteUrl }) : null;
@@ -50,11 +121,24 @@ export async function startLegacyTui(opts: TuiOptions): Promise<void> {
     else console.error(`ra: session '${opts.sessionId}' not found — starting the workspace session instead. Next: ra session list.`);
   }
   // P8 W1-B1/B3/B5: persisted front-door state + approval surfaces.
-  let effort: "low" | "standard" | "high" = opts.effort ?? session.effort ?? config.effort ?? "standard";
-  let permissionMode: "ask" | "auto" | "read-only" | "plan" = opts.permissionMode ?? session.permissionMode ?? config.permission?.mode ?? "ask";
-  let editReview: "review" | "auto" = opts.editReview ?? session.editReview ?? config.edit_review ?? "auto";
+  // W1-m: a session/config written by an older junk entry must not
+  // re-persist its bogus enums or oversized modelOverride forever.
+  let effort: "low" | "standard" | "high" =
+    opts.effort ?? legacyEnum(session.effort, ["low", "standard", "high"] as const) ??
+    legacyEnum(config.effort, ["low", "standard", "high"] as const) ?? "standard";
+  let permissionMode: "ask" | "auto" | "read-only" | "plan" =
+    opts.permissionMode ?? legacyEnum(session.permissionMode, ["ask", "auto", "read-only", "plan"] as const) ??
+    legacyEnum(config.permission?.mode, ["ask", "auto", "read-only", "plan"] as const) ?? "ask";
+  let editReview: "review" | "auto" =
+    opts.editReview ?? legacyEnum(session.editReview, ["review", "auto"] as const) ??
+    legacyEnum(config.edit_review, ["review", "auto"] as const) ?? "auto";
+  const cleanModel = (v: unknown): string | undefined => {
+    const s = legacyCleanString(v, LEGACY_MODEL_MAX_CHARS);
+    return s && !/\s/.test(s) ? s : undefined;
+  };
   if (opts.model) { session.modelOverride = opts.model; config.model = opts.model; }
-  else if (session.modelOverride) config.model = session.modelOverride;
+  else if (cleanModel(session.modelOverride)) config.model = cleanModel(session.modelOverride)!;
+  else if (session.modelOverride !== undefined) session.modelOverride = cleanModel(config.model);
   if (session.inProgress) { session.inProgress = undefined; console.log(`${APP_NAME}: previous turn was interrupted — session restored (/rewind returns to the last checkpoint).`); }
   const persistPrefs = () => {
     session.effort = effort;

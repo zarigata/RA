@@ -629,3 +629,4 @@ ra/tests/legion-cache-hostile-reread-bounds.test.ts
 ra/tests/legion-apply-profiles-hostile-bounds.test.ts
 ra/tests/skills-provenance-symlink-injection.test.ts
 ra/tests/skills-compat-provenance.test.ts
+ra/tests/silent-substitution-audit.test.ts

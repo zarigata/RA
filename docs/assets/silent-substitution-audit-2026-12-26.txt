@@ -1,0 +1,23 @@
+Silent-substitution pin audit — measured proof (logic-only, no Board/TUI surface changed)
+Date: 2026-12-26 (RA loop 1546Z). Recorded/mocked lanes only (fake provider), no paid runs.
+
+Probe on HEAD 8395bb1 (pre-fix): frontmatter pin fakelan/big -> fakelan/small
+ran small with fallbacks=null, substitutions=null, routing.chosen=fakelan/small
+(final only, no from/reason). Budget-downshift hook misnamed source as literal
+"tier". Airgap/capability-router/override/intelligence-routing likewise absent
+from the run record. Provider failover already named in TaskResult.fallbacks.
+
+Fix: executeTaskAgent funnel `substitute(to, reason)` — airgap-localize,
+agent-frontmatter-pin, capability-router, session-budget-breached (hook from
+fixed), model-override, intelligence-routing — attached as TaskResult
+`substitutions` (incl. policy-blocked/prompt-guard early returns).
+Project override (.ra/project.json) model/small_model changes now warn by name.
+
+Already correct, hostile-pinned: cwd ra.json mcp stripped untrusted + named;
+MCP skill approvals corrupt/missing fail closed; foreign CLAUDE.md/memory-bank/
+~/.claude never auto-loaded (AGENTS.md named opt-in loads labelled); store
+detection read-only (imports nothing).
+
+Tests: silent-substitution-audit 8/0 (negative control pre-fix 5 pass/3 fail);
+neighbours fallback-hint+init-trust-mcp+offline-list-drift+config-readers+
+mcp-skills combined 52/0; brand-inventory regen 13/0.

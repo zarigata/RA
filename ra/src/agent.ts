@@ -168,6 +168,12 @@ export interface TaskResult {
   host?: string;
   /** Populated when the primary model failed on a provider error and an explicit fallback candidate completed the work. */
   fallbacks?: FallbackEvent[];
+  /** Silent-substitution audit (2026-12-21 meta-watch): every pre-call
+   *  model substitution (airgap localize, frontmatter pin, capability
+   *  router, budget downshift, model override, intelligence routing)
+   *  named from→to+reason in the run record. Absent = the configured
+   *  model ran as assigned. Provider failover rides `fallbacks`. */
+  substitutions?: ModelSubstitutionEvent[];
   /** Harness profile in force at completion (P4.4) — the fallback model's after a failover. */
   harness?: string;
   /** P6.4 effort surface: the reasoning effort in force for this run
@@ -247,6 +253,15 @@ export interface TaskResult {
    *  provenance, breach) — present only when caps/checkpoint opted
    *  in; default run record unchanged. */
   longHorizon?: LongHorizonRecord;
+}
+
+export interface ModelSubstitutionEvent {
+  from: string;
+  to: string;
+  /** Named cause: airgap-localize | agent-frontmatter-pin |
+   *  capability-router | session-budget-breached | model-override |
+   *  intelligence-routing. */
+  reason: string;
 }
 
 export interface FallbackEvent {
@@ -2223,12 +2238,17 @@ async function executeTaskAgent(
           ? config.model ?? configured
           : config.small_model ?? configured;
       }
+  const substitutions: ModelSubstitutionEvent[] = [];
+  const substitute = (to: string, reason: string): void => {
+    if (to && to !== configured) substitutions.push({ from: configured, to, reason });
+    configured = to;
+  };
   const airgap = isAirgapped(config, env);
-  if (airgap) configured = localizeModel(configured, config.small_model ?? "ollama-lan/qwen3.8:latest");
+  if (airgap) substitute(localizeModel(configured, config.small_model ?? "ollama-lan/qwen3.8:latest"), "airgap-localize");
   const meta = loadAgentMeta(role, ctx.cwd);
   // Frontmatter model override takes precedence over config/tier assignment —
   // must be applied BEFORE the client is picked, or it never takes effect.
-  if (meta.model) configured = meta.model;
+  if (meta.model) substitute(meta.model, "agent-frontmatter-pin");
   // Provider Mosaic (ra.77): benchmark-driven capability routing. Picks the
   // best-profiled model for this agent's job across every configured
   // provider (local-biased), and returns a failover chain. Frontmatter pins
@@ -2241,18 +2261,19 @@ async function executeTaskAgent(
     const tierPinned = tier === "meta" || tier === "light";
     const routing = tierPinned ? null : await pickForJobLive(jobForRole(role, tier), config, env);
     if (routing) {
-      configured = routing.primary.model;
+      substitute(routing.primary.model, "capability-router");
       capabilityChain = routing.chain;
     }
   }
   // Budget guard: past budget.session_usd, cloud work downshifts to the local lane.
   const budgetDownshift = opts.pinModel ? null : downshiftForBudget(configured, config, undefined, config.provider as Record<string, { options?: { baseURL?: string } }> | undefined);
   if (budgetDownshift) {
-    configured = budgetDownshift;
-    emitGlobalHook("model.fallback", { from: meta.model ?? "tier", to: budgetDownshift, reason: "session budget breached" });
+    const from = configured;
+    substitute(budgetDownshift, "session-budget-breached");
+    emitGlobalHook("model.fallback", { from, to: budgetDownshift, reason: "session budget breached" });
   }
   // Context escalation (ra.78) pins the bigger-window model above all routing.
-  if (opts.modelOverride) configured = opts.modelOverride;
+  if (opts.modelOverride) substitute(opts.modelOverride, "model-override");
   // P7 M2: arm the provider-gateway choke point from config before any
   // provider call in this run (modes + budgets; the client enforces).
   const intelligence: ResolvedIntelligence = installIntelligencePolicy(config);
@@ -2278,7 +2299,7 @@ async function executeTaskAgent(
   const runLevel: Level = routingDecision.level;
   if (!routingPinned && intelligence.routingEnabled) {
     if (routingDecision.action === "route" && routingDecision.model) {
-      configured = routingDecision.model;
+      substitute(routingDecision.model, "intelligence-routing");
     } else if (
       routingDecision.action === "queue" ||
       (routingDecision.action === "deny" && candidatePolicyRejection(configured, intelligence, config))
@@ -2309,6 +2330,7 @@ async function executeTaskAgent(
         handoffPath,
         routing: routingRecord,
         level: runLevel,
+        ...(substitutions.length > 0 ? { substitutions: [...substitutions] } : {}),
       };
     }
   }
@@ -2319,7 +2341,8 @@ async function executeTaskAgent(
   // before any model call — Claude parity for prompt-guard hooks.
   const promptGuard = await runImportedHooksFor("tui.prompt.append", { prompt: task, cwd: ctx.cwd }, ctx.cwd);
   if (promptGuard.blocked) {
-    return { role, model: configured, output: `Error: imported hook blocked the prompt: ${promptGuard.reason ?? "denied"}` };
+    return { role, model: configured, output: `Error: imported hook blocked the prompt: ${promptGuard.reason ?? "denied"}`,
+      ...(substitutions.length > 0 ? { substitutions: [...substitutions] } : {}) };
   }
   // P8 W1-B1: one approval broker per run — ask prompts, edit
   // review, and cannot-check ask-mode all resolve through it.
@@ -2916,6 +2939,7 @@ async function executeTaskAgent(
       },
       toolSubset: { role: toolSubset.role, verbs: toolSubset.verbs ? [...toolSubset.verbs].sort() : "full", label: toolSubset.label },
       ...(fallbackEvents.length > 0 ? { fallbacks: [...fallbackEvents] } : {}),
+      ...(substitutions.length > 0 ? { substitutions: [...substitutions] } : {}),
     };
   };
   const spawn = async (subRole: string, subTask: string): Promise<string> => {

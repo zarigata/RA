@@ -468,6 +468,15 @@ export function applyProjectOverride(cfg: RaConfig, cwd: string): RaConfig {
   // keys never merge (they would execute/connect on load). Trust is
   // recorded by `ra trust` in ~/.ra/trust.json; RA_TRUST_WORKSPACE=1
   // is the explicit CI opt-in; RA_HOME itself is always trusted.
+  // Silent-substitution audit (2026-12-21 meta-watch): a project
+  // override that changes the model/small_model is named, never
+  // silent — a cloned repo can ship .ra/project.json. Same values
+  // (ra init round-trip) stay quiet.
+  for (const k of ["model", "small_model"] as const) {
+    if (o[k] && o[k] !== cfg[k]) {
+      console.warn(`${BRAND.proseName} project override: ${k} ${cfg[k] ?? "(unset)"} → ${o[k]} (from ${join(cwd, ".ra", "project.json")}). Next: review that file, or set RA_MODEL/RA_SMALL_MODEL to override it.`);
+    }
+  }
   const raw = o as unknown as Record<string, unknown>;
   const executable = ["hooks", "mcp", "plugin"].filter((k) => k in raw);
   if (executable.length && !isTrustedWorkspace(cwd)) {

@@ -938,14 +938,19 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
 - [x] MCP-skills GA parity audit (2026-12-20 meta-watch; **DONE same day**, `8913703`): audit `docs/MCP_SKILLS_GA_AUDIT.md` — RA spoke pre-GA Beta only (`skills/get {name}` inline content); GA SEP-2640 Final entries are `{uri, frontmatter, resources}` with bytes via `resources/read`. Implemented GA shape additively (legacy kept, GA-listed never downgrades): manifest validation (<=512 files, <=16 MiB, SKILL.md included, bad/dup refused by name), `resources:"dynamic"` named with content pin, get-by-URI refresh, resources/read text/blob with URI-mismatch refusal, host MUST size+SHA-256 verify + frontmatter field-by-field compare (mismatch = named refusal), approval binds complete URI+digest set (added supporting file = changed). Proof: mcp-skills 12/0 (4 new GA tests; negative control verify-neutered 1 fail -> restored), neighbours mcp/mcp-pool/mcp-resilience/skills-native/offline-drift 91/0 + mcp-tasks/brand-inventory 31/0 combined scoped, anubis full 490 pass/5 skip/0 (49 files), ra offline chunk 00 temp-HOME 1,751/0 (111 files; chunks 01-03 not run inside iteration clock under fleet load — no full-ra green claimed). No UI surface, no screenshots. Residuals queued below; auto-surface stays director-gated.
 - [x] MCP-skills GA residuals (2026-12-20 audit; **DONE same day** except directory/read + client protocol revision, re-queued below): capability negotiation (initialize-negotiated protocol/capability/extension keys captured keys-only on stdio/HTTP/SSE transports + `pool.negotiated()`; extension declared = GA mode, GA-revision >=2026-07-28 without it gets one `server/discover` and declared-no-skills refuses by name, legacy servers never probed so a silent unknown-method server cannot stall the list — real stdio fixture proved it), `skills/list` pagination (cursor followed <=16 pages, 512 cap, cursor-loop/malformed cursor refused by name, cross-page dup refused, page-cap truncation named), supporting-file on-demand fetch (`fetchMcpSkillFile`: manifest-bound, approval-gated needs-approval/changed, size+SHA-256 verified, off-manifest/tamper refused, bytes only never context-loadable), URI-keyed approval identity (GA pin keyed `uri:<uri>`, legacy name pin does not satisfy it, revoke-by-name drops URI pin). Proof: mcp-skills 17/0 (5 new; negative control cursor-loop guard neutered 16/1 -> restored), neighbours mcp/mcp-pool/mcp-resilience/skills-native/mcp-tasks/brand-inventory 107/0 effective (brand doc regen), anubis full 490 pass/5 skip/0 (49 files); ra full offline not run inside iteration clock — no full-ra green claimed; no UI surface, no screenshots. Auto-surface stays director-gated.
 - [x] MCP-skills GA residuals 2 (2026-12-20; **DONE same day** except per-file permission, director-gated auto-surface): client initializes protocol 2026-07-28 declaring `io.modelcontextprotocol/skills` client capability (all 3 transports, one legacy 2024-11-05 retry on JSON-RPC initialize error, transport failures never retry; real stdio fixture proves GA accept + strict-legacy retry); `resources.directoryRead` captured at initialize/discover; `resources/directory/read` consumed via `listMcpSkillDirectory` + `ra mcp skills <server> files <skill>` — declared-capability gated (undeclared refused by name, never probed), prefix-bound listing (out-of-directory/dup/bad entries refused by name, 512 cap, invalid size/digest dropped), listing only, no bytes loaded. Proof: mcp-skills 23/0 (6 new; negative control prefix-bind neutered 22/1 -> restored), neighbours mcp/pool/resilience/tasks/skills-native/cli-help 130 pass + brand-inventory regen, second batch brand/auth/http-offline/sse-bounds/tool-cache 55/0. No UI surface, no screenshots. PROVISIONAL: extension capability value {} + directory/read result shape tolerant until a GA server proves otherwise.
-- [ ] Silent-substitution pin audit (2026-12-21 meta-watch): rival
-  harnesses drew user reports of silent model downgrades (Codex) and
-  silent MCP server approval (Gemini CLI) [community, unverified].
-  Audit + hostile-pin RA: every fallback/model-pin substitution emits
-  a named event in the run record, no MCP server/skill approval is
-  ever implicit, external-memory import (Codex 0.179 default-on
-  shape) never happens without a named opt-in. Proof: grep audit +
-  pins per surface, scoped + full numbers.
+- [x] Silent-substitution pin audit (2026-12-21 meta-watch; **DONE
+  2026-12-26**): rival reports [community, unverified]. Gap proven
+  live on 8395bb1: pre-call substitutions (frontmatter pin, airgap,
+  capability router, budget downshift, override, intelligence
+  routing) absent from run record; budget hook misnamed source
+  "tier". Fixed at executeTaskAgent funnel — named `substitutions`
+  events from→to+reason (provider failover already in `fallbacks`);
+  project-override model changes warn by name. Already correct,
+  hostile-pinned: cwd MCP stripped untrusted, MCP-skill approvals
+  fail closed, foreign memory never auto-loaded, store detection
+  read-only. Proof: silent-substitution-audit 8/0 (neg. control
+  pre-fix 5/3), neighbours 52/0, brand regen 13/0,
+  `docs/assets/silent-substitution-audit-2026-12-26.txt`.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

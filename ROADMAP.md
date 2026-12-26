@@ -10708,8 +10708,13 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     capped, non-compat output byte-identical. Proof: +7
     tests skills-compat-provenance (631 offline entries),
     negative control 2 pass/5 fail pre-fix, scoped
-    neighbours 106/0 across 6 files. Logic-only, no
-    screenshots. Residual: Board/TUI plain-words still say
+    neighbours 106/0 across 6 files, brand+new solo 20/0
+    after regen. Full explicit-list verify OWED (sequential
+    shard00 timed out 200 s under fleet load, 425 pass/0
+    fail partial; owner next loop, logs goal hidden_files
+    claims/verify-1346/) — no full green claimed.
+    Logic-only, no screenshots. Residual: Board/TUI
+    plain-words still say
     "your personal skills" for compat copies (UI surface,
     eyeball-gated slice); matrix-refresh + Server-Cards
     provenance items; CONFIG_FILE_MAX_BYTES

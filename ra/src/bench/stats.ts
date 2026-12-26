@@ -33,7 +33,8 @@ import { scrubConfigString } from "../harness/resolved-config.ts";
  * so bootstrap and paired order share one seeded stream definition;
  * protocol.ts re-exports it). Seed is always recorded by callers. */
 export function seededRng(seed: number): () => number {
-  let a = seed >>> 0;
+  // W1-m: junk seed (Symbol/string/NaN) reads as seed 0, never throws.
+  let a = (typeof seed === "number" && Number.isFinite(seed) ? seed : 0) >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
     let t = a;
@@ -66,9 +67,44 @@ export interface ArmAttempts {
 const judgeable = (o: AttemptOutcome): boolean => o !== "infra";
 const scored = (o: AttemptOutcome): number => (o === "pass" ? 1 : 0); // cheating = fail
 
+// W1-m entry bounds: every export is total over hostile shapes.
+// Unknown outcomes are NOT attempts (a typo'd "Pass" is neither a
+// pass nor a fail -- dropping it beats inventing a verdict); junk
+// tasks read as empty tasks; scans are capped so a hostile row set
+// cannot hang a report. Sane inputs are byte-identical.
+const OUTCOMES: ReadonlySet<string> = new Set(["pass", "fail", "infra", "cheating"]);
+export const STATS_TASKS_MAX = 100_000;
+export const STATS_ATTEMPTS_MAX = 100_000;
+function normAttempts(v: unknown): AttemptOutcome[] {
+  if (!Array.isArray(v)) return [];
+  const out: AttemptOutcome[] = [];
+  for (const o of v.slice(0, STATS_ATTEMPTS_MAX)) {
+    if (typeof o === "string" && OUTCOMES.has(o)) out.push(o as AttemptOutcome);
+  }
+  return out;
+}
+function normTask(t: unknown): TaskAttempts {
+  if (!t || typeof t !== "object") return { taskId: "", attempts: [] };
+  let taskId = "";
+  let attempts: AttemptOutcome[] = [];
+  try { taskId = typeof (t as TaskAttempts).taskId === "string" ? (t as TaskAttempts).taskId : ""; } catch { /* getter */ }
+  try { attempts = normAttempts((t as TaskAttempts).attempts); } catch { /* getter */ }
+  return { taskId, attempts };
+}
+function normTasks(tasks: unknown): TaskAttempts[] {
+  if (!Array.isArray(tasks)) return [];
+  return tasks.slice(0, STATS_TASKS_MAX).map(normTask);
+}
+/** Bounded display label: scrubbed, capped, never coerced. */
+function label(v: unknown, cap = 120): string {
+  if (typeof v !== "string") return "";
+  const clean = scrubConfigString(v);
+  return clean.length > cap ? `${clean.slice(0, cap)}\u2026` : clean;
+}
+
 /** Per-task mean over judgeable attempts; null when none judgeable. */
 export function taskScore(t: TaskAttempts): number | null {
-  const js = t.attempts.filter(judgeable);
+  const js = normTask(t).attempts.filter(judgeable);
   if (!js.length) return null;
   return js.reduce((s, o) => s + scored(o), 0) / js.length;
 }
@@ -85,10 +121,11 @@ export interface InfraReport {
 }
 
 export function infraReport(tasks: TaskAttempts[]): InfraReport {
+  const list = normTasks(tasks);
   let infraAttempts = 0;
   let totalAttempts = 0;
   let infraTasks = 0;
-  for (const t of tasks) {
+  for (const t of list) {
     totalAttempts += t.attempts.length;
     infraAttempts += t.attempts.filter((o) => o === "infra").length;
     if (!t.attempts.some(judgeable)) infraTasks += 1;
@@ -97,7 +134,7 @@ export function infraReport(tasks: TaskAttempts[]): InfraReport {
     infraAttempts,
     infraTasks,
     totalAttempts,
-    totalTasks: tasks.length,
+    totalTasks: list.length,
     infraShare: totalAttempts ? infraAttempts / totalAttempts : null,
   };
 }
@@ -125,13 +162,14 @@ export interface Reliability {
 }
 
 export function reliability(tasks: TaskAttempts[], k = 3): Reliability {
-  const kk = Number.isInteger(k) && k >= 1 ? k : 3;
+  const list = normTasks(tasks);
+  const kk = Number.isInteger(k) && k >= 1 ? Math.min(k, STATS_ATTEMPTS_MAX) : 3;
   let judgeableTasks = 0;
   let partialTasks = 0;
   let allK = 0;
   let anyK = 0;
   let scoreSum = 0;
-  for (const t of tasks) {
+  for (const t of list) {
     const js = t.attempts.filter(judgeable);
     if (!js.length) continue;
     judgeableTasks += 1;
@@ -147,7 +185,7 @@ export function reliability(tasks: TaskAttempts[], k = 3): Reliability {
     passAllK: judgeableTasks ? allK / judgeableTasks : null,
     passAnyK: judgeableTasks ? anyK / judgeableTasks : null,
     macroScore: judgeableTasks ? scoreSum / judgeableTasks : null,
-    infra: infraReport(tasks),
+    infra: infraReport(list),
   };
 }
 
@@ -168,17 +206,17 @@ export function rerunFlipRate(tasks: TaskAttempts[]): FlipRate {
   let flippedTasks = 0;
   let pairs = 0;
   let discordant = 0;
-  for (const t of tasks) {
+  for (const t of normTasks(tasks)) {
     const js = t.attempts.filter(judgeable).map(scored);
     if (js.length < 2) continue;
     rerunTasks += 1;
-    if (js.includes(1) && js.includes(0)) flippedTasks += 1;
-    for (let i = 0; i < js.length; i++) {
-      for (let j = i + 1; j < js.length; j++) {
-        pairs += 1;
-        if (js[i] !== js[j]) discordant += 1;
-      }
-    }
+    // Analytic pair count (passes x fails) -- exact same pairRate
+    // as the O(n^2) double loop, without the hang on huge attempts.
+    const passes = js.reduce((s, x) => s + x, 0);
+    const fails = js.length - passes;
+    if (passes && fails) flippedTasks += 1;
+    pairs += (js.length * (js.length - 1)) / 2;
+    discordant += passes * fails;
   }
   return {
     rerunTasks,
@@ -221,6 +259,15 @@ export interface PairedBootstrap {
   seed: number;
 }
 
+function normArm(arm: unknown): ArmAttempts {
+  if (!arm || typeof arm !== "object") return { arm: "", tasks: [] };
+  let name = "";
+  let tasks: TaskAttempts[] = [];
+  try { name = typeof (arm as ArmAttempts).arm === "string" ? (arm as ArmAttempts).arm : ""; } catch { /* getter */ }
+  try { tasks = normTasks((arm as ArmAttempts).tasks); } catch { /* getter */ }
+  return { arm: name, tasks };
+}
+
 /**
  * Paired bootstrap over tasks: resample paired tasks with
  * replacement, recompute the mean per-task score difference, take
@@ -229,26 +276,39 @@ export interface PairedBootstrap {
  * Fewer than 2 paired tasks cannot support a CI: insufficient.
  */
 export function pairedBootstrap(a: ArmAttempts, b: ArmAttempts, opts: BootstrapOptions): PairedBootstrap {
+  const o = (opts && typeof opts === "object" ? opts : {}) as BootstrapOptions;
   const confidence =
-    typeof opts.confidence === "number" && opts.confidence > 0 && opts.confidence < 1 ? opts.confidence : 0.95;
-  const resamples = Math.min(
-    MAX_BOOTSTRAP_RESAMPLES,
-    Math.max(100, Number.isInteger(opts.resamples) ? opts.resamples! : 2000),
-  );
-  const seed = Number.isInteger(opts.seed) ? opts.seed : 0;
-  const bByTask = new Map(b.tasks.map((t) => [t.taskId, t]));
+    typeof o.confidence === "number" && o.confidence > 0 && o.confidence < 1 ? o.confidence : 0.95;
+  const seed = Number.isInteger(o.seed) ? o.seed : 0;
+  const armA = normArm(a);
+  const armB = normArm(b);
+  // First occurrence wins per taskId in both arms; a duplicate is
+  // named unpaired, never double-counted into the paired mean.
+  const bByTask = new Map<string, TaskAttempts>();
+  for (const t of armB.tasks) if (!bByTask.has(t.taskId)) bByTask.set(t.taskId, t);
   const diffs: number[] = [];
   const unpairedTasks: string[] = [];
+  const pushUnpaired = (id: string) => {
+    if (unpairedTasks.length < 1000) unpairedTasks.push(label(id));
+  };
   const seen = new Set<string>();
-  for (const ta of a.tasks) {
+  for (const ta of armA.tasks) {
+    if (seen.has(ta.taskId)) { pushUnpaired(ta.taskId); continue; }
     seen.add(ta.taskId);
     const tb = bByTask.get(ta.taskId);
     const sa = taskScore(ta);
     const sb = tb ? taskScore(tb) : null;
-    if (sa === null || sb === null || !Number.isFinite(sa - sb)) unpairedTasks.push(ta.taskId);
+    if (sa === null || sb === null || !Number.isFinite(sa - sb)) pushUnpaired(ta.taskId);
     else diffs.push(sa - sb);
   }
-  for (const tb of b.tasks) if (!seen.has(tb.taskId)) unpairedTasks.push(tb.taskId);
+  for (const tb of armB.tasks) if (!seen.has(tb.taskId)) { seen.add(tb.taskId); pushUnpaired(tb.taskId); }
+  // Work bound: resamples x diffs capped so hostile sizes cannot
+  // hang; the effective resample count is what the result reports.
+  const resamples = Math.max(100, Math.min(
+    MAX_BOOTSTRAP_RESAMPLES,
+    Number.isInteger(o.resamples) ? o.resamples! : 2000,
+    diffs.length ? Math.floor(200_000_000 / diffs.length) : MAX_BOOTSTRAP_RESAMPLES,
+  ));
 
   const base = { pairedTasks: diffs.length, unpairedTasks, confidence, resamples, seed };
   if (diffs.length < 2) {
@@ -283,7 +343,7 @@ export function pairedBootstrap(a: ArmAttempts, b: ArmAttempts, opts: BootstrapO
   const ahead = ciLow > 0 ? "a-ahead" : "b-ahead";
   return {
     ...base, verdict: ahead, meanDiff, ciLow, ciHigh,
-    reason: `paired bootstrap ${pct} CI [${ciLow.toFixed(3)}, ${ciHigh.toFixed(3)}] excludes 0 over ${diffs.length} paired tasks — ${ahead === "a-ahead" ? a.arm : b.arm} ahead`,
+    reason: `paired bootstrap ${pct} CI [${ciLow.toFixed(3)}, ${ciHigh.toFixed(3)}] excludes 0 over ${diffs.length} paired tasks — ${label(ahead === "a-ahead" ? armA.arm : armB.arm) || (ahead === "a-ahead" ? "a" : "b")} ahead`,
   };
 }
 
@@ -304,7 +364,10 @@ export interface TieBracket {
  * general; brackets are a reporting device, pairwise CIs are truth.
  */
 export function tieBrackets(arms: ArmAttempts[], opts: BootstrapOptions): TieBracket[] {
-  const scoredArms = arms.map((arm) => ({ arm, score: reliability(arm.tasks).macroScore }));
+  // Pairwise-vs-leader bootstraps: cap arms scanned (boards rank
+  // dozens, never thousands) so hostile lists cannot hang.
+  const list = (Array.isArray(arms) ? arms.slice(0, 256) : []).map(normArm);
+  const scoredArms = list.map((arm) => ({ arm, score: reliability(arm.tasks).macroScore }));
   scoredArms.sort((x, y) => (y.score ?? -1) - (x.score ?? -1));
   const brackets: TieBracket[] = [];
   let leader: (typeof scoredArms)[number] | null = null;
@@ -312,16 +375,16 @@ export function tieBrackets(arms: ArmAttempts[], opts: BootstrapOptions): TieBra
   for (const entry of scoredArms) {
     if (leader === null) {
       leader = entry;
-      brackets.push({ rank: 1, arms: [entry.arm.arm], leaderScore: entry.score });
+      brackets.push({ rank: 1, arms: [label(entry.arm.arm)], leaderScore: entry.score });
       placed = 1;
       continue;
     }
     const cmp = pairedBootstrap(leader.arm, entry.arm, opts);
     if (cmp.verdict === "tie" || cmp.verdict === "insufficient") {
-      brackets[brackets.length - 1]!.arms.push(entry.arm.arm);
+      brackets[brackets.length - 1]!.arms.push(label(entry.arm.arm));
     } else {
       leader = entry;
-      brackets.push({ rank: placed + 1, arms: [entry.arm.arm], leaderScore: entry.score });
+      brackets.push({ rank: placed + 1, arms: [label(entry.arm.arm)], leaderScore: entry.score });
     }
     placed += 1;
   }
@@ -451,20 +514,34 @@ const SNIPPET_RADIUS = 60;
 
 /** Built-in marker scanner. Total: hostile shapes scan as empty. */
 export function markerScanner(markers: AnswerAccessMarker[] = DEFAULT_ANSWER_ACCESS_MARKERS): CheatingScanner {
+  // W1-m: non-array markers fall back to defaults; junk entries
+  // skipped; patterns cloned without g/y so lastIndex state can
+  // never alternate the verdict across identical scans.
+  const raw = Array.isArray(markers) ? markers.slice(0, 256) : DEFAULT_ANSWER_ACCESS_MARKERS;
+  const safe: AnswerAccessMarker[] = [];
+  for (const m of raw) {
+    try {
+      if (!m || typeof m !== "object" || !(m.pattern instanceof RegExp)) continue;
+      const flags = m.pattern.flags.replace(/[gy]/g, "");
+      safe.push({ label: label(m.label, 80) || "marker", pattern: new RegExp(m.pattern.source, flags) });
+    } catch { /* hostile marker entry */ }
+  }
   return {
     id: "marker-scan",
     scan(events) {
       const hits: CheatingHit[] = [];
       const list = Array.isArray(events) ? events.slice(0, MAX_SCAN_EVENTS) : [];
       list.forEach((event, eventIndex) => {
-        const text = typeof event?.text === "string" ? event.text : "";
-        if (!text) return;
-        for (const marker of markers) {
+        let text = "";
+        try { text = typeof event?.text === "string" ? event.text.slice(0, 1_000_000) : ""; } catch { /* getter */ }
+        if (!text || hits.length >= 1000) return;
+        for (const marker of safe) {
           const m = marker.pattern.exec(text);
           if (!m) continue;
           const start = Math.max(0, m.index - SNIPPET_RADIUS);
           const snippet = scrubConfigString(text.slice(start, m.index + m[0].length + SNIPPET_RADIUS));
           hits.push({ eventIndex, marker: marker.label, snippet });
+          if (hits.length >= 1000) break;
         }
       });
       return { flagged: hits.length > 0, hits, scanner: "marker-scan" };
@@ -481,11 +558,18 @@ export function applyCheatingRule(
   outcome: AttemptOutcome,
   scan: CheatingScan,
 ): { outcome: AttemptOutcome; reason: string | null } {
-  if (!scan.flagged || outcome === "infra") return { outcome, reason: null };
-  const markers = [...new Set(scan.hits.map((h) => h.marker))].join(", ");
+  // W1-m: junk scan / non-judgeable outcome passes through -- only
+  // a real flagged scan overrides a real pass/fail verdict.
+  const flagged = !!scan && typeof scan === "object" && (scan as CheatingScan).flagged === true;
+  if (!flagged || (outcome !== "pass" && outcome !== "fail")) return { outcome, reason: null };
+  let hits: CheatingHit[] = [];
+  let scanner = "unknown-scanner";
+  try { hits = Array.isArray(scan.hits) ? scan.hits.slice(0, 1000) : []; } catch { /* getter */ }
+  try { scanner = label(scan.scanner, 80) || scanner; } catch { /* getter */ }
+  const markers = [...new Set(hits.map((h) => label(h?.marker, 80)).filter(Boolean))].join(", ") || "unspecified";
   return {
     outcome: "cheating",
-    reason: `cheating = fail: answer-access marker(s) ${markers} in recorded trajectory (${scan.scanner}, ${scan.hits.length} hit(s)) — verifier verdict overridden`,
+    reason: `cheating = fail: answer-access marker(s) ${markers} in recorded trajectory (${scanner}, ${hits.length} hit(s)) — verifier verdict overridden`,
   };
 }
 
@@ -534,8 +618,12 @@ export function accountingTotals(
   let selfRows = 0;
   let selfUnknown = false;
   let unaccountedRows = 0;
-  for (const r of rows) {
-    const known = typeof r.value === "number" && Number.isFinite(r.value);
+  const list = Array.isArray(rows) ? rows.slice(0, 1_000_000) : [];
+  for (const r of list) {
+    if (!r || typeof r !== "object") { unaccountedRows += 1; continue; }
+    // Negative cost/tokens/time is a broken producer: unknown,
+    // never summed into a total that understates spend.
+    const known = typeof r.value === "number" && Number.isFinite(r.value) && r.value >= 0;
     if (isExternalAccounting(r.source)) {
       externalRows += 1;
       if (known) external += r.value!;
@@ -580,22 +668,27 @@ export interface EffortCheck {
  * report the cell instead of silently averaging over mixed effort.
  */
 export function checkEffort(pin: string, callEfforts: Array<string | null | undefined>): EffortCheck {
+  // W1-m: junk pin reads as missing (never coerced via toString);
+  // junk got values drift by type name, never coerced.
+  const safePin = typeof pin === "string" ? label(pin, 80) : "";
   const drift: EffortCheck["drift"] = [];
   let unknownCalls = 0;
-  const list = Array.isArray(callEfforts) ? callEfforts : [];
+  const list = Array.isArray(callEfforts) ? callEfforts.slice(0, MAX_SCAN_EVENTS) : [];
   list.forEach((got, callIndex) => {
     if (got === null || got === undefined || got === "") unknownCalls += 1;
-    else if (got !== pin) drift.push({ callIndex, expected: pin, got: scrubConfigString(String(got)) });
+    else if (got !== safePin) {
+      drift.push({ callIndex, expected: safePin, got: typeof got === "string" ? label(got, 80) : typeof got });
+    }
   });
   const reasons: string[] = [];
-  if (!pin) reasons.push("effort pin missing — effort was never pinned, comparability unverifiable");
+  if (!safePin) reasons.push("effort pin missing — effort was never pinned, comparability unverifiable");
   if (drift.length) {
     reasons.push(
-      `effort drift: ${drift.length}/${list.length} call(s) off pin '${pin}' (${drift.map((d) => `#${d.callIndex}=${d.got}`).join(", ")}) — cell is not effort-comparable`,
+      `effort drift: ${drift.length}/${list.length} call(s) off pin '${safePin}' (${drift.slice(0, 20).map((d) => `#${d.callIndex}=${d.got}`).join(", ")}${drift.length > 20 ? `, +${drift.length - 20} more` : ""}) — cell is not effort-comparable`,
     );
   }
   if (unknownCalls) {
     reasons.push(`effort unrecorded on ${unknownCalls}/${list.length} call(s) — enforcement unverifiable`);
   }
-  return { pin, calls: list.length, drift, unknownCalls, ok: reasons.length === 0, reasons };
+  return { pin: safePin, calls: list.length, drift, unknownCalls, ok: reasons.length === 0, reasons };
 }

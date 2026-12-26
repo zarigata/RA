@@ -15,6 +15,50 @@ import type { ToolContext } from "../../tools/index.ts";
 import { loadSuite, makeScratch, ensurePolyglot } from "./tasks.ts";
 import { verifyExternalTask, polyglotCheck, type VerifyOutcome } from "./verify.ts";
 
+// W1-m entry bounds (loop 0546Z, PROVISIONAL): probe pre-fix found
+// this orchestrator raw-throwing TypeErrors on null opts/config,
+// echoing throwing-getter values, accepting Symbol/100k-char models
+// (pinModel silently dropped them from JSON), echoing a 100k-char /
+// ANSI-laden suite name through loadSuite's error, and treating
+// limit 0/NaN/fractional and budgetUsd NaN/Infinity/negative as
+// "no cap" -- a spend cap that silently never fires. Now both entry
+// points snapshot + validate by name before any delegate runs:
+// suite/model bounded control-free strings, paths bounded, limit a
+// positive integer, budgetUsd finite and non-negative, hostile
+// values never stringified. Sane inputs (incl. CLI shapes) unchanged.
+export const EXTERNAL_SUITE_MAX = 128;
+export const EXTERNAL_MODEL_MAX = 512;
+export const EXTERNAL_PATH_MAX = 4096;
+export const EXTERNAL_LIMIT_MAX = 100_000;
+export const EXTERNAL_BUDGET_USD_MAX = 1_000_000_000;
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function readField(obj: Record<string, unknown>, key: string, where: string): unknown {
+  try {
+    return obj[key];
+  } catch {
+    throw new Error(`${where}: ${key} could not be read`);
+  }
+}
+
+function boundName(value: unknown, key: string, max: number, where: string): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > max
+      || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error(`${where}: ${key} must be a non-empty string of at most ${max} chars without control characters`);
+  }
+  return value;
+}
+
+function boundOptPath(value: unknown, key: string, where: string): string | undefined {
+  if (value === undefined) return undefined;
+  return boundName(value, key, EXTERNAL_PATH_MAX, where);
+}
+
 export interface ExternalTaskReport {
   suite: string;
   id: string;
@@ -43,15 +87,32 @@ export interface ExternalRunReport {
 
 /** Pin one model across every override surface, eval.ts-style. */
 export function pinModel(config: RaConfig, model: string): RaConfig {
+  if (!isPlainRecord(config)) {
+    throw new Error("pinModel: config must be an object");
+  }
+  const pinned = boundName(model, "model", EXTERNAL_MODEL_MAX, "pinModel");
+  const agent = readField(config, "agent", "pinModel");
+  const router = readField(config, "capability_router", "pinModel");
+  for (const [key, v] of [["agent", agent], ["capability_router", router]] as const) {
+    if (v !== undefined && !isPlainRecord(v)) {
+      throw new Error(`pinModel: config.${key} must be an object`);
+    }
+  }
+  let snapshot: Record<string, unknown>;
+  try {
+    snapshot = { ...config };
+  } catch {
+    throw new Error("pinModel: config could not be read");
+  }
   const cfg: RaConfig = {
-    ...config,
-    model,
-    small_model: model,
-    agent: { ...config.agent, ptah: { model } },
-    capability_router: { ...config.capability_router, enabled: false },
+    ...snapshot,
+    model: pinned,
+    small_model: pinned,
+    agent: { ...(agent as Record<string, unknown> | undefined), ptah: { model: pinned } },
+    capability_router: { ...(router as Record<string, unknown> | undefined), enabled: false },
   } as RaConfig;
   (cfg as RaConfig & { tier_models?: Record<string, string> }).tier_models = {
-    meta: model, light: model, heavy: model, code: model,
+    meta: pinned, light: pinned, heavy: pinned, code: pinned,
   };
   return cfg;
 }
@@ -72,14 +133,49 @@ export interface ExternalBenchOpts {
   budgetUsd?: number;
 }
 
-export async function runExternalBench(opts: ExternalBenchOpts): Promise<ExternalRunReport> {
+function boundExternalOpts(raw: ExternalBenchOpts): ExternalBenchOpts {
+  if (!isPlainRecord(raw)) {
+    throw new Error("runExternalBench: opts must be an object");
+  }
+  const where = "runExternalBench";
+  const suite = boundName(readField(raw, "suite", where), "suite", EXTERNAL_SUITE_MAX, where);
+  const model = boundName(readField(raw, "model", where), "model", EXTERNAL_MODEL_MAX, where);
+  const limit = readField(raw, "limit", where);
+  if (limit !== undefined
+      && (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > EXTERNAL_LIMIT_MAX)) {
+    throw new Error(`${where}: limit must be a positive integer of at most ${EXTERNAL_LIMIT_MAX}`);
+  }
+  const budgetUsd = readField(raw, "budgetUsd", where);
+  if (budgetUsd !== undefined
+      && (typeof budgetUsd !== "number" || !Number.isFinite(budgetUsd)
+        || budgetUsd < 0 || budgetUsd > EXTERNAL_BUDGET_USD_MAX)) {
+    throw new Error(`${where}: budgetUsd must be a finite non-negative USD amount`);
+  }
+  const keepScratch = readField(raw, "keepScratch", where);
+  if (keepScratch !== undefined && typeof keepScratch !== "boolean") {
+    throw new Error(`${where}: keepScratch must be a boolean`);
+  }
+  return {
+    suite,
+    model,
+    limit: limit as number | undefined,
+    cacheDir: boundOptPath(readField(raw, "cacheDir", where), "cacheDir", where),
+    localDir: boundOptPath(readField(raw, "localDir", where), "localDir", where),
+    outDir: boundOptPath(readField(raw, "outDir", where), "outDir", where),
+    keepScratch: keepScratch as boolean | undefined,
+    budgetUsd: budgetUsd as number | undefined,
+  };
+}
+
+export async function runExternalBench(rawOpts: ExternalBenchOpts): Promise<ExternalRunReport> {
+  const opts = boundExternalOpts(rawOpts);
   const { ANUBIS_HOME } = await import("../../paths.ts");
   const benchRoot = opts.cacheDir ?? join(resolve(ANUBIS_HOME, "..", ".."), "benchmarks");
   const cacheDir = opts.cacheDir ?? join(benchRoot, ".cache");
   const outDir = opts.outDir ?? join(benchRoot, "runs");
 
   let tasks = await loadSuite(opts.suite, cacheDir, opts.localDir);
-  if (opts.limit && opts.limit > 0) tasks = tasks.slice(0, opts.limit);
+  if (opts.limit !== undefined) tasks = tasks.slice(0, opts.limit);
   if (!tasks.length) throw new Error(`suite '${opts.suite}' loaded zero tasks`);
 
   const practiceDir = opts.suite === "polyglot-py"
@@ -137,7 +233,7 @@ export async function runExternalBench(opts: ExternalBenchOpts): Promise<Externa
     console.log(
       `  ${outcome.passed ? "✓" : "✗"} ${task.id} ${((latencyMs) / 1000).toFixed(1)}s $${cost.toFixed(4)}${outcome.passed ? "" : ` [${outcome.failure}] ${outcome.reason?.slice(0, 80) ?? ""}`}`,
     );
-    if (opts.budgetUsd && reports.reduce((s, r) => s + r.cost, 0) > opts.budgetUsd) {
+    if (opts.budgetUsd !== undefined && reports.reduce((s, r) => s + r.cost, 0) > opts.budgetUsd) {
       console.log(`  budget cap $${opts.budgetUsd} reached — stopping`);
       break;
     }

@@ -35,12 +35,12 @@ export type EndpointFailureClass =
   | "cancelled"
   | "unknown";
 
-export const ENDPOINT_FAILURE_CLASSES: readonly EndpointFailureClass[] = [
+export const ENDPOINT_FAILURE_CLASSES: readonly EndpointFailureClass[] = Object.freeze([
   "not-configured", "dns", "tls", "unreachable", "auth-401",
   "forbidden-403", "not-found-404", "rate-limited-429", "server-5xx",
   "timeout", "malformed-json", "malformed-sse", "mid-stream-disconnect",
   "context-overflow", "quota-exhausted", "cancelled", "unknown",
-] as const;
+] as const);
 
 export type EndpointPhase = "config" | "connect" | "request" | "stream" | "tool" | "parse";
 
@@ -81,6 +81,23 @@ export interface EndpointFailure {
 
 const DETAIL_CAP = 240;
 
+/** W1-m entry bounds (PROVISIONAL, 2026-12-26): this module claimed
+ * "never throws on hostile input", but throwing header get()/
+ * getters, Symbol/non-string header values, a null classify input,
+ * throwing input getters, non-string errorCode/message/body and
+ * junk scrub caps all raw-threw, cancelled:"false" classified as
+ * cancelled, and junk header objects were coerced via valueOf.
+ * Deny/default: unreadable input reads as absent (unknown class,
+ * no hints), only exact booleans and real strings count, numbers
+ * are never coerced, scans capped. Sane input byte-identical. */
+export const ENDPOINT_SCRUB_SCAN_MAX_CHARS = 16_384;
+export const ENDPOINT_DETAIL_MAX_CAP = 8_192;
+const safeGet = (obj: unknown, key: string): unknown => {
+  try { return obj && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+};
+const asString = (v: unknown): string => (typeof v === "string" ? v : "");
+
 /**
  * Scrub provider-supplied text before it can reach a user, a log, or
  * a bench row: URLs, bearer tokens, key-shaped strings, credential
@@ -88,7 +105,10 @@ const DETAIL_CAP = 240;
  * are replaced; control characters collapse; output is capped.
  */
 export function scrubEndpointText(raw: string, cap: number = DETAIL_CAP): string {
-  let text = String(raw ?? "");
+  const source = asString(raw);
+  const bound = typeof cap === "number" && Number.isFinite(cap) && cap >= 0
+    ? Math.min(Math.floor(cap), ENDPOINT_DETAIL_MAX_CAP) : DETAIL_CAP;
+  let text = source.slice(0, ENDPOINT_SCRUB_SCAN_MAX_CHARS);
   text = text.replace(/[\u0000-\u001f\u007f]+/g, " ");
   // URLs first (they may embed credentials/hosts/keys in the query).
   text = text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "<endpoint>");
@@ -109,17 +129,32 @@ export function scrubEndpointText(raw: string, cap: number = DETAIL_CAP): string
   text = text.replace(/\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+:\d{1,5}\b/gi, "<endpoint>");
   text = text.replace(/\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*\.(?:com|net|org|io|ai|dev|cloud|local|internal|lan|home)\b(?:\/[^\s"'<>]*)?/gi, "<endpoint>");
   text = text.replace(/\s+/g, " ").trim();
-  if (text.length > cap) text = `${text.slice(0, cap)}… [truncated, ${text.length} chars]`;
+  if (text.length > bound || source.length > ENDPOINT_SCRUB_SCAN_MAX_CHARS) {
+    const total = Math.max(text.length, source.length);
+    text = `${text.slice(0, bound)}… [truncated, ${total} chars]`;
+  }
   return text;
 }
 
 function headerValue(headers: EndpointHeaderBag | undefined, name: string): string | undefined {
-  if (!headers) return undefined;
-  if (typeof (headers as { get?: unknown }).get === "function") {
-    return (headers as { get(n: string): string | null }).get(name) ?? undefined;
+  if (!headers || typeof headers !== "object") return undefined;
+  const get = safeGet(headers, "get");
+  if (typeof get === "function") {
+    try {
+      const v = (get as (n: string) => unknown).call(headers, name);
+      return typeof v === "string" ? v : undefined;
+    } catch { return undefined; }
   }
-  const rec = headers as Record<string, string | undefined>;
-  return rec[name] ?? rec[name.toLowerCase()] ?? rec[name.toUpperCase()];
+  // Record path: own keys only, real strings only — inherited or
+  // valueOf-coercible junk is not a provider header.
+  for (const key of [name, name.toLowerCase(), name.toUpperCase()]) {
+    let own = false;
+    try { own = Object.prototype.hasOwnProperty.call(headers, key); } catch { return undefined; }
+    if (!own) continue;
+    const v = safeGet(headers, key);
+    if (typeof v === "string") return v;
+  }
+  return undefined;
 }
 
 /** Furthest a provider pacing/reset hint may sit ahead of now
@@ -352,14 +387,26 @@ const DISCONNECT_CODES = /^(ECONNRESET|EPIPE|UND_ERR_SOCKET|UND_ERR_ABORTED)$/;
 const UNREACHABLE_CODES = /^(ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT)$/;
 
 /** Classify one endpoint failure. Pure; never throws on hostile input. */
+const ENDPOINT_PHASES: ReadonlySet<string> = new Set(["config", "connect", "request", "stream", "tool", "parse"]);
+
 export function classifyEndpointFailure(input: EndpointFailureInput): EndpointFailure {
-  const status = typeof input.status === "number" && Number.isFinite(input.status) ? input.status : undefined;
-  const code = (input.errorCode ?? "").toUpperCase();
-  const name = input.errorName ?? "";
-  const text = `${input.message ?? ""}\n${(input.body ?? "").slice(0, 4096)}`;
-  const phase = input.phase;
-  const hints = parseRetryHints(input.headers, input.now);
-  const detailRaw = input.body ?? input.message ?? "";
+  const rawStatus = safeGet(input, "status");
+  const status = typeof rawStatus === "number" && Number.isFinite(rawStatus) ? rawStatus : undefined;
+  const code = asString(safeGet(input, "errorCode")).slice(0, 128).toUpperCase();
+  const name = asString(safeGet(input, "errorName")).slice(0, 128);
+  const message = asString(safeGet(input, "message"));
+  const rawBody = safeGet(input, "body");
+  const body = asString(rawBody);
+  const text = `${message.slice(0, 4096)}\n${body.slice(0, 4096)}`;
+  const rawPhase = safeGet(input, "phase");
+  const phase = typeof rawPhase === "string" && ENDPOINT_PHASES.has(rawPhase)
+    ? (rawPhase as EndpointPhase) : undefined;
+  const rawNow = safeGet(input, "now");
+  const hints = parseRetryHints(
+    safeGet(input, "headers") as EndpointHeaderBag | undefined,
+    typeof rawNow === "number" ? rawNow : Date.now(),
+  );
+  const detailRaw = typeof rawBody === "string" ? body : message;
   const detail = detailRaw ? scrubEndpointText(detailRaw) : "";
 
   const make = (cls: EndpointFailureClass): EndpointFailure => {
@@ -381,8 +428,8 @@ export function classifyEndpointFailure(input: EndpointFailureInput): EndpointFa
     };
   };
 
-  if (input.configured === false || (phase === "config" && status == null)) return make("not-configured");
-  if (input.cancelled || (name === "AbortError" && /cancel/i.test(text))) return make("cancelled");
+  if (safeGet(input, "configured") === false || (phase === "config" && status == null)) return make("not-configured");
+  if (safeGet(input, "cancelled") === true || (name === "AbortError" && /cancel/i.test(text))) return make("cancelled");
   if (CONTEXT_RE.test(text) && (status == null || status === 400 || status === 413 || status === 422)) {
     return make("context-overflow");
   }
@@ -426,6 +473,6 @@ export function classifyEndpointFailure(input: EndpointFailureInput): EndpointFa
 
 /** One-line user surfacing: `[class] message Action: …` (detail appended when present). */
 export function formatEndpointFailure(f: EndpointFailure): string {
-  const safe = f && typeof f === "object" ? f : ({} as EndpointFailure);
-  return `[${capRenderField(safe.class, 128)}] ${capRenderField(safe.message)} Action: ${capRenderField(safe.action)}${safe.detail ? ` Detail: ${capRenderField(safe.detail)}` : ""}`;
+  const detail = safeGet(f, "detail");
+  return `[${capRenderField(safeGet(f, "class"), 128)}] ${capRenderField(safeGet(f, "message"))} Action: ${capRenderField(safeGet(f, "action"))}${typeof detail === "string" && detail ? ` Detail: ${capRenderField(detail)}` : ""}`;
 }

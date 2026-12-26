@@ -236,6 +236,7 @@ tests/ping.test.ts
 tests/probe-offline.test.ts
 tests/provider-ops-render-bounds.test.ts
 tests/pipeline.test.ts
+tests/pipeline-entry-bounds.test.ts
 tests/pricing-permutations.test.ts
 tests/project-env.test.ts
 tests/ra-home.test.ts

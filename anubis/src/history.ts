@@ -1,5 +1,5 @@
 // src/history.ts — append-only full-dev history (last N runs)
-import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readTextFileTail } from "../../ra/src/server/bounded-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -29,13 +29,26 @@ export function appendHistory(run: LastRun): void {
   try {
     mkdirSync(join(homedir(), ".ra"), { recursive: true });
     appendFileSync(historyPath(), bound.json + "\n", "utf-8");
-    // Trim to last MAX lines (ponytail: rewrite whole file)
+    // Trim to last MAX lines (ponytail: rewrite whole file).
+    // Append-store residual (2026-12-26, PROVISIONAL): the count
+    // trigger alone never fired on a store bloated with invalid or
+    // oversize lines (valid records stay <= MAX while the file
+    // grows forever past the reader's tail cap, proven live at
+    // 6.4 MB). A size trigger past the tail cap rewrites to the
+    // reader-visible last MAX — records beyond the tail were
+    // already invisible to loadHistory, so nothing readable is
+    // lost. Under-cap appends stay byte-identical (MAX records x
+    // the per-record write cap fits under the tail cap).
     const lines = loadHistoryRaw();
-    if (lines.length > MAX) {
+    let overSize = false;
+    try { overSize = statSync(historyPath()).size > HISTORY_TAIL_MAX_BYTES; } catch { /* size unknown: count trigger only */ }
+    if (lines.length > MAX || overSize) {
       const p = historyPath();
       const tmp = `${p}.tmp.${process.pid}`;
-      writeFileSync(tmp, lines.slice(-MAX).map((l) => boundLastRunWrite(l, HISTORY_WRITE_MAX_BYTES)?.json ?? "").filter(Boolean).join("\n") + "\n", "utf-8");
-      renameSync(tmp, p);
+      try {
+        writeFileSync(tmp, lines.slice(-MAX).map((l) => boundLastRunWrite(l, HISTORY_WRITE_MAX_BYTES)?.json ?? "").filter(Boolean).join("\n") + "\n", "utf-8");
+        renameSync(tmp, p);
+      } catch (e) { try { unlinkSync(tmp); } catch { /* best effort */ } throw e; }
     }
   } catch { /* best-effort: persistence must not crash a finished run */ }
 }

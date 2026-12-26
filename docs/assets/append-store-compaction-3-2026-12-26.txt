@@ -1,0 +1,9 @@
+Append-store compaction residual 2: anubis history (loop 1816Z, 2026-12-26)
+Pre-fix probe on a38687e: 6,400,000 B history.jsonl of invalid lines
+grew to 6,400,229 B on append (trim needs >20 valid reader-visible
+records; bloat never trims, grows past the 4 MiB reader tail forever).
+Post-fix same probe: 229 B, both new runs loadable. Size trigger
+PROVISIONAL: file > HISTORY_TAIL_MAX_BYTES (4 MiB) rewrites to
+reader-visible last 20; under-cap appends byte-identical.
+Tests: history-append-compaction 5/0 (negative control pre-fix
+2 pass/3 fail), neighbours 21/0 combined. Logic-only, no screenshots.

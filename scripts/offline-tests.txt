@@ -223,6 +223,7 @@ tests/cost.test.ts
 tests/hello-guard.test.ts
 tests/hello-py-entry-bounds.test.ts
 tests/hello-py.test.ts
+tests/history-append-compaction.test.ts
 tests/history.test.ts
 tests/intent.test.ts
 tests/lan.test.ts

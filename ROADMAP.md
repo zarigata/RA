@@ -1004,6 +1004,31 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   `docs/assets/append-store-compaction-2-2026-12-26.txt`.
   Logic-only, no screenshots. Residual: full sharded verify
   still owed (never sum across heads).
+- [x] Append-store compaction residual 2: anubis history
+  (2026-12-26 loop 1816Z): history.jsonl trim fired only on
+  >20 reader-visible VALID records, so invalid/oversize-line
+  bloat grew forever past the 4 MiB reader tail (proven live
+  on a38687e: 6.4 MB invalid store grew on append). Now
+  PROVISIONAL size trigger past the tail cap rewrites to the
+  reader-visible last 20 (beyond-tail records were already
+  invisible to loadHistory; nothing readable lost), tmp
+  cleanup on failure, under-cap appends byte-identical
+  (20 x 192 KiB write cap fits under the tail cap). Proof:
+  history-append-compaction 5/0 registered offline (negative
+  control pre-fix 2 pass/3 fail), neighbours history +
+  store-bounded + render-bounds 21/0 combined,
+  `docs/assets/append-store-compaction-3-2026-12-26.txt`.
+  Logic-only, no screenshots. Residuals: selfheal BUGS.md +
+  setup .env appends are user-owned files (no compaction by
+  design). Full explicit-list sharded at this slice (temp
+  HOME, 6 parallel shards, 576 ra + 59 anubis entries): ra
+  6,717 pass/15 fail — 13 timeout-class contention (>5 s,
+  incl. offline-list-drift 17 s, solo re-run with new suite
+  8/0) + 2 pack-inventory temp-HOME; anubis 585 pass/2
+  skip/1 fail — new suite reader-visible test 5 s timeout
+  under contention, explicit 20 s timeouts added, solo 5/0.
+  No clean single-pass green claimed. Logs goal hidden_files
+  claims/verify-1816/.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

@@ -10108,6 +10108,62 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond
+    endpoint-errors: anubis
+    provider-error.ts entry bounds
+    DONE 2026-12-26 (loop 0146Z):**
+    Symbol/null/throwing-getter
+    inputs raw-threw from ctor +
+    factories, junk kind/status/
+    provider/retry/reset/
+    endpointClass stored verbatim,
+    quota:"false" disabled retry,
+    duck-typed kind:"bogus"
+    classified as itself, Symbol/
+    object-toString messages coerced
+    into classification, junk
+    bodyResetHints now threw
+    RangeError, huge messages/
+    contexts unbounded. Now
+    PROVISIONAL: safe accessors
+    (unreadable = absent), exact
+    booleans/real strings/known
+    kinds+classes only, status
+    100-599 int, message/scan caps,
+    PROVIDER_ERROR_KINDS frozen;
+    sane output byte-identical
+    (snapshot old-vs-new 0 diffs,
+    wall-clock reset normalised).
+    Proof: +6 tests provider-error-
+    entry-bounds (607 offline
+    entries), negative control
+    pre-fix 0 pass/6 fail, scoped
+    neighbours 56/0, full sharded
+    at b28cbb9 anubis 551/2skip/0
+    (55 files), ra 6,538 pass/10
+    fail of 6,548 (timeout/fake-
+    provider flakes + brand-
+    inventory drift, regen
+    78fadd8), every failing file
+    green solo (board-p55 10/0,
+    tool-output 20/0, board-
+    transcript 55/0, tool-set-
+    preset 13/0, brand-inventory
+    13/0, long-horizon 9/0, cli-
+    session-mcp 4/0, sessions-v2
+    9/0) — effective 6,548/0, no
+    clean single-pass green claimed.
+    Logs: goal hidden_files
+    verify-0146/. Logic-only, no
+    screenshots.
+    Residual: W1-m delegate queue
+    beyond provider-error (next
+    unbounded entry delegate;
+    pipeline/anthropic lack W1-m
+    markers); CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

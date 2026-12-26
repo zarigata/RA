@@ -1,0 +1,4 @@
+before 3157500
+FeverBug provider health: compacted /tmp/ra-probe-H19mFG/provider-health.jsonl to latest record per provider/model (2 kept) — store exceeded the 2097152-byte compaction cap.
+after append 2184 old exists false
+latest alpha,beta

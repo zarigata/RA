@@ -4,7 +4,7 @@
 // the Stop-block loop guard, and the Board annotation emitter, so a
 // firing means the same thing everywhere it happens.
 
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ConfigError, type RaConfig } from "../../../anubis/src/config.ts";
@@ -12,6 +12,8 @@ import { matcherMatches, validateHooksConfig } from "./config.ts";
 import { BRAND } from "../brand.ts";
 import { postTreeEvent } from "../tree-event.ts";
 import { runHook } from "./runner.ts";
+import { HOOK_AUDIT_TAIL_BYTES } from "./audit-history.ts";
+import { readTextFileTail } from "../server/bounded-json.ts";
 import {
   HOOK_EVENTS,
   STOP_BLOCK_LIMIT,
@@ -21,6 +23,9 @@ import {
   type HookOutcome,
   type HookPayload,
 } from "./types.ts";
+
+/** PROVISIONAL compaction cap for hooks-audit.jsonl (2026-12-26). */
+export const HOOK_AUDIT_COMPACT_BYTES = 4 * 1024 * 1024;
 
 /** Board tree-event shape (daemon POST /api/tree/event); kind "hook" = annotation node. */
 export interface HookTreeEvent {
@@ -304,10 +309,28 @@ export class HookRuntime {
     if (auditPath) {
       try {
         mkdirSync(dirname(auditPath), { recursive: true });
-        appendFileSync(
-          auditPath,
-          `${JSON.stringify({ at: new Date().toISOString(), sessionId: this.sessionId, ...firing })}\n`,
-        );
+        const line = `${JSON.stringify({ at: new Date().toISOString(), sessionId: this.sessionId, ...firing })}\n`;
+        // Append-store compaction (2026-12-26, PROVISIONAL cap):
+        // history readers only see the newest HOOK_AUDIT_TAIL_BYTES,
+        // so past HOOK_AUDIT_COMPACT_BYTES the file is invisible
+        // disk growth. Rewrite to that exact reader-visible tail
+        // (line-aligned) plus this firing, atomically; any failure
+        // falls back to the plain append — audit never blocks a run.
+        let compacted = false;
+        try {
+          if (statSync(auditPath).size > HOOK_AUDIT_COMPACT_BYTES) {
+            const tail = readTextFileTail(auditPath, HOOK_AUDIT_TAIL_BYTES);
+            if (tail.ok) {
+              // readTextFileTail already line-aligns a truncated tail.
+              const kept = tail.text && !tail.text.endsWith("\n") ? tail.text + "\n" : tail.text;
+              const tmp = `${auditPath}.tmp-${process.pid}`;
+              writeFileSync(tmp, kept + line, "utf-8");
+              renameSync(tmp, auditPath);
+              compacted = true;
+            }
+          }
+        } catch { /* fall through to append */ }
+        if (!compacted) appendFileSync(auditPath, line);
       } catch { /* audit is visibility, never a single point of failure */ }
     }
     if (typeof this.opts.emitTree === "function") {

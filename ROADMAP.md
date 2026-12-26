@@ -967,6 +967,25 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   Logic-only, no screenshots. Residual: full sharded verify
   still owed (never sum across heads); CONFIG_FILE_MAX_BYTES
   director-gated.
+- [x] Append-store compaction parity (2026-12-26 loop 1716Z):
+  skills-usage/routing-journal rotate, but provider-health.jsonl
+  and hooks-audit.jsonl appended forever (proven live on 0bcaeb7:
+  3,157,500 B health store grew on append, no rotation) while
+  readers only see a 1 MiB tail — unbounded disk, invisible
+  history. Fixed semantics-preserving (caps PROVISIONAL): health
+  compacts over 2 MiB to latest-per-provider/model (3.16 MB ->
+  2,184 B in probe, latest preserved, warn by name), audit
+  compacts over 4 MiB to newest reader-visible 1 MiB tail window
+  + new firing; atomic tmp+rename, plain-append fallback on any
+  failure, under-cap appends byte-identical. Proof:
+  append-store-compaction 5/0 registered offline (negative
+  control pre-fix exports absent 0 pass + live growth probe),
+  neighbours 78/0 across 6 files, brand-inventory no drift,
+  `docs/assets/append-store-compaction-2026-12-26.txt`.
+  Logic-only, no screenshots. Residuals: experience-store +
+  teams mailbox/mission.log append-only (reader tail-capped,
+  compaction semantics differ — own slice); full sharded verify
+  still owed (never sum across heads).
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

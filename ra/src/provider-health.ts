@@ -9,7 +9,7 @@
 // registry), manual records (tests).
 
 import { BRAND } from "./brand.ts";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { readTextFileTail } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -83,12 +83,36 @@ function sanitizeRecord(input: unknown): ProviderHealthRecord | null {
   };
 }
 
+/** Append-store compaction cap (2026-12-26, PROVISIONAL): readers
+ *  only fold the newest PROVIDER_HEALTH_READ_CAP_BYTES tail, so an
+ *  append-only store past this size is pure invisible disk growth
+ *  (skills-usage/routing-journal already rotate; this store and
+ *  hooks-audit did not). Over cap, the next record rewrites the
+ *  store to latest-per-provider/model — exactly what readers fold
+ *  to — plus itself, atomically; any failure falls back to the
+ *  plain append so a record is never lost to compaction. */
+export const PROVIDER_HEALTH_COMPACT_BYTES = 2 * 1024 * 1024;
+
 export function recordProviderHealth(record: ProviderHealthRecord, path: string = providerHealthPath()): ProviderHealthRecord {
   const clean = sanitizeRecord(record);
   if (!clean || typeof path !== "string" || !path) {
     return clean ?? { provider: "", at: new Date(0).toISOString(), ok: false, source: "manual" };
   }
   mkdirSync(dirname(path), { recursive: true });
+  try {
+    if (statSync(path).size > PROVIDER_HEALTH_COMPACT_BYTES) {
+      const latest = new Map<string, ProviderHealthRecord>();
+      for (const rec of readProviderHealthRecords(path)) {
+        latest.set(`${rec.provider}\n${rec.model ?? ""}`, rec);
+      }
+      latest.set(`${clean.provider}\n${clean.model ?? ""}`, clean);
+      const tmp = `${path}.tmp-${process.pid}`;
+      writeFileSync(tmp, [...latest.values()].map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+      renameSync(tmp, path);
+      console.warn(`${BRAND.proseName} provider health: compacted ${path} to latest record per provider/model (${latest.size} kept) — store exceeded the ${PROVIDER_HEALTH_COMPACT_BYTES}-byte compaction cap.`);
+      return clean;
+    }
+  } catch { /* compaction is housekeeping; plain append below */ }
   appendFileSync(path, `${JSON.stringify(clean)}\n`, "utf-8");
   return clean;
 }

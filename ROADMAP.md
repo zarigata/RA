@@ -1214,6 +1214,30 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   Residual candidates: char-vs-byte write checks in mcp-tasks /
   mcp-skills approvals / mcp tool cache (`body.length` vs byte cap,
   multibyte keys/names); approvals config family director-gated.
+- [x] MCP store save/load byte-cap symmetry (2026-12-26 loop 2246Z):
+  residual above closed for all three stores — loaders bound UTF-8
+  bytes (4 MiB) but writeStore/writeApprovals/writeMcpToolCache
+  checked `body.length` (UTF-16 units). Proven live on fec5852:
+  tool cache wrote 6,220,946 bytes, reload []; approvals revoke
+  rewrite 4,198,163 bytes, reload 0/672 (all pins lost); tasks
+  forget rewrite 4,204,216 bytes, reload throws named refusal
+  (store bricked). Fix at each writer funnel: pretty when bytes
+  fit (byte-identical normal), compact when only that fits
+  (entries never shed for formatting), else refuse false with
+  prior file byte-identical (existing named-failure callers).
+  Proof: mcp-store-byte-cap 5/0 registered offline (negative
+  control pre-fix 2 pass/3 fail), neighbours 61/0 across 6 files,
+  `docs/assets/mcp-store-byte-cap-2026-12-26.txt`. Logic-only, no
+  screenshots. Full sharded verify (4 shards parallel, temp HOME,
+  claims/verify-2246.log.*): ra offline 7,336 pass/19 fail across
+  647 files — 16 contention 5s timeouts (parallel shards on
+  1.5 CPU, not claimed), 2 pack-inventory temp-HOME class, 1
+  brand-inventory drift (regen --write, solo settled with
+  offline-list-drift + new file 21/0); anubis 595 pass/5 skip/0
+  fail (61 files, temp HOME). Settled full re-run owed.
+  Residual char-vs-byte candidates (audit loader pair first):
+  session index write (server/session.ts), tree-event append,
+  iterate gate/proposal state, readMcpBodyCapped no-body fallback.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

@@ -1,0 +1,22 @@
+MCP store save/load byte-cap symmetry — live repro 2026-12-26 (loop 2246Z)
+Loaders bound UTF-8 bytes (4 MiB); writers checked body.length (UTF-16 units).
+
+BEFORE (fec5852):
+cache save s1: true / s2: true
+cache file bytes: 6220946 cap: 4194304
+cache reload servers: []
+approvals seed bytes: 4175505 loaded: 672
+revoke n0: true
+approvals after bytes: 4198163 reloaded: 0        <- all approvals lost
+tasks seed bytes: 4170166 loaded: 512
+forget victim: true
+tasks after bytes: 4204216
+tasks reload THROWS: MCP tasks store refused by name: over the 4 MiB cap
+
+AFTER (pretty-if-bytes-fit -> compact -> refuse false, file untouched):
+cache save s1: true / s2: false
+cache file bytes: 3110492 cap: 4194304
+cache reload servers: [ "s1" ]
+approvals after bytes: 4169298 reloaded: 671      <- compact fallback, none lost
+tasks after bytes: 4169967
+tasks reloaded: 511                               <- compact fallback, not bricked

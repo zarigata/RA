@@ -141,6 +141,7 @@ ra/tests/mcp-resilience.test.ts
 ra/tests/mcp-ipv6-blocked-address.test.ts
 ra/tests/mcp-pool.test.ts
 ra/tests/mcp-skills.test.ts
+ra/tests/mcp-store-byte-cap.test.ts
 ra/tests/mcp-tasks.test.ts
 ra/tests/mcp-tasks-args-bounds.test.ts
 ra/tests/mcp-task-result-bounds.test.ts

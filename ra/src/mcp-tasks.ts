@@ -258,8 +258,14 @@ function writeStore(path: string, tickets: Record<string, McpTaskTicket>, now: n
     if (keys.length > MCP_TASK_MAX_TICKETS)
       for (const k of keys.sort((a, b) => tickets[a]!.createdAt - tickets[b]!.createdAt)
         .slice(0, keys.length - MCP_TASK_MAX_TICKETS)) delete tickets[k];
-    const body = `${JSON.stringify({ version: 1, tickets }, null, 2)}\n`;
-    if (body.length > STORE_MAX_BYTES) return false;
+    // Byte cap, not char cap (2026-12-26): loader bounds UTF-8
+    // bytes; body.length counted UTF-16 units, so multibyte
+    // names/messages wrote an unloadable store that bricked every
+    // later read. Pretty when it fits, compact when only that
+    // fits (tickets never shed for formatting), else refuse.
+    let body = `${JSON.stringify({ version: 1, tickets }, null, 2)}\n`;
+    if (Buffer.byteLength(body) > STORE_MAX_BYTES) body = `${JSON.stringify({ version: 1, tickets })}\n`;
+    if (Buffer.byteLength(body) > STORE_MAX_BYTES) return false;
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}`;
     writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 });

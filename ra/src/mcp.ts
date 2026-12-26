@@ -1603,8 +1603,13 @@ function writeMcpToolCache(path: string, servers: Record<string, McpToolCacheEnt
       for (const name of names.sort((a, b) => servers[a]!.savedAt - servers[b]!.savedAt)
         .slice(0, names.length - MCP_TOOL_CACHE_MAX_SERVERS)) delete servers[name];
     }
-    const body = `${JSON.stringify({ version: 1, servers }, null, 2)}\n`;
-    if (body.length > MCP_TOOL_CACHE_MAX_BYTES) return false;
+    // Byte cap, not char cap (2026-12-26): loader bounds UTF-8
+    // bytes; body.length counted UTF-16 units, so multibyte tool
+    // descriptions wrote an unloadable cache (reload = empty).
+    // Pretty when it fits, compact when only that fits, else refuse.
+    let body = `${JSON.stringify({ version: 1, servers }, null, 2)}\n`;
+    if (Buffer.byteLength(body) > MCP_TOOL_CACHE_MAX_BYTES) body = `${JSON.stringify({ version: 1, servers })}\n`;
+    if (Buffer.byteLength(body) > MCP_TOOL_CACHE_MAX_BYTES) return false;
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}`;
     writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 });

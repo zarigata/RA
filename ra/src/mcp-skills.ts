@@ -419,8 +419,14 @@ function writeApprovals(path: string, approvals: Record<string, McpSkillApproval
     if (keys.length > APPROVALS_MAX_ENTRIES)
       for (const k of keys.sort((a, b) => approvals[a]!.approvedAt - approvals[b]!.approvedAt)
         .slice(0, keys.length - APPROVALS_MAX_ENTRIES)) delete approvals[k];
-    const body = `${JSON.stringify({ version: 1, approvals }, null, 2)}\n`;
-    if (body.length > APPROVALS_MAX_BYTES) return false;
+    // Byte cap, not char cap (2026-12-26): loader bounds UTF-8
+    // bytes; body.length counted UTF-16 units, so multibyte
+    // names/URIs wrote an unloadable store and every approval was
+    // lost on reload. Pretty when it fits, compact when only that
+    // fits (pins never shed for formatting), else refuse.
+    let body = `${JSON.stringify({ version: 1, approvals }, null, 2)}\n`;
+    if (Buffer.byteLength(body) > APPROVALS_MAX_BYTES) body = `${JSON.stringify({ version: 1, approvals })}\n`;
+    if (Buffer.byteLength(body) > APPROVALS_MAX_BYTES) return false;
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}`;
     writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 });

@@ -684,7 +684,9 @@ function writeSessionIndex(dir: string, entries: Map<string, SessionIndexEntry>)
   const tmp = `${path}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
   try {
     const body = JSON.stringify({ version: 1, entries: Object.fromEntries(entries) });
-    if (body.length > SESSION_INDEX_MAX_BYTES) return;
+    // Byte cap, not chars: multibyte cwd/preview wrote an index the
+    // bounded loader refuses, so every listing full-scanned+rewrote.
+    if (Buffer.byteLength(body, "utf8") > SESSION_INDEX_MAX_BYTES) return;
     writeFileSync(tmp, body, "utf-8");
     renameSync(tmp, path);
   } catch {

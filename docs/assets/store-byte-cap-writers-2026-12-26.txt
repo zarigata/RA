@@ -1,0 +1,18 @@
+Store writer byte-cap residual sweep, 2026-12-26 loop 2316Z.
+Pre-fix negative control (new test file on 11fc7bd): 1 pass / 6 fail.
+- session index wrote 36,667,033 bytes vs 33,554,432 cap (loader
+  refuses -> every listing full-scan + rewrite).
+- gate state / proposal / pipeline checkpoint: multibyte content
+  under char cap, over byte cap, written unloadable.
+- createProposal wrote directly, no cap check at all.
+- tree event: 30k CJK chars (90k bytes) sent over 64KiB byte cap.
+- parseCheckpoint char-checked its byte cap.
+Fix: writers measure UTF-8 bytes; pretty when bytes fit, compact
+when only that fits, else refuse by name prior file untouched
+(session index: skip write, stale index stays mtime/size-validated;
+tree event: drop unsent). createProposal funnels via saveProposal.
+Post-fix scoped: new+tree-event+long-horizon+harness-iterate 66/0;
+session-index solo 16/0; repair/entry/workflow/drift 26/1 (5s
+contention timeout, profile-iterate-workflow solo 4/0).
+Full ra/anubis not run this slice (clock); settled re-run owed.
+Logic-only, no UI surface, no screenshots.

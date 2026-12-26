@@ -68,7 +68,7 @@ export async function postTreeEvent(
     } catch {
       return false; // circular / BigInt: observability drops, run continues
     }
-    if (body.length > TREE_EVENT_MAX_BYTES) return false;
+    if (Buffer.byteLength(body, "utf8") > TREE_EVENT_MAX_BYTES) return false;
 
     const timeoutMs = resolveTimeoutMs(opts.timeoutMs);
     const fetchImpl = opts.fetchImpl ?? ((u: string, init: RequestInit) => fetch(u, init));

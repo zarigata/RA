@@ -1238,6 +1238,22 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   Residual char-vs-byte candidates (audit loader pair first):
   session index write (server/session.ts), tree-event append,
   iterate gate/proposal state, readMcpBodyCapped no-body fallback.
+- [x] Store writer byte-cap residual sweep (2026-12-26 loop 2316Z):
+  all four named candidates were real — session index, iterate
+  gate state + proposal, long-horizon checkpoint, tree-event
+  poster checked chars against byte caps their loaders enforce;
+  createProposal wrote with no cap check; parseCheckpoint
+  char-checked. Proven pre-fix 1 pass/6 fail (session index
+  36,667,033 bytes vs 33,554,432 cap). Fix: byte-measure at each
+  writer, pretty->compact fallback, refuse by name prior file
+  untouched (index skip-write, tree-event drop-unsent),
+  createProposal funnels via saveProposal. Proof:
+  store-byte-cap-writers 7 tests registered offline, scoped
+  66/0 + session-index solo 16/0, neighbours 26/1 contention
+  timeout (solo 4/0), docs/assets/store-byte-cap-writers-2026-12-26.txt.
+  Full ra/anubis not run (clock), settled re-run owed.
+  Residual: readMcpBodyCapped no-body fallback audit; code-mode
+  note cap char-check (render bound, audit pair first).
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

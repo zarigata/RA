@@ -249,16 +249,19 @@ export function writeCheckpoint(path: string, cp: LongHorizonCheckpoint): void {
     // byte-identically (key order/number repr preserved).
     const compact = JSON.stringify(cp);
     if (typeof compact !== "string") throw new Error("unserializable checkpoint");
-    if (compact.length > CHECKPOINT_MAX_BYTES) {
-      throw new Error(`Invalid long-horizon checkpoint: ${compact.length} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
+    const compactBytes = Buffer.byteLength(compact, "utf8");
+    if (compactBytes > CHECKPOINT_MAX_BYTES) {
+      throw new Error(`Invalid long-horizon checkpoint: ${compactBytes} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
     }
     body = JSON.stringify(JSON.parse(compact), null, 2);
+    // Pretty only when its bytes fit; compact keeps every stage.
+    if (Buffer.byteLength(body, "utf8") > CHECKPOINT_MAX_BYTES) body = compact;
   } catch (e) {
     if (e instanceof Error && e.message.startsWith("Invalid long-horizon checkpoint:")) throw e;
     throw new Error("Invalid long-horizon checkpoint: checkpoint is not JSON-serializable");
   }
-  if (typeof body !== "string" || body.length > CHECKPOINT_MAX_BYTES) {
-    throw new Error(`Invalid long-horizon checkpoint: ${typeof body === "string" ? body.length : 0} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
+  if (typeof body !== "string" || Buffer.byteLength(body, "utf8") > CHECKPOINT_MAX_BYTES) {
+    throw new Error(`Invalid long-horizon checkpoint: ${typeof body === "string" ? Buffer.byteLength(body, "utf8") : 0} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
   }
   // Never write a checkpoint parseCheckpoint would refuse on resume.
   parseCheckpoint(body);
@@ -301,8 +304,9 @@ export function parseCheckpoint(text: string): LongHorizonCheckpoint {
   if (typeof text !== "string") {
     throw new Error(`Invalid long-horizon checkpoint: expected JSON text, got ${echo(text)}`);
   }
-  if (text.length > CHECKPOINT_MAX_BYTES) {
-    throw new Error(`Invalid long-horizon checkpoint: ${text.length} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
+  const textBytes = Buffer.byteLength(text, "utf8");
+  if (textBytes > CHECKPOINT_MAX_BYTES) {
+    throw new Error(`Invalid long-horizon checkpoint: ${textBytes} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
   }
   let raw: unknown;
   try { raw = JSON.parse(text); } catch (e) {

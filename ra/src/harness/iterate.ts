@@ -496,8 +496,13 @@ export function saveGateState(store: GateStateStore, path = defaultGateStatePath
   let text: string;
   try { text = JSON.stringify(store, null, 2) + "\n"; }
   catch { throw new IterateError("gate state store is not serializable — refusing, file left untouched", 3); }
-  if (text.length > GATE_STATE_MAX_BYTES) {
-    throw new IterateError(`gate state store would be ${text.length} bytes, over the ${GATE_STATE_MAX_BYTES}-byte cap — refusing, file left untouched`, 3);
+  // Loader bounds UTF-8 bytes; chars undercount multibyte reasons.
+  if (Buffer.byteLength(text, "utf8") > GATE_STATE_MAX_BYTES) {
+    text = JSON.stringify(store) + "\n";
+  }
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > GATE_STATE_MAX_BYTES) {
+    throw new IterateError(`gate state store would be ${bytes} bytes, over the ${GATE_STATE_MAX_BYTES}-byte cap — refusing, file left untouched`, 3);
   }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
@@ -736,8 +741,7 @@ export function buildProposal(
     benchCommand: `ra bench run --suite ${summary.suite} --model ${summary.model} --profile ${profile.id} --generic --runs ${runs} --live`,
     gateCommand: `ra harness gate ${profile.id} --suite ${summary.suite}`,
   };
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${proposal.id}.json`), JSON.stringify(proposal, null, 2) + "\n");
+  saveProposal(proposal, dir);
   return proposal;
 }
 
@@ -756,8 +760,12 @@ export function saveProposal(p: Proposal, proposalsDir = defaultProposalsDir()):
   let text: string;
   try { text = JSON.stringify(p, null, 2) + "\n"; }
   catch { throw new IterateError("proposal is not serializable — refusing, file left untouched", 3); }
-  if (text.length > PROPOSAL_MAX_BYTES) {
-    throw new IterateError(`proposal would be ${text.length} bytes, over the ${PROPOSAL_MAX_BYTES}-byte cap — refusing, file left untouched`, 3);
+  if (Buffer.byteLength(text, "utf8") > PROPOSAL_MAX_BYTES) {
+    text = JSON.stringify(p) + "\n";
+  }
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > PROPOSAL_MAX_BYTES) {
+    throw new IterateError(`proposal would be ${bytes} bytes, over the ${PROPOSAL_MAX_BYTES}-byte cap — refusing, file left untouched`, 3);
   }
   mkdirSync(proposalsDir, { recursive: true });
   writeFileSync(path, text);

@@ -10533,6 +10533,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     session/config enum re-reads); CONFIG_FILE_MAX_BYTES
     director-gated; pack-inventory + contention fails owed
     quiet-tree solo re-runs.
+  - [x] **W1-m delegate beyond scheduler:
+    ra/src/legion/lead.ts hostile entry bounds DONE
+    2026-12-26 (loop 0746Z):** probe pre-fix constructor
+    raw-threw on a throwing project getter and on a throwing
+    Proxy, accepted 100k-char project/cwd, retained the
+    caller's opts object so later mutation rewired
+    project/cwd/runLlm, accepted junk emitTree/handoffDir/
+    reuseLadder/hooks/laneRouter/intelligence, and
+    pickModelForRole raw-threw on a hostile profiles Proxy.
+    Now PROVISIONAL: each option field is snapshotted once
+    through a guarded read (required fields refuse by their
+    existing names, junk optional fields drop by name,
+    project/path caps, caller's object never retained),
+    hostile/junk profiles deny to the real matrix; sane
+    shapes unchanged. Proof: +6 tests
+    legion-lead-hostile-entry-bounds (619 offline entries),
+    negative control 2 pass/4 fail pre-fix, scoped neighbours
+    119 pass/2 timeout-class fails (both solo-pass after,
+    incl. pre/post-fix A/B on the hooks Board test), full
+    sharded at 8aade7b anubis 590/5skip/0, ra 7,222 pass/
+    2 skip/22 fail -- 21 timeout-class contention + 1
+    brand-inventory drift (regen, solo 13/0), none in the
+    touched surface, no clean single-pass green claimed,
+    solo re-runs of the 21 owed a quiet tree. Logs: goal
+    hidden_files claims/verify-0746/. Logic-only, no
+    screenshots. Residual: W1-m delegate queue beyond lead
+    (remaining legion/* runtime: run-cli/pilot/tool-workers
+    hostile re-reads; fullscreen session/config enum
+    re-reads); CONFIG_FILE_MAX_BYTES director-gated;
+    pack-inventory + contention fails owed quiet-tree solo
+    re-runs.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

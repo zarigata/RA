@@ -10478,6 +10478,36 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegating); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory + contention fails owed quiet-tree solo
     re-runs.
+  - [x] **W1-m delegate beyond fullscreen prefs: config
+    theme/statusline/keybinds hostile re-read bounds DONE
+    2026-12-26 (loop 0946Z):** probe pre-fix startFullscreen
+    re-read config.theme/statusline/keybinds + prefs.theme/
+    scrollSpeed/mouse/notify raw per render/key (100k theme in
+    labels, ESC bytes in statusline template, non-string keybind
+    action raw-threw on startsWith in both TUI paths, 100k
+    keybind action submitted whole, scrollSpeed Infinity/NaN).
+    Now PROVISIONAL: one shared guarded one-read snapshot
+    `resolveTuiDisplay` (legacy.ts) for both paths — theme
+    capped 64/control-free (junk prefs theme no longer blocks
+    config/OSC fallback), statusline capped 4096/control-free
+    (oversize drops to default line), keybinds plain bounded
+    map (first 256 keys scanned, max 64, combo-shaped keys,
+    actions capped 512/control-free, reserved refused),
+    scrollSpeed finite-clamped [1,20], mouse/notify explicit-
+    false only; sane shapes/precedence unchanged. Proof: +8
+    tests tui-display-bounds (623 offline entries), negative
+    control 0 pass/1 fail/1 error pre-fix, scoped neighbours
+    22 pass/0 fail, full explicit-list sharded at 3d4a5f2
+    anubis 581 pass/2 skip/0 fail (58 entries), ra 6,591
+    pass/47 fail (565 entries, 6 shards) -- 45 timeout/
+    contention-class + plain-default pin + brand drift (both
+    fixed, solo 45/0 with new suite), none in touched surface,
+    no clean single-pass green claimed, solo re-runs owed a
+    quiet tree. Logs: goal hidden_files claims/verify-0946/.
+    Logic-only, no screenshots. Residual: W1-m delegate queue
+    beyond display prefs (remaining legion/* runtime files);
+    CONFIG_FILE_MAX_BYTES director-gated; contention fails owed
+    quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

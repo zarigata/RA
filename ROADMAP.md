@@ -10709,10 +10709,14 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     tests skills-compat-provenance (631 offline entries),
     negative control 2 pass/5 fail pre-fix, scoped
     neighbours 106/0 across 6 files, brand+new solo 20/0
-    after regen. Full explicit-list verify OWED (sequential
-    shard00 timed out 200 s under fleet load, 425 pass/0
-    fail partial; owner next loop, logs goal hidden_files
-    claims/verify-1346/) — no full green claimed.
+    after regen. Full explicit-list sharded at 17f6201
+    (temp HOME, 6 parallel shards, 573 ra entries): ra
+    6,662 pass/39 fail — 37 timeout-class contention
+    (>5 s) + 2 pack-inventory temp-HOME, none in touched
+    surface (new suite 7/7 in-shard), no clean single-pass
+    green claimed, solo re-runs owed a quiet tree; anubis
+    581 pass/2 skip/0 fail (58 entries). Logs goal
+    hidden_files claims/verify-1346/.
     Logic-only, no screenshots. Residual: Board/TUI
     plain-words still say
     "your personal skills" for compat copies (UI surface,

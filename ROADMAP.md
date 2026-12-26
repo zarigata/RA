@@ -10164,6 +10164,62 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond
+    provider-error: anubis
+    pipeline.ts entry bounds
+    DONE 2026-12-26 (loop 0216Z):**
+    null/undefined/Symbol/number/
+    throwing-proxy stage lists
+    raw-threw, bare "ptah" string
+    validated, junk entries
+    ([null,42,{},Symbol]) and blank
+    stages validated, "Anubis"/
+    " anubis " bypassed the
+    orchestrator guard, huge stage
+    lists/names unbounded, junk/
+    huge tasks stored verbatim,
+    plan aliased caller array +
+    DEFAULT_PIPELINE_STAGES
+    (mutating a plan mutated the
+    module default). Now
+    PROVISIONAL: real arrays of
+    bounded non-blank real strings
+    (<=64 stages, <=128 chars),
+    orchestrator case/padding-
+    insensitive, task real string
+    <=100k chars, plan copies
+    stages, default frozen; sane
+    output byte-identical
+    (snapshot old-vs-new 0 diffs).
+    Proof: +6 tests pipeline-entry-
+    bounds (608 offline entries),
+    negative control pre-fix probe
+    + 0 pass/1 fail, scoped
+    neighbours 24/0, full sharded
+    at cdfaba4 anubis 557/2skip/0
+    (56 files), ra 6,542 pass/6
+    fail of 6,548 (timeout/fake-
+    provider flakes + brand-
+    inventory drift, regen
+    9af71c4), every failing file
+    green solo (board-p55 10/0,
+    tool-output 20/0, board-
+    transcript 55/0, tool-set-
+    preset 13/0, sessions-v2 9/0,
+    brand-inventory 13/0) --
+    effective 6,548/0, no clean
+    single-pass green claimed.
+    Logs: goal hidden_files
+    verify-0216/. Logic-only, no
+    screenshots.
+    Residual: W1-m delegate queue
+    beyond pipeline (next
+    unbounded entry delegate;
+    anthropic lacks W1-m markers);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

@@ -10220,6 +10220,77 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond pipeline:
+    anubis anthropic.ts entry bounds
+    DONE 2026-12-26 (loop 0246Z):**
+    " "hasAnthropicKey/toAnthropicPa
+    yload/buildAnthropicRequest/mapA
+    nthropicResponse/parseAnthropicE
+    vent/"
+    "resolveAnthropicClient/fromEnv
+    raw-threw TypeErrors on
+    null/junk, junk entries (null
+    messages, bogus " "roles, null
+    images/blocks) threw or reached
+    the wire, counts/chars unbounded
+    (1e6 messages, 5e6-char "
+    "content, 1e5 images, 1e6
+    response blocks, 5e6-char SSE
+    token, 1e6-char error echo),
+    junk usage made a " ""5-3"
+    total, NaN/Infinity usage + 1e9
+    temperature + negative block
+    indexes + string token counts "
+    "passed through,
+    whitespace/placeholder keys
+    counted usable,
+    DEFAULT_ANTHROPIC_MODELS
+    mutable. Now " "PROVISIONAL:
+    junk degrades to empty/no-
+    key/null shapes, caps 4096
+    messages / 1Mi chars per message
+    / " "16Mi payload / 100 images /
+    4096 response blocks,
+    usage+index+temperature
+    sanitised to wire bands, "
+    "thinking blocks copied, default
+    frozen; sane output byte-
+    identical (anthropic-client
+    suite pins it). " "Proof: +12
+    tests anthropic-entry-bounds
+    (609 offline entries), negative
+    control pre-fix probe + " "0
+    pass/1 fail, scoped neighbours
+    68/0 + 36/0 + 84/0 + 23/0, full
+    sharded at 17f0958 anubis "
+    "569/2skip/0 (57 files), ra
+    6,537 pass/11 fail of 6,548
+    (timeout/fake-provider flakes +
+    brand-" "inventory drift, regen
+    929537b; shard runner restart-
+    killed after ra-4, ra-5/ra-6
+    resumed same HEAD), " "every
+    failing file green solo
+    (board-p55 10/0, board-
+    transcript 55/0, tool-output
+    20/0, " "tool-set-preset 13/0,
+    sessions-v2 9/0, web-ui 8/0,
+    long-horizon 9/0, cli-session-
+    mcp 4/0, " "checkpoint-rewind
+    8/0, brand-inventory 13/0) --
+    effective 6,548/0, no clean
+    single-pass green " "claimed.
+    Logs: goal hidden_files
+    verify-0246/. Logic-only, no
+    screenshots. Residual: W1-m
+    delegate " "queue beyond
+    anthropic (hello-py last
+    anubis/src file without W1-m
+    markers, then ra/src entry "
+    "delegates);
+    CONFIG_FILE_MAX_BYTES director-
+    gated; pack-inventory live-tree
+    fails owed a quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

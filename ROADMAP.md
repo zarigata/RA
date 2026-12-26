@@ -10478,6 +10478,35 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegating); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory + contention fails owed quiet-tree solo
     re-runs.
+  - [x] **W1-m delegate beyond lead: ra/src/legion/run-cli.ts
+    hostile entry bounds DONE 2026-12-26 (loop 0816Z):** probe
+    pre-fix hostile config/provider-entry raw-threw, junk
+    apiKey TypeError, 5,000 providers unbounded error, throwing
+    probe raw-threw, hostile usage result raw-threw / junk
+    output NaN / 1e308 tokens+cost accepted, hostile pack
+    raw-threw in plan, 200k-char task unbounded, record id
+    `../escape` wrote outside the runs dir, and mid-run opts
+    mutation rewired the record. Now PROVISIONAL: guarded
+    one-read snapshots everywhere (task/cwd/mode/pack refuse by
+    name, junk optional seams drop, caller's opts never
+    re-read), provider scan + missing list bounded, usage
+    degrades to labelled chars/4 with token/cost caps, plan
+    truncates task + drops hostile pack scout, record id must
+    be a safe file name and serialises before touching disk;
+    sane shapes unchanged. Proof: +7 tests
+    legion-run-cli-hostile-entry-bounds (620 offline entries),
+    negative control 0 pass/7 fail pre-fix, scoped neighbours
+    28 pass/0 fail, full sharded at ce07c92 anubis
+    581 pass/2 skip/0 fail, ra 6,597 pass/27 fail -- 26
+    timeout-class contention + 1 brand-inventory drift
+    (regen, solo 13/0), none in the touched surface, no clean
+    single-pass green claimed, solo re-runs of the 26 owed a
+    quiet tree. Logs: goal hidden_files claims/verify-0816/.
+    Logic-only, no screenshots. Residual: W1-m delegate queue
+    beyond run-cli (legion pilot/tool-workers hostile
+    re-reads; fullscreen session/config enum re-reads);
+    CONFIG_FILE_MAX_BYTES director-gated; pack-inventory +
+    contention fails owed quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond legion recorded/reuse:
     ra/src/tui/app.ts startTui entry bounds DONE 2026-12-26
     (loop 0646Z):** probe pre-fix startTui ran side effects

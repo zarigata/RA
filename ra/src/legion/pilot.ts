@@ -209,9 +209,13 @@ export function applyCandidatesToMatrix(source: string, candidates: CandidatePro
   if (insertMatrixEntries(source, []) === null) throw new Error("matrix insertion marker not found");
   const inserted: string[] = [];
   const entries: string[] = [];
+  // W1-m (2026-12-26): idempotence checked only the ORIGINAL source,
+  // so a duplicate id inside one batch inserted twice. Track batch ids.
+  const seen = new Set<string>();
   for (const raw of snap) {
     const c = saneCandidate(raw as CandidateProfile);
-    if (source.includes(`profile("${c.id}"`)) continue;
+    if (seen.has(c.id) || source.includes(`profile("${c.id}"`)) continue;
+    seen.add(c.id);
     entries.push(renderProfileEntry(c));
     inserted.push(c.id);
   }

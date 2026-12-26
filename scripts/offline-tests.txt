@@ -625,3 +625,4 @@ ra/tests/legion-usage-hostile-reread-bounds.test.ts
 ra/tests/legion-context-hostile-reread-bounds.test.ts
 ra/tests/legion-claims-budgets-hostile-reread-bounds.test.ts
 ra/tests/legion-cache-hostile-reread-bounds.test.ts
+ra/tests/legion-apply-profiles-hostile-bounds.test.ts

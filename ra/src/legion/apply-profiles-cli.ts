@@ -8,6 +8,15 @@
 // AFTER the matrix write, so a bad test read left a partial apply.
 // Now stat-first caps (PROVISIONAL), refuse BY NAME with no writes,
 // and every input is read before any file is written.
+//
+// W1-m hostile re-read (2026-12-26): argv/file inputs carry no hostile
+// getters, but draft CONTENT was trusted past the byte caps — a
+// duplicate id inside one batch inserted repeatedly (pins then count
+// duplicates), >256 entries / an oversize entry died as an uncaught
+// stack dump, and updateCountPins ran AFTER the matrix write, so its
+// throw (e.g. total >100k) left a partial apply. Now batch ids are
+// deduped and BOTH outputs are fully computed (refuse by name, nothing
+// written) before either file is written.
 
 import { existsSync, writeFileSync } from "node:fs";
 import { readDirNamesOrRefuse } from "../server/bounded-dir.ts";
@@ -56,22 +65,31 @@ const testSource = readOrRefuse(testPath, MATRIX_TEST_MAX_BYTES, "test");
 
 const inserted: string[] = [];
 const entries: string[] = [];
+const seen = new Set<string>();
 for (const draft of drafts) {
   for (const block of draft.split(/\n(?=  profile\()/)) {
     const id = block.match(/profile\("([a-z0-9.-]+)"/)?.[1];
-    if (!id || source.includes(`profile("${id}"`)) continue;
+    if (!id || seen.has(id) || source.includes(`profile("${id}"`)) continue;
+    seen.add(id);
     entries.push(block.trimEnd());
     inserted.push(id);
   }
 }
 
-if (entries.length) {
-  source = insertMatrixEntries(source, entries)!;
-  writeFileSync(matrixPath, source);
+// Compute both outputs before writing either (partial-apply hazard).
+let total: number;
+let newTestSource: string;
+try {
+  if (entries.length) source = insertMatrixEntries(source, entries)!;
+  total = (source.match(/profile\("/g) ?? []).length;
+  newTestSource = updateCountPins(testSource, total);
+} catch (e) {
+  console.error(`apply-profiles: ${e instanceof Error ? e.message : String(e)} — refusing, nothing written`);
+  process.exit(1);
 }
 
-const total = (source.match(/profile\("/g) ?? []).length;
-writeFileSync(testPath, updateCountPins(testSource, total));
+if (entries.length) writeFileSync(matrixPath, source);
+writeFileSync(testPath, newTestSource);
 
 console.log(`inserted:${inserted.join(",")}`);
 console.log(`total profiles: ${total}`);

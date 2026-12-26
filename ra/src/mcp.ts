@@ -126,6 +126,68 @@ function isPrivateIpv4([a, b]: number[]): boolean {
     (a === 198 && (b === 18 || b === 19)) || a >= 240;
 }
 
+/** Parse an IPv6 literal to its 8 groups; null if malformed. URL parsers
+ *  normalise dotted tails (::ffff:127.0.0.1 -> ::ffff:7f00:1), but a dotted
+ *  tail is still accepted so the classifier never depends on that. */
+function parseIpv6(host: string): number[] | null {
+  let h = host;
+  const dot = h.lastIndexOf(".");
+  if (dot >= 0) {
+    const colon = h.lastIndexOf(":", dot);
+    if (colon < 0) return null;
+    const v4 = parseIpv4(h.slice(colon + 1));
+    if (!v4) return null;
+    h = `${h.slice(0, colon + 1)}${((v4[0]! << 8) | v4[1]!).toString(16)}:${((v4[2]! << 8) | v4[3]!).toString(16)}`;
+  }
+  const halves = h.split("::");
+  if (halves.length > 2) return null;
+  const side = (s: string): number[] | null => {
+    if (s === "") return [];
+    const out: number[] = [];
+    for (const p of s.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(p)) return null;
+      out.push(parseInt(p, 16));
+    }
+    return out;
+  };
+  const head = side(halves[0]!), tail = halves.length === 2 ? side(halves[1]!) : [];
+  if (!head || !tail) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  if (head.length + tail.length > 7) return null;
+  return [...head, ...Array(8 - head.length - tail.length).fill(0), ...tail];
+}
+
+function isPrivateIpv6(g: number[]): boolean {
+  const embedded = (hi: number, lo: number) =>
+    isPrivateIpv4([hi >> 8, hi & 255, lo >> 8, lo & 255]);
+  const zero = (n: number) => g.slice(0, n).every((x) => x === 0);
+  // Embedded-IPv4 forms defer to the embedded address, so a public embed
+  // stays public and a loopback/metadata embed cannot dress as public:
+  // ::/96 compatible (incl. ::1, ::), ::ffff:0:0/96 mapped,
+  // ::ffff:0:0:0/96 translated, 64:ff9b::/96 NAT64 well-known,
+  // 2002::/16 6to4 (embedded in groups 1-2).
+  if (zero(6)) return embedded(g[6]!, g[7]!);
+  if (zero(5) && g[5] === 0xffff) return embedded(g[6]!, g[7]!);
+  if (zero(4) && g[4] === 0xffff && g[5] === 0) return embedded(g[6]!, g[7]!);
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0))
+    return embedded(g[6]!, g[7]!);
+  if (g[0] === 0x2002) return embedded(g[1]!, g[2]!);
+  // Non-global special ranges inside global unicast 2000::/3 (IANA
+  // special-purpose registry): Teredo 2001::/32 (tunnel, client address
+  // obfuscated — no honest defer), benchmarking 2001:2::/48,
+  // documentation 2001:db8::/32 + 3fff::/20, ORCHID 2001:10::/28 +
+  // 2001:20::/28, PCP/TURN anycast 2001:1::1 + 2001:1::2.
+  if (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0xdb8 || (g[1]! & 0xfff0) === 0x10 || (g[1]! & 0xfff0) === 0x20)) return true;
+  if (g[0] === 0x2001 && g[1] === 2 && g[2] === 0) return true;
+  if (g[0] === 0x2001 && g[1] === 1 && g.slice(2, 7).every((x) => x === 0) && (g[7] === 1 || g[7] === 2)) return true;
+  if (g[0] === 0x3fff && (g[1]! >> 12) === 0) return true;
+  // Everything outside 2000::/3 is non-global: ULA fc00::/7, link-local
+  // fe80::/10, site-local fec0::/10, multicast ff00::/8, discard
+  // 100::/64, local-use NAT64 64:ff9b:1::/48, SRv6 SIDs 5f00::/16,
+  // and unallocated space. Fail closed.
+  return (g[0]! & 0xe000) !== 0x2000;
+}
+
 /** Classify a URL hostname as public / private (loopback, RFC1918, link-local,
  *  CGNAT, metadata, ULA, mDNS/internal names, encoded IP forms) / invalid. */
 export function classifyMcpHost(rawUrl: string): McpHostClass {
@@ -139,20 +201,9 @@ export function classifyMcpHost(rawUrl: string): McpHostClass {
   const v4 = parseIpv4(host);
   if (v4) return isPrivateIpv4(v4) ? "private" : "public";
   if (host.includes(":")) {
-    // IPv6: loopback, unspecified, ULA fc00::/7, link-local fe80::/10,
-    // IPv4-mapped/compatible forms defer to the embedded IPv4.
-    const mapped = host.match(/::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) { const m = parseIpv4(mapped[1]!); return m && isPrivateIpv4(m) ? "private" : "public"; }
-    // URL parsers normalise ::ffff:127.0.0.1 to ::ffff:7f00:1.
-    const mappedHex = host.match(/::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (mappedHex) {
-      const hi = parseInt(mappedHex[1]!, 16), lo = parseInt(mappedHex[2]!, 16);
-      return isPrivateIpv4([hi >> 8, hi & 255, lo >> 8, lo & 255]) ? "private" : "public";
-    }
-    if (host === "::1" || host === "::") return "private";
-    const first = parseInt(host.split(":")[0] || "0", 16);
-    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return "private";
-    return "public";
+    const v6 = parseIpv6(host);
+    if (!v6) return "invalid";
+    return isPrivateIpv6(v6) ? "private" : "public";
   }
   return "public";
 }

@@ -138,6 +138,7 @@ ra/tests/runtime-features.test.ts
 ra/tests/mcp.test.ts
 ra/tests/mcp-auth.test.ts
 ra/tests/mcp-resilience.test.ts
+ra/tests/mcp-ipv6-blocked-address.test.ts
 ra/tests/mcp-pool.test.ts
 ra/tests/mcp-skills.test.ts
 ra/tests/mcp-tasks.test.ts

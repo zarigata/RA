@@ -10650,10 +10650,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `hy4-flash` alias check, `kimi-k3.2-flash` access-notes
     refresh — OpenRouter live Dec 25, direct contact-sales,
     weights pending; smoke-passed only); MCP Inspector 2.21
-    follow-up (IPv6 blocked-address completeness +
-    Server-Cards catalog-import provenance before any import
-    path); skills loading/provenance audit DONE 2026-12-26
+    follow-up: IPv6 blocked-address completeness DONE
+    2026-12-26 (loop 1316Z, below), Server-Cards
+    catalog-import provenance still owed before any import
+    path (no import path exists in tree, verified loop
+    1316Z); skills loading/provenance audit DONE 2026-12-26
     (loop 1246Z, below). See docs/META_LOG.md 2026-12-26.
+  - [x] **MCP IPv6 blocked-address completeness DONE
+    2026-12-26 (loop 1316Z):** audit vs MCP Inspector 2.21
+    incomplete-IPv6 fix. Probe pre-fix: `classifyMcpHost`
+    called embedded-private hex forms PUBLIC — `::7f00:1`,
+    `::a9fe:a9fe`, `::ffff:0:7f00:1` translated,
+    `64:ff9b::a9fe:a9fe` NAT64 + local-use, `2002:a9fe:a9fe::`
+    6to4 — plus site-local fec0::/10, multicast ff00::/8,
+    discard 100::/64, Teredo 2001::/32, benchmarking/
+    documentation/ORCHID, SRv6 5f00::/16; a public MCP
+    endpoint could redirect into all of them. Now PROVISIONAL:
+    real 8-group parser; embedded-IPv4 forms (compatible/
+    mapped/translated/NAT64-well-known/6to4) defer to the
+    embedded address (public embeds stay public); IANA
+    non-global specials inside 2000::/3 private; everything
+    outside 2000::/3 fails closed; malformed = invalid.
+    Server-Cards: no catalog-import path exists in tree
+    (grep-verified) — provenance gate stands before any.
+    Airgap allowlist + skills-import loopback-only already
+    fail closed, untouched. Proof: +5 tests
+    mcp-ipv6-blocked-address (630 offline entries), negative
+    control 2 pass/3 fail pre-fix, scoped MCP neighbours
+    60/0, brand-inventory regen + drift 21/0. Logic-only,
+    no screenshots. Residual: matrix-refresh + Server-Cards
+    provenance + compat-dir provenance items;
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Skills loading/provenance audit DONE 2026-12-26
     (loop 1246Z):** audit of load/import paths vs SEP-2640
     SHA-256 manifest pattern + Qwen Code 0.32 installed-path

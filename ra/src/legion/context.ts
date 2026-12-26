@@ -35,17 +35,54 @@ function saneCap(value: unknown, fallback: number, cap: number): number {
   return Math.min(cap, Math.max(0, Math.floor(value)));
 }
 
+/** Guarded one-read snapshot of the declared file list (W1-m
+ *  2026-12-26, PROVISIONAL): a Proxy/revoked-proxy list or throwing
+ *  length/element getters threw raw (secret-bearing messages) out of
+ *  packet building. Unreadable list degrades to no files (safe
+ *  direction: include nothing); an unreadable element degrades to
+ *  that entry only. Length is read once and capped before iterating,
+ *  so a hostile length cannot unbound the loop. */
+function snapshotFiles(files: unknown): unknown[] {
+  try {
+    if (!Array.isArray(files)) return [];
+    const rawLen: unknown = files.length;
+    const len =
+      typeof rawLen === "number" && Number.isFinite(rawLen)
+        ? Math.min(Math.max(0, Math.floor(rawLen)), PACKET_MAX_FILES)
+        : 0;
+    const out: unknown[] = [];
+    for (let i = 0; i < len; i++) {
+      try {
+        out.push(files[i]);
+      } catch {
+        out.push(null); // unreadable element -> (invalid) entry below
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
 export function buildContextPacket(cwd: string, files: string[], maxChars = 24_000): ContextPacket {
   const safeCwd = typeof cwd === "string" ? cwd : "";
-  const list = (Array.isArray(files) ? files : []).slice(0, PACKET_MAX_FILES);
+  const list = snapshotFiles(files);
   const cap = saneCap(maxChars, 24_000, PACKET_MAX_CHARS_CAP);
   const perFile = list.length ? Math.max(800, Math.floor(cap / list.length)) : cap;
-  files = list;
   cwd = safeCwd;
   const parts: string[] = [];
   const meta: PacketFile[] = [];
-  for (const f of files) {
-    if (typeof f !== "string" || f.length === 0 || f.length > PACKET_MAX_PATH_CHARS) {
+  for (const f of list) {
+    // Control-char paths are invalid: a newline in the path spoofed
+    // the `--- path ---` packet markers (fake trusted sections).
+    if (
+      typeof f !== "string" ||
+      f.length === 0 ||
+      f.length > PACKET_MAX_PATH_CHARS ||
+      CONTROL_CHARS.test(f)
+    ) {
       meta.push({ path: "(invalid)", chars: 0, truncated: false });
       parts.push(`--- (invalid) (unreadable) ---`);
       continue;

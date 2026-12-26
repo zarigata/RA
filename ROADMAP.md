@@ -10345,6 +10345,28 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     workflows/types, benchmark/external/run, legion/*);
     CONFIG_FILE_MAX_BYTES director-gated; pack-inventory live-tree
     fails owed a quiet-tree run.
+  - [x] **W1-m delegate beyond stats: ra/src/harness/ablation.ts
+    entry bounds DONE 2026-12-26 (loop 0416Z):** planner claimed
+    refusal-by-name but probe pre-fix raw-threw on null/junk base,
+    cyclic/BigInt profile, null opts, missing profile sub-object,
+    throwing getters; and minted ok:true pinning proofs from junk
+    bases (null profile, string/huge tools, NaN maxSteps, numeric
+    instruction, bogus optional knobs). Now PROVISIONAL: validated
+    snapshot gate (shaped armId/profile/instruction/tools/bound +
+    known knobs, profile deep-cloned once) refuses by name;
+    validate/resolved/parse/set total over junk, hostile echoes
+    never call toString, plan.base is a mutation-safe snapshot;
+    sane inputs unchanged (ablation neighbours 160/0). Proof: +10
+    tests harness-ablation-entry-bounds (612 offline entries),
+    negative control 0 pass/10 fail pre-fix, full sharded at
+    1c154a4 anubis 581/2skip/0 (58 files), ra 6,564 pass/7 fail of
+    6,571 (known timeout/fake-provider flakes), every failing file
+    green solo -- effective 6,571/0, no clean single-pass green
+    claimed. Logs: goal hidden_files verify-0416/. Logic-only, no
+    screenshots. Residual: W1-m delegate queue beyond ablation
+    (tui/legacy, workflows/types, benchmark/external/run,
+    legion/*); CONFIG_FILE_MAX_BYTES director-gated;
+    pack-inventory live-tree fails owed a quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

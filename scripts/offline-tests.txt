@@ -601,3 +601,4 @@ ra/tests/tui-explorer-entry-bounds.test.ts
 ra/tests/tui-history-entry-bounds.test.ts
 ra/tests/tui-markdown-entry-bounds.test.ts
 ra/tests/tui-palette-entry-bounds.test.ts
+ra/tests/tui-overlays-entry-bounds.test.ts

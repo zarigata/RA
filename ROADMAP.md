@@ -9950,6 +9950,47 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond tui
+    palette: tui/overlays.ts entry
+    bounds DONE 2026-12-25 (loop
+    2346Z; explorer.ts already
+    entry-bounded):** dims were
+    clamped, but hostile probe
+    raw-threw on null/junk opts,
+    entries, themes, skills and
+    preview fields plus throwing
+    getters/style fns, echoed ANSI/
+    OSC/control in display text, a
+    1M-char paste line hung the
+    wrap, and a short menu base
+    left undefined holes in frame
+    lines. Now PROVISIONAL: safe
+    accessors at every renderer
+    entry (junk skipped/blanked,
+    click indexes preserved, never
+    coerced), display text control-
+    stripped + capped (bodies keep
+    tabs/newlines), style fns
+    degrade to plain text, wrap
+    scan caps, base densified;
+    valid output byte-identical
+    (snapshot old-vs-new 0 diffs,
+    17 frames). Proof: +4 tests
+    tui-overlays-entry-bounds (604
+    offline entries), negative
+    control pre-fix 0 pass/1 fail
+    import (caps absent), scoped
+    related 99/0. Logic-only, no
+    screenshots. Verification
+    numbers banked in claim file
+    ra-loop-2026-12-25-2346.
+    Residual: W1-m delegate queue
+    beyond tui overlays (next
+    unbounded entry delegate);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

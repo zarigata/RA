@@ -41,6 +41,77 @@ export interface MenuStyle {
   remove?: (s: string) => string;
 }
 
+/** W1-m entry bounds (PROVISIONAL): menu entries, themes, skills,
+ *  previews and form state cross delegate boundaries, so junk must
+ *  degrade, never throw, coerce into invented text, or inject
+ *  terminal controls into the render. Display strings are
+ *  control-stripped and capped (bodies keep tabs/newlines); junk
+ *  entries are skipped or blanked with click indexes preserved;
+ *  scans are capped before wrapping. Normal inputs render
+ *  byte-identical. */
+export const OVERLAY_LABEL_MAX_CHARS = 512;
+export const OVERLAY_DETAIL_MAX_CHARS = 2_048;
+export const OVERLAY_DESC_MAX_CHARS = 16_384;
+export const OVERLAY_BODY_SCAN_MAX_CHARS = 1_000_000;
+export const OVERLAY_ROWS_SCAN_MAX = 1_024;
+
+function cleanStr(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  return v.slice(0, max).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+}
+/** Body text: tabs/newlines survive, other controls do not. */
+function cleanBody(v: unknown): string {
+  if (typeof v !== "string") return "";
+  return v.slice(0, OVERLAY_BODY_SCAN_MAX_CHARS)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, " ");
+}
+function safeGet(obj: unknown, key: string): unknown {
+  try { return (obj as Record<string, unknown>)?.[key]; } catch { return undefined; }
+}
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+function safeCount(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.min(1_000_000_000, Math.max(0, Math.floor(v))) : 0;
+}
+function safeIndex(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : 0;
+}
+function safeStrList(v: unknown, cap: number, max: number): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const item of v.slice(0, cap)) if (typeof item === "string") out.push(cleanStr(item, max));
+  return out;
+}
+/** Style fns are caller code: junk/throwing/huge results degrade to
+ *  the plain text instead of crashing or flooding the frame. */
+function safeStyle(st: unknown): MenuStyle {
+  const wrapFn = (key: string) => (s: string): string => {
+    try {
+      const fn = safeGet(st, key);
+      if (typeof fn !== "function") return s;
+      const r = (fn as (x: string) => unknown)(s);
+      return typeof r === "string" && r.length <= s.length + 1_024 ? r : s;
+    } catch { return s; }
+  };
+  const out: MenuStyle = { accent: wrapFn("accent"), strong: wrapFn("strong"), muted: wrapFn("muted"), bar: wrapFn("bar") };
+  if (typeof safeGet(st, "add") === "function") out.add = wrapFn("add");
+  if (typeof safeGet(st, "remove") === "function") out.remove = wrapFn("remove");
+  return out;
+}
+function safeSkill(v: unknown): { name: string; description: string; whenToUse?: string; source: string; trustLines?: string[] } {
+  if (!isObj(v)) return { name: "", description: "", source: "" };
+  const when = safeGet(v, "whenToUse");
+  return {
+    name: cleanStr(safeGet(v, "name"), OVERLAY_LABEL_MAX_CHARS),
+    description: cleanStr(safeGet(v, "description"), OVERLAY_DESC_MAX_CHARS),
+    ...(typeof when === "string" ? { whenToUse: cleanStr(when, OVERLAY_DESC_MAX_CHARS) } : {}),
+    source: cleanStr(safeGet(v, "source"), 128),
+    trustLines: safeStrList(safeGet(v, "trustLines"), 16, OVERLAY_DETAIL_MAX_CHARS),
+  };
+}
+
 /**
  * Render a floating menu box anchored at (x, y), clamped to the screen.
  * Returns overlay lines (absolute y) plus the click hitbox.
@@ -56,38 +127,55 @@ export function renderMenuOverlay(opts: {
   selected: number;
   style: MenuStyle;
 }): MenuFrame {
-  const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
-  const entries = opts.entries.slice(0, 256);
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const style = safeStyle(safeGet(opts, "style"));
+  const title = cleanStr(safeGet(opts, "title"), OVERLAY_LABEL_MAX_CHARS);
+  const selectedIdx = safeIndex(safeGet(opts, "selected"));
+  const rawBase = safeGet(opts, "base");
+  const base = Array.isArray(rawBase)
+    ? rawBase.slice(0, OVERLAY_ROWS_SCAN_MAX).map((l) => (typeof l === "string" ? l.slice(0, OVERLAY_BODY_SCAN_MAX_CHARS) : ""))
+    : [];
+  const ox = safeIndex(safeGet(opts, "x")), oy = safeIndex(safeGet(opts, "y"));
+  const W = clampScreenW(safeGet(opts, "screenW") as number), H = clampScreenH(safeGet(opts, "screenH") as number);
+  const rawEntries = safeGet(opts, "entries");
+  const entries: MenuEntry[] = (Array.isArray(rawEntries) ? rawEntries.slice(0, 256) : []).map((e) =>
+    isObj(e)
+      ? { label: cleanStr(safeGet(e, "label"), OVERLAY_LABEL_MAX_CHARS),
+          ...(typeof safeGet(e, "detail") === "string" ? { detail: cleanStr(safeGet(e, "detail"), OVERLAY_DETAIL_MAX_CHARS) } : {}),
+          ...(safeGet(e, "separator") === true ? { separator: true } : {}),
+          ...(Array.isArray(safeGet(e, "submenu")) ? { submenu: [] } : {}) }
+      : { label: "" });
   const inner = entries.map((e) => (e.separator ? "───" : e.label + (e.submenu ? "  ▸" : "")));
   const maxLabel = Math.max(10, ...inner.map((l) => visibleWidth(l)));
   const boxW = Math.min(W - 2, maxLabel + 12);
   const boxH = Math.min(H - 3, entries.length + 3); // borders + title + rows
-  const x0 = Math.max(1, Math.min(Number.isFinite(opts.x) ? Math.floor(opts.x) : 1, W - boxW - 1));
-  const y0 = Math.max(2, Math.min(Number.isFinite(opts.y) ? Math.floor(opts.y) : 2, H - boxH - 2));
+  const x0 = Math.max(1, Math.min(ox, W - boxW - 1));
+  const y0 = Math.max(2, Math.min(oy, H - boxH - 2));
   const lines: MenuFrame["lines"] = [];
   const hitbox = new Map<number, number>();
-  lines.push({ y: y0, text: opts.style.accent(`╭${"─".repeat(Math.max(0, boxW - 2))}╮`) });
-  lines.push({ y: y0 + 1, text: opts.style.accent("│") + fit(boxW - 2, opts.style.strong(` ${opts.title} `)) + opts.style.accent("│") });
+  lines.push({ y: y0, text: style.accent(`╭${"─".repeat(Math.max(0, boxW - 2))}╮`) });
+  lines.push({ y: y0 + 1, text: style.accent("│") + fit(boxW - 2, style.strong(` ${title} `)) + style.accent("│") });
   let itemIndex = -1;
   for (let i = 0; i < entries.length && i < boxH - 3; i++) {
     const e = entries[i];
     const yy = y0 + 2 + i;
     if (e.separator) {
-      lines.push({ y: yy, text: opts.style.accent("│") + opts.style.muted(fit(boxW - 2, ` ${"─".repeat(Math.max(2, boxW - 6))} `)) + opts.style.accent("│") });
+      lines.push({ y: yy, text: style.accent("│") + style.muted(fit(boxW - 2, ` ${"─".repeat(Math.max(2, boxW - 6))} `)) + style.accent("│") });
       continue;
     }
     itemIndex++;
-    const selected = itemIndex === opts.selected;
-    const marker = selected ? opts.style.accent("▌") : " ";
-    const label = selected ? opts.style.strong(e.label) : e.label;
-    const detail = e.detail ? opts.style.muted(` — ${truncateVisible(e.detail, Math.max(6, boxW - visibleWidth(e.label) - 10))}`) : "";
-    lines.push({ y: yy, text: opts.style.accent("│") + fit(boxW - 2, `${marker}${label}${detail}`) + opts.style.accent("│") });
+    const selected = itemIndex === selectedIdx;
+    const marker = selected ? style.accent("▌") : " ";
+    const label = selected ? style.strong(e.label) : e.label;
+    const detail = e.detail ? style.muted(` — ${truncateVisible(e.detail, Math.max(6, boxW - visibleWidth(e.label) - 10))}`) : "";
+    lines.push({ y: yy, text: style.accent("│") + fit(boxW - 2, `${marker}${label}${detail}`) + style.accent("│") });
     hitbox.set(yy, itemIndex);
   }
-  lines.push({ y: y0 + boxH - 1, text: opts.style.accent(`╰${"─".repeat(Math.max(0, boxW - 2))}╯`) });
+  lines.push({ y: y0 + boxH - 1, text: style.accent(`╰${"─".repeat(Math.max(0, boxW - 2))}╯`) });
   // Paint over the base frame (later y wins).
-  const painted = opts.base.slice(0, H);
+  const painted = base.slice(0, H);
   for (const l of lines) painted[l.y] = l.text;
+  for (let i = 0; i < painted.length; i++) if (!(i in painted)) painted[i] = "";
   return { lines: painted.map((text, y) => ({ y, text: truncateVisible(text, W) })), hitbox };
 }
 
@@ -120,6 +208,9 @@ export function renderShortcutsOverlay(opts: {
   style: MenuStyle;
   themeName: string;
 }): string[] {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")), themeName: cleanStr(safeGet(opts, "themeName"), OVERLAY_LABEL_MAX_CHARS) };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const out: string[] = [];
   out.push(opts.style.bar(fit(W, t("  ?  {0} shortcuts — click or press any key to close  ", BRAND.proseName))));
@@ -154,6 +245,15 @@ export function renderOnboardingOverlay(opts: {
   selectedTheme: number;
   version: string;
 }): OnboardFrame {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rawThemes = safeGet(opts, "themes");
+  const stepRaw = safeGet(opts, "step");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")), step: stepRaw === 1 || stepRaw === 2 ? stepRaw : 0,
+    themes: (Array.isArray(rawThemes) ? rawThemes.slice(0, 64) : [])
+      .filter(isObj).map((tt) => ({ id: cleanStr(safeGet(tt, "id"), 128), name: cleanStr(safeGet(tt, "name"), OVERLAY_LABEL_MAX_CHARS) })),
+    selectedTheme: safeIndex(safeGet(opts, "selectedTheme")),
+    version: cleanStr(safeGet(opts, "version"), 128) };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const lines: string[] = [];
@@ -236,6 +336,20 @@ export function renderSetupOverlay(opts: {
   selected: number;
   version: string;
 }): SetupFrame {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const phases = ["idle","scanning-local","ask-lan","scanning-lan","ask-cloud","pick","testing","saving","done","skipped"];
+  const phaseRaw = safeGet(opts, "phase");
+  const rawScan = safeGet(opts, "scanLines");
+  const smallRaw = safeGet(opts, "small"), bigRaw = safeGet(opts, "big");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    phase: (typeof phaseRaw === "string" && phases.includes(phaseRaw) ? phaseRaw : "idle") as SetupPhase,
+    scanLines: Array.isArray(rawScan) ? rawScan.slice(-6).filter((l) => typeof l === "string").map((l) => cleanStr(l, OVERLAY_DETAIL_MAX_CHARS)) : [],
+    found: [],
+    ...(typeof smallRaw === "string" ? { small: cleanStr(smallRaw, OVERLAY_LABEL_MAX_CHARS) } : {}),
+    ...(typeof bigRaw === "string" ? { big: cleanStr(bigRaw, OVERLAY_LABEL_MAX_CHARS) } : {}),
+    selected: safeIndex(safeGet(opts, "selected")),
+    version: cleanStr(safeGet(opts, "version"), 128) };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const lines: string[] = [];
@@ -301,7 +415,8 @@ export interface SkillsFrame {
 /** Strip terminal controls from a filter echo (defence in depth:
  * the reducer already sanitises; a hostile filter is never echoed raw). */
 function safeFilterEcho(raw: string): string {
-  return raw
+  if (typeof raw !== "string") return "";
+  return raw.slice(0, OVERLAY_LABEL_MAX_CHARS)
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b[ -/]*[0-~]/g, "")
@@ -326,6 +441,17 @@ export function renderSkillsOverlay(opts: {
   filtering?: boolean;
   total?: number;
 }): SkillsFrame {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rawSkills = safeGet(opts, "skills");
+  const unavailRaw = safeGet(opts, "unavailable"), filterRaw = safeGet(opts, "filter"), totalRaw = safeGet(opts, "total");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    skills: (Array.isArray(rawSkills) ? rawSkills.slice(0, 8_192) : []).map(safeSkill),
+    selected: safeIndex(safeGet(opts, "selected")),
+    ...(typeof unavailRaw === "string" ? { unavailable: cleanStr(unavailRaw, OVERLAY_DESC_MAX_CHARS) } : {}),
+    ...(typeof filterRaw === "string" ? { filter: filterRaw.slice(0, OVERLAY_LABEL_MAX_CHARS) } : {}),
+    filtering: safeGet(opts, "filtering") === true,
+    ...(typeof totalRaw === "number" ? { total: safeCount(totalRaw) } : {}) };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const lines: string[] = [];
@@ -413,6 +539,8 @@ export interface SkillViewFrame {
 
 /** Wrap one body line preserving its indent; hard-split overlong tokens. */
 function wrapBodyLine(text: string, rawWidth: number): string[] {
+  if (typeof text !== "string") text = "";
+  text = text.slice(0, OVERLAY_DESC_MAX_CHARS);
   const width = !Number.isFinite(rawWidth) ? 80 : Math.min(512, Math.max(10, Math.floor(rawWidth)));
   if (!text.trim()) return [""];
   const indent = text.match(/^ */)![0].slice(0, Math.max(0, width - 10));
@@ -447,6 +575,14 @@ export function renderSkillViewOverlay(opts: {
   skill: { name: string; description: string; whenToUse?: string; source: string; body: string; bodyChars: number; bodyTruncated: boolean; trustLines?: string[] };
   scroll?: number;
 }): SkillViewFrame {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rawSkill = safeGet(opts, "skill");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    skill: { ...safeSkill(rawSkill), body: cleanBody(isObj(rawSkill) ? safeGet(rawSkill, "body") : undefined),
+      bodyChars: safeCount(isObj(rawSkill) ? safeGet(rawSkill, "bodyChars") : undefined),
+      bodyTruncated: isObj(rawSkill) && safeGet(rawSkill, "bodyTruncated") === true },
+    scroll: safeIndex(safeGet(opts, "scroll")) };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const sk = opts.skill;
@@ -507,6 +643,17 @@ export function renderSkillNewOverlay(opts: {
   style: MenuStyle;
   form: { step: 0 | 1 | 2; title: string; description: string; whenToUse: string; error?: string };
 }): string[] {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rawForm = safeGet(opts, "form");
+  const fStep = isObj(rawForm) ? safeGet(rawForm, "step") : undefined;
+  const fErr = isObj(rawForm) ? safeGet(rawForm, "error") : undefined;
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    form: { step: fStep === 1 || fStep === 2 ? fStep : 0,
+      title: cleanStr(isObj(rawForm) ? safeGet(rawForm, "title") : undefined, OVERLAY_LABEL_MAX_CHARS),
+      description: cleanStr(isObj(rawForm) ? safeGet(rawForm, "description") : undefined, OVERLAY_DESC_MAX_CHARS),
+      whenToUse: cleanStr(isObj(rawForm) ? safeGet(rawForm, "whenToUse") : undefined, OVERLAY_DESC_MAX_CHARS),
+      ...(typeof fErr === "string" ? { error: cleanStr(fErr, OVERLAY_DESC_MAX_CHARS) } : {}) } };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const f = opts.form;
@@ -558,6 +705,15 @@ export function renderSkillNewPreviewOverlay(opts: {
   style: MenuStyle;
   preview: { name: string; plainSummary: string; shadowPlain: string; plainWarnings: string[]; targetPath: string };
 }): string[] {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rp = safeGet(opts, "preview");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    preview: { name: cleanStr(isObj(rp) ? safeGet(rp, "name") : undefined, OVERLAY_LABEL_MAX_CHARS),
+      plainSummary: cleanStr(isObj(rp) ? safeGet(rp, "plainSummary") : undefined, OVERLAY_DESC_MAX_CHARS),
+      shadowPlain: cleanStr(isObj(rp) ? safeGet(rp, "shadowPlain") : undefined, OVERLAY_DESC_MAX_CHARS),
+      plainWarnings: safeStrList(isObj(rp) ? safeGet(rp, "plainWarnings") : undefined, 64, OVERLAY_DESC_MAX_CHARS),
+      targetPath: cleanStr(isObj(rp) ? safeGet(rp, "targetPath") : undefined, OVERLAY_DESC_MAX_CHARS) } };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const p = opts.preview;
@@ -600,6 +756,23 @@ export function renderSkillRemovePreviewOverlay(opts: {
     dir: string; fileCount: number; totalBytes: number;
   };
 }): string[] {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rp = safeGet(opts, "preview");
+  const g = (k: string) => (isObj(rp) ? safeGet(rp, k) : undefined);
+  const pDesc = g("plainDescription"), pProv = g("provenancePlain");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    preview: { plainName: cleanStr(g("plainName"), OVERLAY_LABEL_MAX_CHARS),
+      summary: cleanStr(g("summary"), OVERLAY_DESC_MAX_CHARS),
+      ...(typeof pDesc === "string" ? { plainDescription: cleanStr(pDesc, OVERLAY_DESC_MAX_CHARS) } : {}),
+      livesPlain: cleanStr(g("livesPlain"), OVERLAY_DESC_MAX_CHARS),
+      shadowPlain: cleanStr(g("shadowPlain"), OVERLAY_DESC_MAX_CHARS),
+      usagePlain: cleanStr(g("usagePlain"), OVERLAY_DESC_MAX_CHARS),
+      ...(typeof pProv === "string" ? { provenancePlain: cleanStr(pProv, OVERLAY_DESC_MAX_CHARS) } : {}),
+      plainWarnings: safeStrList(g("plainWarnings"), 64, OVERLAY_DESC_MAX_CHARS),
+      privateFile: g("privateFile") === true,
+      dir: cleanStr(g("dir"), OVERLAY_DESC_MAX_CHARS),
+      fileCount: safeCount(g("fileCount")), totalBytes: safeCount(g("totalBytes")) } };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const p = opts.preview;
@@ -653,6 +826,14 @@ export function renderSkillImportOverlay(opts: {
   style: MenuStyle;
   form: { url: string; target: "user" | "project"; error?: string };
 }): string[] {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rawForm = safeGet(opts, "form");
+  const fErr = isObj(rawForm) ? safeGet(rawForm, "error") : undefined;
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    form: { url: cleanStr(isObj(rawForm) ? safeGet(rawForm, "url") : undefined, OVERLAY_DETAIL_MAX_CHARS),
+      target: isObj(rawForm) && safeGet(rawForm, "target") === "project" ? "project" : "user",
+      ...(typeof fErr === "string" ? { error: cleanStr(fErr, OVERLAY_DESC_MAX_CHARS) } : {}) } };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const f = opts.form;
@@ -699,6 +880,15 @@ export function renderSkillPasteOverlay(opts: {
   style: MenuStyle;
   form: { text: string; target: "user" | "project"; error?: string };
 }): string[] {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rawForm = safeGet(opts, "form");
+  const fErr = isObj(rawForm) ? safeGet(rawForm, "error") : undefined;
+  const fText = isObj(rawForm) ? safeGet(rawForm, "text") : undefined;
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    form: { text: typeof fText === "string" ? fText.slice(0, OVERLAY_BODY_SCAN_MAX_CHARS) : "",
+      target: isObj(rawForm) && safeGet(rawForm, "target") === "project" ? "project" : "user",
+      ...(typeof fErr === "string" ? { error: cleanStr(fErr, OVERLAY_DESC_MAX_CHARS) } : {}) } };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const f = opts.form;
@@ -762,6 +952,27 @@ export function renderSkillImportPreviewOverlay(opts: {
     targetDir: string;
   };
 }): string[] {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rp = safeGet(opts, "preview");
+  const g = (k: string) => (isObj(rp) ? safeGet(rp, k) : undefined);
+  const pWhen = g("plainWhenToUse"), pRepl = g("replacesPlain");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    preview: { name: cleanStr(g("name"), OVERLAY_LABEL_MAX_CHARS),
+      plainName: cleanStr(g("plainName"), OVERLAY_LABEL_MAX_CHARS),
+      plainSummary: cleanStr(g("plainSummary"), OVERLAY_DESC_MAX_CHARS),
+      plainDescription: cleanStr(g("plainDescription"), OVERLAY_DESC_MAX_CHARS),
+      ...(typeof pWhen === "string" ? { plainWhenToUse: cleanStr(pWhen, OVERLAY_DESC_MAX_CHARS) } : {}),
+      sourcePlain: cleanStr(g("sourcePlain"), OVERLAY_DESC_MAX_CHARS),
+      targetPlain: cleanStr(g("targetPlain"), OVERLAY_DESC_MAX_CHARS),
+      plainWarnings: safeStrList(g("plainWarnings"), 64, OVERLAY_DESC_MAX_CHARS),
+      privateFile: g("privateFile") === true, secretCount: safeCount(g("secretCount")),
+      requiresForce: g("requiresForce") === true,
+      ...(typeof pRepl === "string" ? { replacesPlain: cleanStr(pRepl, OVERLAY_DESC_MAX_CHARS) } : {}),
+      sha256Short: cleanStr(g("sha256Short"), 128), bytes: safeCount(g("bytes")),
+      plainBodyPreview: cleanBody(g("plainBodyPreview")),
+      bodyTruncated: g("bodyTruncated") === true,
+      targetDir: cleanStr(g("targetDir"), OVERLAY_DESC_MAX_CHARS) } };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const p = opts.preview;
@@ -834,6 +1045,8 @@ export interface PromptUpFrame {
 }
 
 function wrapPlain(text: string, rawWidth: number): string[] {
+  if (typeof text !== "string") text = "";
+  text = text.slice(0, 65_536);
   const width = !Number.isFinite(rawWidth) ? 80 : Math.min(512, Math.max(10, Math.floor(rawWidth)));
   const out: string[] = [];
   for (const para of text.split("\n")) {
@@ -873,6 +1086,16 @@ export function renderPromptUpOverlay(opts: {
   source: string;
   scroll?: number;
 }): PromptUpFrame {
+  if (!isObj(opts)) opts = {} as typeof opts;
+  const rawChanges = safeGet(opts, "changes");
+  opts = { screenW: safeGet(opts, "screenW") as number, screenH: safeGet(opts, "screenH") as number,
+    style: safeStyle(safeGet(opts, "style")),
+    original: cleanBody(safeGet(opts, "original")), improved: cleanBody(safeGet(opts, "improved")),
+    changes: (Array.isArray(rawChanges) ? rawChanges.slice(0, 100) : []).filter(isObj)
+      .map((c) => ({ kind: cleanStr(safeGet(c, "kind"), OVERLAY_LABEL_MAX_CHARS),
+                     why: cleanStr(safeGet(c, "why"), OVERLAY_DESC_MAX_CHARS) })),
+    source: cleanStr(safeGet(opts, "source"), OVERLAY_LABEL_MAX_CHARS),
+    scroll: safeIndex(safeGet(opts, "scroll")) };
   const W = clampScreenW(opts.screenW), H = clampScreenH(opts.screenH);
   const st = opts.style;
   const add = st.add ?? st.accent;

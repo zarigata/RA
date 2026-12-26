@@ -10566,6 +10566,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     apply-profiles-cli hostile re-read audit);
     CONFIG_FILE_MAX_BYTES director-gated; contention fails
     owed quiet-tree solo re-runs.
+  - [x] **W1-m delegate beyond legion/context:
+    ra/src/legion/claims.ts + budgets.ts hostile re-read bounds
+    DONE 2026-12-26 (loop 1116Z):** probe pre-fix a Proxy scopes
+    array whose length said 1 but whose iterator yielded 100k
+    scopes copied unbounded past CLAIM_SCOPES_MAX (endless
+    iterator hangs acquire), a length getter flipping between
+    reads changed the snapshot verdict, BudgetLedger.settle
+    twice double-counted spend (100 -> 200, phantom over-cap)
+    and settling a never-reserved id recorded spend from
+    nowhere. Now PROVISIONAL: claims snapshot reads length once
+    and elements by index (iterator protocol never consumed;
+    junk length = whole-tree), settle only against an
+    outstanding reservation (duplicate/unknown settle records
+    nothing, re-reserve re-arms); sane shapes unchanged.
+    Proof: +8 tests legion-claims-budgets-hostile-reread-bounds
+    (626 offline entries), negative control 3 pass/5 fail
+    pre-fix, scoped neighbours 38/0, brand-inventory regen
+    solo 13/0, full explicit-list sharded at 4f8903b anubis
+    581 pass/2 skip/0 fail (58 entries), ra 6,624 pass/44 fail
+    (568 entries, 6 shards) -- timeout/contention-class, none
+    in touched surface (offline-list + new suite solo 11/0),
+    no clean single-pass green claimed, solo re-runs owed a
+    quiet tree. Logs: goal hidden_files claims/verify-1116/.
+    Logic-only, no screenshots. Residual: W1-m delegate queue
+    beyond legion claims/budgets (remaining legion/* runtime:
+    cache/apply-profiles-cli hostile re-read audit);
+    CONFIG_FILE_MAX_BYTES director-gated; contention fails
+    owed quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

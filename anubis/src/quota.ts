@@ -40,11 +40,55 @@ function load(): Store {
   return Object.create(null);
 }
 
+const saveWarned = new Set<string>();
+
 function save(store: Store): void {
   try {
     const p = storePath();
+    // Save/load cap symmetry (2026-12-26): load bounds bytes
+    // (QUOTA_STORE_MAX_BYTES) and entries (QUOTA_ENTRIES_MAX), but
+    // save wrote unbounded — one mark past either cap made the next
+    // load drop every mark (over-cap = corrupt/fresh; over-entries =
+    // newest mark silently sliced off). Shed expired first, then
+    // oldest-inserted, else refuse by name
+    // with the prior file untouched.
+    const now = Date.now();
+    const untilOf = (k: string): number => {
+      const u = safeGet(store[k], "until");
+      return typeof u === "number" && Number.isFinite(u) ? u : 0;
+    };
+    let body = JSON.stringify(store);
+    const over = (): boolean =>
+      Buffer.byteLength(body, "utf-8") > QUOTA_STORE_MAX_BYTES
+      || Object.keys(store).length > QUOTA_ENTRIES_MAX;
+    if (over()) {
+      for (const k of Object.keys(store)) if (untilOf(k) <= now) delete store[k];
+      body = JSON.stringify(store);
+    }
+    if (over()) {
+      // Chunked shed, oldest-inserted first (the just-added mark is
+      // last and survives; earliest-expiry would shed it first when
+      // its cooldown is shortest) so a full store does not
+      // re-serialise per entry; never shed the last entry.
+      const keys = Object.keys(store);
+      let i = 0;
+      while (over() && keys.length - i > 1) {
+        const chunk = Math.max(1, Math.floor((keys.length - i) / 10));
+        for (let n = 0; n < chunk && keys.length - i > 1; n++) delete store[keys[i++]!];
+        body = JSON.stringify(store);
+      }
+      if (i > 0) console.warn(`quota: shed ${i} oldest mark(s) from ${p} to fit the ${QUOTA_STORE_MAX_BYTES}-byte / ${QUOTA_ENTRIES_MAX}-entry store caps — shed providers may be retried and re-marked.`);
+    }
+    if (Buffer.byteLength(body, "utf-8") > QUOTA_STORE_MAX_BYTES) {
+      if (!saveWarned.has(p)) {
+        if (saveWarned.size >= 128) saveWarned.clear();
+        saveWarned.add(p);
+        console.warn(`quota: store ${p} would serialise over the ${QUOTA_STORE_MAX_BYTES}-byte read cap — refusing to write an unloadable store, left untouched (fix: clear stale providers, then retry)`);
+      }
+      return;
+    }
     mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, JSON.stringify(store));
+    writeFileSync(p, body);
   } catch { /* best-effort */ }
 }
 

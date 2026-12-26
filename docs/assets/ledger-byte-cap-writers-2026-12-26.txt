@@ -1,0 +1,21 @@
+Ledger store save/load byte-cap symmetry, 2026-12-26 loop 2346Z.
+Loaders bound UTF-8 bytes; writers serialised unbounded.
+Pre-fix live proof on ba83000 (just-under-cap compact seeds):
+- quota seed 1,048,535 -> mark wrote 1,048,593 (cap 1,048,576),
+  reload: newprov AND p0 both healthy (all marks lost).
+- budget seed 1,048,536 -> record wrote 1,048,609, reload daily
+  usd 0 (expected 2), corrupt backup created (spend reset).
+- lane seed 1,048,536 -> record wrote 1,048,753, reload refused
+  whole, usedTokens 0.
+- usage seed 16,438,891 -> addUsage wrote 32,669,874 (cap
+  16,777,216), reload 0 rows (backed up fresh).
+- quota entries: mark #4097 silently sliced off on reload.
+Fix: writeJsonAtomic(path,data,maxBytes?) pretty-if-bytes-fit ->
+compact -> refuse by name prior file untouched; wired usage/
+session-usage (16 MiB), budget (1 MiB, warn-once in-memory),
+lane (1 MiB). Quota sheds expired, then oldest-inserted (warned
+by name), else refuses untouched.
+Post-fix: ledger-byte-cap-writers 9/0 (negative control 3/6);
+neighbours store-bounded+cost 33/0, usage-lanes+quota-
+classification+cost-entry-bounds 35/0. Full ra/anubis not run
+(clock); settled re-run owed. Logic-only, no screenshots.

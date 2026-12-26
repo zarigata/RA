@@ -357,13 +357,25 @@ export function usagePath(): string {
  * a concurrent reader never observes a half-written file — it sees either the
  * old or the new JSON.
  */
-export function writeJsonAtomic(path: string, data: unknown): void {
+export function writeJsonAtomic(path: string, data: unknown, maxBytes?: number): void {
   // Explicit-save API: failures still throw (callers rely on the
   // signal), but junk path/unserializable data fail by name
   // before any filesystem touch.
   if (typeof path !== "string" || !path) throw new TypeError("writeJsonAtomic: path must be a non-empty string");
-  const text = JSON.stringify(data, null, 2);
+  let text = JSON.stringify(data, null, 2);
   if (text === undefined) throw new TypeError("writeJsonAtomic: data is not JSON-serializable");
+  // Save/load byte-cap symmetry (2026-12-26): when the loader bounds
+  // UTF-8 bytes, pretty JSON must never expand a just-under-cap store
+  // past it (next load = corrupt/fresh, all state lost). Pretty when
+  // bytes fit (byte-identical normal), compact when only that fits,
+  // else refuse by name with the prior file untouched.
+  if (typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes > 0
+    && Buffer.byteLength(text, "utf-8") > maxBytes) {
+    text = JSON.stringify(data);
+    const bytes = Buffer.byteLength(text, "utf-8");
+    if (bytes > maxBytes)
+      throw new Error(`would serialise to ${bytes} bytes, over the ${maxBytes}-byte read cap — refusing to write an unloadable store, left untouched (fix: trim/archive stale entries, then retry)`);
+  }
   mkdirSync(join(path, ".."), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}`;
   writeFileSync(tmp, text, "utf-8");
@@ -457,7 +469,7 @@ const saveWarned = new Set<string>();
  */
 function saveLedgerBestEffort(path: string, data: unknown, label: string): void {
   try {
-    writeJsonAtomic(path, data);
+    writeJsonAtomic(path, data, USAGE_LEDGER_MAX_BYTES);
   } catch (e) {
     if (!saveWarned.has(path)) {
       if (saveWarned.size >= 128) saveWarned.clear();

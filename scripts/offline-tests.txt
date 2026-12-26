@@ -233,6 +233,7 @@ tests/lanes.test.ts
 tests/languages.test.ts
 tests/last-run.test.ts
 tests/last-run-history-render-bounds.test.ts
+tests/ledger-byte-cap-writers.test.ts
 tests/launcher.test.ts
 tests/local-context-floor.test.ts
 tests/models-list.test.ts

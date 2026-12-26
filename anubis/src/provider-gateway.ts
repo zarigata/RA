@@ -232,8 +232,23 @@ export class BudgetLedger {
     }
   }
 
+  private saveWarned = false;
+
   private save(): void {
-    writeJsonAtomic(this.path, this.file);
+    // Save/load byte-cap symmetry (2026-12-26): load bounds
+    // BUDGET_LEDGER_MAX_BYTES, save wrote pretty JSON unbounded —
+    // a just-under-cap ledger expanded past it and the next load
+    // backed it up as corrupt and reset spend to $0 (budget
+    // bypass). Compact fallback, else refuse by name, prior file
+    // untouched, accounting continues in-memory (lane pattern).
+    try {
+      writeJsonAtomic(this.path, this.file, BUDGET_LEDGER_MAX_BYTES);
+    } catch (e) {
+      if (!this.saveWarned) {
+        this.saveWarned = true;
+        console.warn(`${BRAND.proseName} budgets: cannot write ${this.path} (${e instanceof Error ? e.message : String(e)}) — accounting continues in-memory; trim/archive the ledger to persist.`);
+      }
+    }
   }
 
   /** Roll day/month windows to `now`; returns true when a window rolled. */

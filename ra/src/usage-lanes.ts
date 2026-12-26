@@ -366,7 +366,10 @@ export class LaneLedger {
     // Best-effort (W2): a read-only ledger dir degrades pacing to
     // in-memory with one named warning — never a crash mid-run.
     try {
-      writeJsonAtomic(this.path, this.file);
+      // Byte-cap symmetry (2026-12-26): pretty JSON must never
+      // expand a just-under-cap ledger past LANE_LEDGER_MAX_BYTES
+      // (next load refuses it whole, pacing state lost).
+      writeJsonAtomic(this.path, this.file, LANE_LEDGER_MAX_BYTES);
     } catch (e) {
       if (!this.saveWarned) {
         this.saveWarned = true;

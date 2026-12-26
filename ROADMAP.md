@@ -1254,6 +1254,25 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   Full ra/anubis not run (clock), settled re-run owed.
   Residual: readMcpBodyCapped no-body fallback audit; code-mode
   note cap char-check (render bound, audit pair first).
+- [x] Ledger store save/load byte-cap symmetry (2026-12-26 loop
+  2346Z): quota/budget/lane/usage+session-usage loaders bound
+  UTF-8 bytes (1/1/1/16 MiB) but writers serialised unbounded —
+  pretty JSON expanded a just-under-cap compact seed past the cap
+  and quota appended past bytes+entries caps. Proven live on
+  ba83000: quota reload all-healthy, budget daily $2->$0 + corrupt
+  backup (spend reset), lane tokens ->0, usage wrote 32,669,874
+  bytes reload 0 rows. Fix: writeJsonAtomic optional byte cap
+  (pretty->compact->refuse by name, prior file untouched) wired
+  into usage/session-usage, budget (warn-once, in-memory), lane;
+  quota sheds expired then oldest-inserted (warned) else refuses.
+  Proof: ledger-byte-cap-writers 9/0 registered offline (negative
+  control pre-fix 3 pass/6 fail), neighbours store-bounded+cost
+  33/0, usage-lanes+quota-classification+cost-entry 35/0,
+  docs/assets/ledger-byte-cap-writers-2026-12-26.txt. Full
+  ra/anubis not run (clock), settled re-run owed. Logic-only, no
+  screenshots. Residual candidates: approvals/board-ui-settings/
+  config-cli writeJsonAtomic callers (config family director-gated),
+  provider-probe map writer, readMcpBodyCapped no-body fallback.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

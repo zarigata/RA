@@ -10418,6 +10418,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     tui/app.ts startTui raw-throws on null opts before
     delegating); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory live-tree fails owed a quiet-tree run.
+  - [x] **W1-m delegate beyond workflows/types:
+    ra/src/benchmark/external/run.ts entry bounds DONE 2026-12-26
+    (loop 0546Z):** probe pre-fix pinModel/runExternalBench
+    raw-threw TypeErrors on null config/opts, echoed throwing
+    getters, accepted Symbol/100k-char models, echoed a
+    100k-char/ANSI suite through loadSuite's error, and treated
+    limit 0/NaN/fractional + budgetUsd NaN/Infinity/negative as
+    "no cap" (spend cap that never fires). Now PROVISIONAL: both
+    entry points snapshot + validate by name before any delegate
+    (suite <=128, model <=512, paths <=4096, all control-free;
+    limit positive integer <=100k; budgetUsd finite
+    non-negative; keepScratch boolean; hostile values never
+    stringified); sane/CLI shapes unchanged. Proof: +10 tests
+    bench-external-run-entry-bounds (615 offline entries),
+    negative control 0 pass/1 fail pre-fix, scoped neighbours
+    42/0, full sharded at 30c3dce anubis 590/5skip/0 (60 files),
+    ra 7,222 pass/2 skip/7 fail -- all 7 contention-class
+    (5x 5s timeouts daemon/board/session-import/cli-render,
+    MCP probe, bg-bash poll; other crews on box), none in the
+    touched surface, no clean single-pass green claimed, solo
+    re-runs of the 7 owed a quiet tree. Logs: goal hidden_files
+    claims/verify-0546/. Logic-only, no screenshots. Residual:
+    W1-m delegate queue beyond external/run (legion/*;
+    tui/app.ts startTui raw-throws on null opts before
+    delegating); CONFIG_FILE_MAX_BYTES director-gated;
+    pack-inventory + the 7 contention fails owed quiet-tree
+    solo re-runs.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

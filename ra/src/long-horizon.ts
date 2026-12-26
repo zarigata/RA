@@ -237,7 +237,24 @@ export function writeCheckpoint(path: string, cp: LongHorizonCheckpoint): void {
     throw new Error(`Invalid long-horizon checkpoint path: expected a non-empty string <=4096 chars, got ${echo(path)}`);
   }
   let body: string;
-  try { body = JSON.stringify(cp, null, 2); } catch {
+  try {
+    // Compact first, pretty-print the parsed plain copy (same funnel
+    // as teams/board.ts flush): Bun's indented stringify stalls
+    // ~6 s before throwing on a cyclic graph (measured 2026-12-26:
+    // compact 11 ms vs indented 6,279 ms on {self:self}), so a
+    // hostile/cyclic checkpoint hung writeCheckpoint past test and
+    // caller timeouts instead of refusing by name. Parsing also
+    // means hostile toJSON/getters run exactly once and cannot
+    // turn cyclic on a second pass. Valid checkpoints serialise
+    // byte-identically (key order/number repr preserved).
+    const compact = JSON.stringify(cp);
+    if (typeof compact !== "string") throw new Error("unserializable checkpoint");
+    if (compact.length > CHECKPOINT_MAX_BYTES) {
+      throw new Error(`Invalid long-horizon checkpoint: ${compact.length} bytes exceeds ${CHECKPOINT_MAX_BYTES} cap`);
+    }
+    body = JSON.stringify(JSON.parse(compact), null, 2);
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith("Invalid long-horizon checkpoint:")) throw e;
     throw new Error("Invalid long-horizon checkpoint: checkpoint is not JSON-serializable");
   }
   if (typeof body !== "string" || body.length > CHECKPOINT_MAX_BYTES) {

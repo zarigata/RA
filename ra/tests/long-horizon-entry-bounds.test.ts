@@ -6,7 +6,7 @@
 // emit a checkpoint parseCheckpoint would refuse. Valid input is
 // byte-identical. Recorded/mocked only, no model calls.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -144,6 +144,52 @@ describe("checkpoint parse/build entry bounds", () => {
       const pathErr = errOf(() => readCheckpoint(`${ESC}${"P".repeat(50_000)}`));
       expect(pathErr).not.toContain(ESC);
       expect(pathErr.length).toBeLessThan(400);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  // Regression pin (2026-12-26): Bun's indented JSON.stringify
+  // stalls ~6 s before throwing on a cyclic graph, so the old
+  // writeCheckpoint hung past the 5 s test timeout (solo repro
+  // 16.7 s under load) instead of refusing by name. Compact-first
+  // refuses in ms. The 2 s bound is ~3x under the old stall and
+  // far above the fixed path's ms cost, so load alone cannot
+  // trip it. Refusals must also leave any prior checkpoint intact.
+  test("writeCheckpoint cyclic/BigInt/oversize refuse fast, prior file intact", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-lh-cyclic-"));
+    try {
+      const p = join(dir, "cp.json");
+      const cp = agentCheckpoint({
+        role: "thoth", objective: "obj", handoff: "hand", caps: { maxTokens: 100 },
+        totals: { tokensIn: 1, tokensOut: 2, costUsd: 0.5, elapsedMs: 10 }, continuations: 1, status: "resumable",
+      });
+      writeCheckpoint(p, cp);
+      const before = readFileSync(p, "utf-8");
+
+      const circ: Record<string, unknown> = { version: 1, kind: "agent", caps: {} };
+      (circ.caps as Record<string, unknown>).self = circ;
+      let t = performance.now();
+      expect(errOf(() => writeCheckpoint(p, circ as never))).toMatch(/not JSON-serializable/);
+      expect(performance.now() - t).toBeLessThan(2_000);
+      expect(readFileSync(p, "utf-8")).toBe(before);
+
+      t = performance.now();
+      expect(errOf(() => writeCheckpoint(p, { ...cp, continuations: 1n } as never)))
+        .toMatch(/not JSON-serializable/);
+      expect(performance.now() - t).toBeLessThan(2_000);
+      expect(readFileSync(p, "utf-8")).toBe(before);
+
+      const huge = { ...cp, handoff: "x".repeat(5 * 1024 * 1024) };
+      expect(errOf(() => writeCheckpoint(p, huge as never))).toMatch(/exceeds 4194304 cap/);
+      expect(readFileSync(p, "utf-8")).toBe(before);
+
+      // toJSON/getters run once: a shape that would turn cyclic
+      // on a second serialisation pass cannot smuggle past.
+      let calls = 0;
+      const flip = { toJSON() { calls++; return calls === 1 ? cp : circ; } };
+      writeCheckpoint(p, flip as never);
+      expect(calls).toBe(1);
+      expect(readCheckpoint(p)).toEqual(cp);
+      expect(existsSync(`${p}.tmp-${process.pid}`)).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

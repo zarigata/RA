@@ -1,0 +1,36 @@
+Long-horizon checkpoint cyclic-stringify hang — measured proof
+2026-12-26 loop 1616Z. Logic-only slice, no UI surface, no screenshots.
+Recorded/mocked only; no model calls.
+
+Defect (banked by 1546Z crew as sole remaining solo failure,
+reproduced on parent 8395bb1; re-reproduced solo at HEAD 6f30e35):
+  bun test ra/tests/long-horizon-entry-bounds.test.ts
+  -> 8 pass / 1 fail; failing test 16,680 ms, timed out after 5000 ms
+     ("writeCheckpoint refuses unparseable/oversize, writes valid verbatim")
+
+Root cause probe (per-step timing, /tmp probe script):
+  bad-caps writeCheckpoint refusal   2.1 ms
+  cyclic writeCheckpoint refusal  6,035 ms  <-- the hang
+  valid write + read + huge-path refusal  all < 2 ms
+  Bun 1.4.4: JSON.stringify(circ)          10.8 ms (throws cyclic)
+             JSON.stringify(circ, null, 2) 6,279 ms (throws cyclic)
+             JSON.stringify({a: circ})      2.0 ms
+  Node same indented call: 0 ms. So: Bun indented-stringify stall
+  on cyclic graphs, already documented at the teams/board.ts
+  flush funnel; writeCheckpoint was the missed funnel.
+
+Fix (ra/src/long-horizon.ts writeCheckpoint): compact-first,
+pretty-print the parsed plain copy (board.ts pattern verbatim).
+Hostile toJSON/getters run exactly once; oversize refuses on the
+compact length before pretty-printing; valid checkpoints remain
+byte-identical to JSON.stringify(cp, null, 2) (test-pinned).
+
+Proof:
+  Negative control (src stashed, new pins kept): 8 pass / 2 fail,
+    both cyclic tests timed out after 5000 ms (7,028 ms / ~16.3 s file).
+  Post-fix scoped+neighbours: long-horizon-entry-bounds +
+    long-horizon + bounded-read-sites = 33 pass / 0 fail;
+    previously failing test 39 ms, new hostile pin 7 ms.
+  New pin: cyclic (nested in caps) / BigInt / 5 MiB oversize all
+    refuse by name < 2 s with prior checkpoint byte-intact;
+    flip-toJSON (valid first, cyclic second) serialises once.

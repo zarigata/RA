@@ -11022,6 +11022,25 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     re-reads); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory + contention fails owed quiet-tree solo
     re-runs.
+  - [x] **Long-horizon checkpoint cyclic-stringify hang DONE
+    2026-12-26 (loop 1616Z):** pre-existing defect banked by
+    1546Z crew (sole remaining solo failure, reproduced on
+    parent 8395bb1). Root cause measured, not guessed: Bun
+    indented `JSON.stringify(circ, null, 2)` stalls 6,279 ms
+    before throwing cyclic vs 11 ms compact (Node 0 ms);
+    `writeCheckpoint` was the missed funnel (teams/board.ts
+    flush already compact-first). Fix: compact-first,
+    pretty-print parsed plain copy; hostile toJSON/getters run
+    once, oversize refuses on compact length, valid writes
+    byte-identical. Proof: negative control pre-fix 8 pass/
+    2 fail (both cyclic tests 5 s timeouts), post-fix scoped+
+    neighbours 33/0 (failing test 16,680 ms -> 39 ms, new
+    hostile pin 7 ms: nested-cyclic/BigInt/5 MiB refuse <2 s,
+    prior checkpoint intact, flip-toJSON serialises once);
+    measured proof
+    `docs/assets/long-horizon-checkpoint-cyclic-2026-12-26.txt`.
+    Logic-only, no screenshots. Full sharded verify owed/
+    banked in claim file, never summed across heads.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

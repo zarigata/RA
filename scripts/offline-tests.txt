@@ -609,3 +609,4 @@ tests/routing-entry-bounds.test.ts
 tests/endpoint-errors-entry-bounds.test.ts
 tests/provider-error-entry-bounds.test.ts
 ra/tests/bench-stats-entry-bounds.test.ts
+ra/tests/harness-ablation-entry-bounds.test.ts

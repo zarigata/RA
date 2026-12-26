@@ -17,6 +17,13 @@
 // completion criteria). The group is declared up front, so the
 // proof stays mechanical.
 //
+// W1-m entry bounds (loop 0416Z): every export is total over junk
+// input — a base/variant that is not a shaped run config (null or
+// cyclic profile, string/huge tools, NaN bound, numeric instruction,
+// bogus optional knob) is refused by name, never raw-thrown and
+// never minted into an ok:true pinning proof. Planning works on a
+// validated snapshot, so throwing getters cannot fire twice.
+//
 // Recorded/mocked lanes only: planning is pure config work, no
 // provider is called, and a plan is labelled with the lane it is
 // valid for. Live ablation runs need director budget (P10 law).
@@ -126,7 +133,10 @@ export function profileRunConfig(profile: HarnessProfile, instruction: string): 
   return {
     armId: "profile",
     profile,
-    systemInstruction: instruction,
+    // Junk instruction degrades to empty/capped; the planner gate
+    // still refuses a junk profile by name.
+    systemInstruction: typeof instruction === "string"
+      ? instruction.slice(0, MAX_SYSTEM_INSTRUCTION_CHARS) : "",
     tools: [...GENERIC_ARM_TOOLS],
     maxSteps: ARM_MAX_STEPS,
   };
@@ -145,6 +155,12 @@ export function resolvedConfigForRunConfig(
   servedModel: string,
   endpointClass: ResolvedConfig["routing"]["endpointClass"] = "recorded",
 ): ResolvedConfig {
+  const snap = snapshotRunConfig(cfg, "run");
+  cfg = "cfg" in snap ? snap.cfg : armRunConfig("generic");
+  servedModel = saneServedModel(servedModel);
+  if (!["local", "cloud", "recorded", "unknown"].includes(endpointClass)) {
+    endpointClass = "recorded";
+  }
   return buildResolvedConfig({
     servedModel,
     profile: cfg.profile,
@@ -253,6 +269,105 @@ function cloneConfig(cfg: ArmRunConfig): ArmRunConfig {
     profile: JSON.parse(JSON.stringify(cfg.profile)) as HarnessProfile,
     tools: [...cfg.tools],
   };
+}
+
+const MAX_TOOLS = 256;
+const MAX_TOOL_CHARS = 128;
+const MAX_SERVED_MODEL_CHARS = 256;
+
+/** Bounded echo of a hostile value: never calls its toString. */
+function safeEcho(v: unknown): string {
+  if (typeof v === "string") return scrubConfigString(v).slice(0, 80);
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  return `<${typeof v}>`;
+}
+
+function saneServedModel(v: unknown): string {
+  return typeof v === "string" && v.length > 0 && v.length <= MAX_SERVED_MODEL_CHARS
+    ? v : "ablation-plan";
+}
+
+/**
+ * Validate + snapshot a run config (W1-m): shaped armId/profile/
+ * instruction/tools/bound and known optional knobs, profile deep-
+ * cloned so cyclic/BigInt/getter profiles refuse here, once.
+ */
+function snapshotRunConfig(
+  cfg: unknown, role: string,
+): { cfg: ArmRunConfig } | { errors: string[] } {
+  const bad = (why: string) => ({ errors: [`${role} config refused: ${why}`] });
+  try {
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+      return bad("not a run-config object");
+    }
+    const c = cfg as Record<string, unknown>;
+    if (c.armId !== "profile" && !isArmId(c.armId)) {
+      return bad(`armId must be an arm id or "profile" (got ${safeEcho(c.armId)})`);
+    }
+    if (!c.profile || typeof c.profile !== "object" || Array.isArray(c.profile)) {
+      return bad("profile is not an object");
+    }
+    let profile: HarnessProfile;
+    try {
+      profile = JSON.parse(JSON.stringify(c.profile)) as HarnessProfile;
+    } catch {
+      return bad("profile is not plain serializable data (cyclic/BigInt/hostile)");
+    }
+    for (const sub of ["toolCall", "retry", "toolOutput", "compaction"] as const) {
+      const v = (profile as unknown as Record<string, unknown>)[sub];
+      if (!v || typeof v !== "object" || Array.isArray(v)) {
+        return bad(`profile.${sub} is not an object`);
+      }
+    }
+    if (typeof c.systemInstruction !== "string"
+      || c.systemInstruction.length > MAX_PROMPT_CHARS) {
+      return bad(`systemInstruction must be a string of at most ${MAX_PROMPT_CHARS} chars`);
+    }
+    if (!Array.isArray(c.tools) || c.tools.length > MAX_TOOLS
+      || c.tools.some((t) => typeof t !== "string" || t.length > MAX_TOOL_CHARS)) {
+      return bad(`tools must be a list of at most ${MAX_TOOLS} short verb strings`);
+    }
+    if (typeof c.maxSteps !== "number" || !Number.isInteger(c.maxSteps)
+      || c.maxSteps < 1 || c.maxSteps > 256) {
+      return bad("maxSteps must be an integer loop bound in 1..256");
+    }
+    const snap: ArmRunConfig = {
+      armId: c.armId as ArmRunConfig["armId"],
+      profile,
+      systemInstruction: c.systemInstruction,
+      tools: [...(c.tools as string[])],
+      maxSteps: c.maxSteps,
+    };
+    if (c.compactionPolicy !== undefined) {
+      if (!COMPACTION_POLICY_KINDS.includes(c.compactionPolicy as CompactionPolicyKind)) {
+        return bad("compactionPolicy is not a known kind");
+      }
+      snap.compactionPolicy = c.compactionPolicy as CompactionPolicyKind;
+    }
+    if (c.reasoningInHistory !== undefined) {
+      if (c.reasoningInHistory !== "keep" && c.reasoningInHistory !== "strip") {
+        return bad("reasoningInHistory must be keep|strip");
+      }
+      snap.reasoningInHistory = c.reasoningInHistory;
+    }
+    if (c.toolSet !== undefined) {
+      if (c.toolSet !== "generic" && c.toolSet !== "minimal" && c.toolSet !== "bash-only") {
+        return bad("toolSet is not a known preset");
+      }
+      snap.toolSet = c.toolSet;
+    }
+    if (c.stationarity !== undefined) {
+      if (c.stationarity !== "off" && (typeof c.stationarity !== "number"
+        || !Number.isInteger(c.stationarity)
+        || c.stationarity < STATIONARITY_MIN || c.stationarity > STATIONARITY_MAX)) {
+        return bad("stationarity is not a known bound");
+      }
+      snap.stationarity = c.stationarity as StationarityBound;
+    }
+    return { cfg: snap };
+  } catch {
+    return bad("not readable (throwing getter or hostile object)");
+  }
 }
 
 /** Apply one variable change to a clone; errors named, never coerced. */
@@ -394,15 +509,26 @@ export function validateAblation(
   variable: AblationVariable,
   servedModel = "ablation-plan",
 ): { ok: boolean; changedFields: string[]; violations: string[] } {
-  const baseConfig = resolvedConfigForRunConfig(base, servedModel);
-  const variantConfig = resolvedConfigForRunConfig(variant, servedModel);
+  const baseSnap = snapshotRunConfig(base, "base");
+  const variantSnap = snapshotRunConfig(variant, "variant");
+  if (!("cfg" in baseSnap) || !("cfg" in variantSnap)) {
+    return {
+      ok: false, changedFields: [],
+      violations: [
+        ...("errors" in baseSnap ? baseSnap.errors : []),
+        ...("errors" in variantSnap ? variantSnap.errors : []),
+      ],
+    };
+  }
+  const baseConfig = resolvedConfigForRunConfig(baseSnap.cfg, servedModel);
+  const variantConfig = resolvedConfigForRunConfig(variantSnap.cfg, servedModel);
   const changed = behaviourChanges(diffResolvedConfigs(baseConfig, variantConfig));
   const changedFields = changed.map((c) => c.field);
   if (!isAblationVariable(variable)) {
     return {
       ok: false,
       changedFields,
-      violations: [`unknown ablation variable '${scrubConfigString(String(variable ?? ""))}' (known: ${ABLATION_VARIABLE_IDS.join(", ")})`],
+      violations: [`unknown ablation variable '${safeEcho(variable)}' (known: ${ABLATION_VARIABLE_IDS.join(", ")})`],
     };
   }
   const allowed = new Set<string>(ABLATION_VARIABLES[variable].fields);
@@ -446,19 +572,23 @@ export function planAblation(
 ): AblationResult {
   if (Array.isArray(variable)) {
     // Bounded echo: a hostile list must not mint a megabyte error.
-    const shown = variable.slice(0, 5).map((v) => scrubConfigString(String(v ?? "")).slice(0, 40));
+    const shown = variable.slice(0, 5).map((v) => safeEcho(v).slice(0, 40));
     const more = variable.length > shown.length ? `, … (+${variable.length - shown.length} more)` : "";
     return { ok: false, errors: [`ablation varies exactly one variable at a time (got ${variable.length}: ${shown.join(", ")}${more})`] };
   }
   if (!isAblationVariable(variable)) {
-    return { ok: false, errors: [`unknown ablation variable '${scrubConfigString(String(variable ?? ""))}' (known: ${ABLATION_VARIABLE_IDS.join(", ")})`] };
+    return { ok: false, errors: [`unknown ablation variable '${safeEcho(variable)}' (known: ${ABLATION_VARIABLE_IDS.join(", ")})`] };
   }
+  const baseSnap = snapshotRunConfig(base, "base");
+  if (!("cfg" in baseSnap)) return { ok: false, errors: baseSnap.errors };
+  base = baseSnap.cfg;
   if (typeof value === "string" && value.length > MAX_PROMPT_CHARS && variable !== "prompt") {
     return { ok: false, errors: [`${variable} value is ${value.length} chars (max ${MAX_PROMPT_CHARS})`] };
   }
   const applied = applyVariable(base, variable, value);
   if ("errors" in applied) return { ok: false, errors: applied.errors };
-  const servedModel = opts.servedModel ?? "ablation-plan";
+  const servedModel = saneServedModel(
+    opts && typeof opts === "object" ? opts.servedModel : undefined);
   const verdict = validateAblation(base, applied.variant, variable, servedModel);
   if (!verdict.ok) return { ok: false, errors: verdict.violations };
   const shown = typeof value === "string" && value.length > 80 ? `${value.slice(0, 80)}…` : String(value);
@@ -487,16 +617,22 @@ export function planAblationSet(
       errors: [`ablation varies exactly one variable at a time (got ${Array.isArray(changes) ? changes.length : "non-list"} changes)`],
     };
   }
-  const change = changes[0] as { variable: unknown; value: AblationValue } | null;
-  if (!change || typeof change !== "object") {
-    return { ok: false, errors: ["ablation change must be an object naming one variable and its value"] };
+  let change: { variable: unknown; value: AblationValue } | null;
+  try {
+    change = changes[0] as { variable: unknown; value: AblationValue } | null;
+    if (!change || typeof change !== "object") {
+      return { ok: false, errors: ["ablation change must be an object naming one variable and its value"] };
+    }
+    return planAblation(base, change.variable, change.value, opts);
+  } catch {
+    return { ok: false, errors: ["ablation change is not readable (throwing getter or hostile object)"] };
   }
-  return planAblation(base, change.variable, change.value, opts);
 }
 
 /** Parse a CLI string value for a variable (typed, never coerced silently). */
 export function parseAblationValue(variable: AblationVariable, raw: string): AblationValue | null {
-  if (typeof raw !== "string") return null;
+  if (!isAblationVariable(variable)) return null;
+  if (typeof raw !== "string" || raw.length > MAX_PROMPT_CHARS) return null;
   // Digit strings past safe-integer range parse to Infinity/imprecise
   // — refuse by name (null) instead of handing the planner junk.
   const int = () => {

@@ -10319,6 +10319,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     promptup-project/resume/system-instruction + subdir files without
     W1-m markers); CONFIG_FILE_MAX_BYTES director-gated; pack-inventory
     live-tree fails owed a quiet-tree run.
+  - [x] **W1-m delegate beyond hello-py: ra/src/bench/stats.ts entry
+    bounds DONE 2026-12-26 (loop 0346Z):** ra/src top-level delegates
+    (paths/completions/system-instruction/promptup-project/resume/
+    long-horizon) probed already bounded; stats.ts claimed pure/total
+    but probe pre-fix raw-threw on null task/tasks/opts/arms/markers/
+    scan/rows, evil toString, Symbol seed; /g marker regex alternated
+    verdicts via lastIndex; rerunFlipRate O(attempts^2); junk outcomes
+    counted judgeable fails; negative accounting summed. Now
+    PROVISIONAL: unknown outcomes are not attempts, junk tasks/arms/
+    opts degrade to named insufficiency, duplicate taskIds first-wins
+    + named unpaired, flip pairRate analytic exact, marker patterns
+    cloned sans g/y, negative accounting = unknown, junk pin/got never
+    coerced, scan/work caps throughout; sane inputs byte-identical
+    (bench-stats 28 tests unchanged green). Proof: +13 tests
+    bench-stats-entry-bounds (611 offline entries), negative control
+    0 pass/13 fail pre-fix, scoped neighbours 75/0, full sharded at
+    a5058ef anubis 581/2skip/0 (58 files), ra 6,553 pass/8 fail of
+    6,561 (known timeout/fake-provider flakes + brand-inventory
+    tracked-count drift, regen 5f37cee), every failing file green
+    solo -- effective 6,561/0, no clean single-pass green claimed.
+    Logs: goal hidden_files verify-0346/. Logic-only, no screenshots.
+    Residual: W1-m delegate queue beyond stats (ra/src subdir files
+    without W1-m markers: harness/ablation, tui/legacy,
+    workflows/types, benchmark/external/run, legion/*);
+    CONFIG_FILE_MAX_BYTES director-gated; pack-inventory live-tree
+    fails owed a quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

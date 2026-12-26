@@ -111,19 +111,25 @@ function hashValue(hash: Hash, budget: Budget, root: unknown): boolean {
       if (depth > TOOL_CACHE_MAX_DEPTH) return false;
       if (ancestors.has(value)) return false; // cycle
       if (Array.isArray(value)) {
-        if (value.length > TOOL_CACHE_MAX_NODES) return false;
+        // Length read exactly once (W1-m hostile re-read, 2026-12-26):
+        // a flipping length getter changed the verdict between the
+        // cap check, the own-key count and the element loop.
+        const len = value.length;
+        if (!Number.isInteger(len) || len < 0 || len > TOOL_CACHE_MAX_NODES) return false;
         // Extra own properties on an array would be invisible to the
         // key (JSON ignores them too) -> uncacheable, no collision.
         let ownKeys = 0;
         for (const k in value) {
-          if (Object.prototype.hasOwnProperty.call(value, k)) ownKeys++;
+          if (Object.prototype.hasOwnProperty.call(value, k)) {
+            if (++ownKeys > len) return false;
+          }
         }
-        if (ownKeys !== value.length) return false;
+        if (ownKeys !== len) return false;
         ancestors.add(value);
-        hash.update(`a${value.length}[`);
+        hash.update(`a${len}[`);
         stack.push({ kind: "close", tag: "];" });
         stack.push({ kind: "exit", value });
-        for (let i = value.length - 1; i >= 0; i--) {
+        for (let i = len - 1; i >= 0; i--) {
           // Holes read as undefined -> uncacheable, never a collision.
           stack.push({ kind: "value", value: value[i], depth: depth + 1 });
         }
@@ -160,6 +166,27 @@ function hashValue(hash: Hash, budget: Budget, root: unknown): boolean {
   return true;
 }
 
+/**
+ * One-read index snapshot of a string array (W1-m hostile re-read,
+ * 2026-12-26): length read once, elements by index, the iterator
+ * protocol never consumed — a Proxy whose length said 1 but whose
+ * iterator yielded unbounded entries used to sail past the caps in
+ * key() (deps) and set() (artifacts, where the spread re-iteration
+ * stored values validation never saw). Null = uncacheable/no-store.
+ */
+function snapshotStrings(value: unknown, max: number): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const len = value.length;
+  if (!Number.isInteger(len) || len < 0 || len > max) return null;
+  const out: string[] = [];
+  for (let i = 0; i < len; i++) {
+    const v: unknown = value[i];
+    if (typeof v !== "string") return null;
+    out.push(v);
+  }
+  return out;
+}
+
 export class ToolCache {
   private store = new Map<string, CachedToolResult>();
   hits = 0;
@@ -173,7 +200,8 @@ export class ToolCache {
   key(cwd: string, tool: string, args: Record<string, unknown>, deps: string[] = []): string | null {
     try {
       if (typeof cwd !== "string" || typeof tool !== "string") return null;
-      if (!Array.isArray(deps) || deps.length > TOOL_CACHE_MAX_DEPS) return null;
+      const depList = snapshotStrings(deps, TOOL_CACHE_MAX_DEPS);
+      if (depList === null) return null;
       const hash = createHash("sha256");
       const budget: Budget = { chars: 0, nodes: 0 };
       hash.update("tool:");
@@ -182,9 +210,8 @@ export class ToolCache {
       if (!hashString(hash, budget, cwd)) return null;
       hash.update("args:");
       if (!hashValue(hash, budget, args)) return null;
-      hash.update(`deps${deps.length}:`);
-      for (const d of deps) {
-        if (typeof d !== "string") return null;
+      hash.update(`deps${depList.length}:`);
+      for (const d of depList) {
         if (!hashString(hash, budget, d)) return null;
         let stamp: string;
         try {
@@ -228,20 +255,22 @@ export class ToolCache {
       const summary = value.summary;
       if (typeof summary !== "string") return;
       if (summary.length > TOOL_CACHE_MAX_SUMMARY_CHARS) return;
-      const artifacts = value.artifacts;
-      if (!Array.isArray(artifacts) || artifacts.length > TOOL_CACHE_MAX_ARTIFACTS) return;
+      const artifacts = snapshotStrings(value.artifacts, TOOL_CACHE_MAX_ARTIFACTS);
+      if (artifacts === null) return;
       let artifactChars = 0;
       for (const a of artifacts) {
-        if (typeof a !== "string") return;
         artifactChars += a.length;
         if (artifactChars > TOOL_CACHE_MAX_ARTIFACT_CHARS) return;
       }
+      // Read once: a flipping getter used to store a later value
+      // than the one the whitelist first saw.
+      const rawStatus: unknown = value.testStatus;
       const testStatus =
-        value.testStatus === "pass" || value.testStatus === "fail" || value.testStatus === "unknown"
-          ? value.testStatus
+        rawStatus === "pass" || rawStatus === "fail" || rawStatus === "unknown"
+          ? rawStatus
           : undefined;
       this.store.delete(k);
-      this.store.set(k, { summary, artifacts: [...artifacts], testStatus });
+      this.store.set(k, { summary, artifacts, testStatus });
       while (this.store.size > TOOL_CACHE_MAX_ENTRIES) {
         const oldest = this.store.keys().next().value;
         if (oldest === undefined) break;

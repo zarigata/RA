@@ -10594,6 +10594,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     cache/apply-profiles-cli hostile re-read audit);
     CONFIG_FILE_MAX_BYTES director-gated; contention fails
     owed quiet-tree solo re-runs.
+  - [x] **W1-m delegate beyond legion claims/budgets:
+    ra/src/legion/cache.ts hostile re-read bounds DONE
+    2026-12-26 (loop 1146Z):** probe pre-fix a Proxy artifacts
+    iterator flipping between validation and the storing spread
+    stored a 300k-char string + a non-string validation never saw,
+    deps/artifacts iterators yielded unbounded past
+    TOOL_CACHE_MAX_DEPS/ARTIFACTS despite length 1 (endless hangs
+    key/set), testStatus read up to 3x stored a later flipping
+    value, deps/args-array length re-reads flipped verdicts. Now
+    PROVISIONAL: one-read index snapshots for deps/artifacts
+    (iterator protocol never consumed), args-array length read
+    once, testStatus read once; sane keys/shapes unchanged.
+    Proof: +8 tests legion-cache-hostile-reread-bounds (627
+    offline entries), negative control 1 pass/7 fail pre-fix,
+    scoped cache neighbours 23/0 + legion neighbours 58/0,
+    brand-inventory regen, full explicit-list sharded at c81277a
+    anubis 581 pass/2 skip/0 fail (58 entries), ra 6,636 pass/33
+    fail (569 entries, 6 shards) -- 31 timeout/contention-class
+    + BoardLiveState tasksTotal parallel-write race + port-4319
+    collision, none in touched surface (new suite 8/8 in-shard;
+    board-live-state+brand+offline-drift solo 26/0), no clean
+    single-pass green claimed, solo re-runs owed a quiet tree.
+    Logs: goal hidden_files claims/verify-1146/. Logic-only, no
+    screenshots. Residual: W1-m delegate queue beyond legion/cache
+    (remaining legion/* runtime: apply-profiles-cli hostile
+    re-read audit); CONFIG_FILE_MAX_BYTES director-gated;
+    contention fails owed quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

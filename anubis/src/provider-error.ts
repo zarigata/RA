@@ -19,6 +19,7 @@
 //   bad-request  other 4xx (incl. context overflow) — not retryable as-is
 
 import {
+  ENDPOINT_FAILURE_CLASSES,
   classifyEndpointFailure,
   parseRetryHints,
   scrubEndpointText,
@@ -46,6 +47,57 @@ export type ProviderErrorKind =
   | "server"
   | "blank-reply"
   | "bad-request";
+
+export const PROVIDER_ERROR_KINDS: readonly ProviderErrorKind[] = Object.freeze([
+  "auth", "rate-limit", "unreachable", "timeout", "server", "blank-reply", "bad-request",
+] as const);
+
+/** W1-m entry bounds (PROVISIONAL, 2026-12-26): hostile probe found
+ * Symbol/null/throwing-getter inputs raw-threw from the constructor
+ * and factories, junk kind/status/provider/retry/reset/endpointClass
+ * stored verbatim, quota:"false" disabling retry, duck-typed
+ * kind:"bogus" classifying as itself, Symbol/object-toString
+ * messages coerced into classification, junk bodyResetHints `now`
+ * throwing RangeError, and huge messages/contexts stored unbounded.
+ * Deny/default: unreadable reads as absent, only exact booleans,
+ * real strings and known kinds/classes count, numbers are never
+ * coerced, scans/messages capped. Sane input byte-identical. */
+export const PROVIDER_ERROR_MESSAGE_MAX_CHARS = 8_192;
+export const PROVIDER_ERROR_SCAN_MAX_CHARS = 16_384;
+const LABEL_MAX_CHARS = 512;
+const safeGet = (obj: unknown, key: string): unknown => {
+  try { return obj && (typeof obj === "object" || typeof obj === "function") ? (obj as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+};
+const asString = (v: unknown): string => (typeof v === "string" ? v : "");
+const capLabel = (v: unknown): string => asString(v).slice(0, LABEL_MAX_CHARS);
+const capMessage = (v: unknown): string => {
+  const text = asString(v);
+  return text.length > PROVIDER_ERROR_MESSAGE_MAX_CHARS
+    ? `${text.slice(0, PROVIDER_ERROR_MESSAGE_MAX_CHARS)}… [truncated, ${text.length} chars]`
+    : text;
+};
+const asKind = (v: unknown): ProviderErrorKind | undefined =>
+  typeof v === "string" && (PROVIDER_ERROR_KINDS as readonly string[]).includes(v) ? (v as ProviderErrorKind) : undefined;
+const asStatus = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isInteger(v) && v >= 100 && v <= 599 ? v : undefined;
+const asExactBool = (v: unknown): boolean | undefined => (v === true || v === false ? v : undefined);
+const MAX_HINT_AHEAD_MS = 366 * 24 * 3600_000;
+const asRetryAfterMs = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_HINT_AHEAD_MS ? v : undefined;
+const asResetAt = (v: unknown): string | undefined =>
+  typeof v === "string" && v.length <= 64 && Number.isFinite(Date.parse(v)) ? v : undefined;
+const asProvider = (v: unknown): string | undefined =>
+  typeof v === "string" ? v.slice(0, LABEL_MAX_CHARS) : undefined;
+const asEndpointClass = (v: unknown): EndpointFailureClass | undefined =>
+  typeof v === "string" && (ENDPOINT_FAILURE_CLASSES as readonly string[]).includes(v) ? (v as EndpointFailureClass) : undefined;
+/** Message text for classification: real Error/string only, bounded
+ * scan, never coerced from Symbol/object toString, never throwing. */
+const errorText = (e: unknown): string => {
+  if (typeof e === "string") return e.slice(0, PROVIDER_ERROR_SCAN_MAX_CHARS);
+  if (e instanceof Error) return asString(safeGet(e, "message")).slice(0, PROVIDER_ERROR_SCAN_MAX_CHARS);
+  return "";
+};
 
 export class ProviderError extends Error {
   readonly kind: ProviderErrorKind;
@@ -77,20 +129,23 @@ export class ProviderError extends Error {
     message: string,
     opts: { status?: number; provider?: string; cause?: unknown; retryAfterMs?: number; resetAt?: string; blankBoundExceeded?: boolean; endpointClass?: EndpointFailureClass; quota?: boolean } = {},
   ) {
-    super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
+    const cause = safeGet(opts, "cause");
+    super(capMessage(message), cause !== undefined ? { cause } : undefined);
     this.name = "ProviderError";
-    this.kind = kind;
-    this.status = opts.status;
-    this.provider = opts.provider;
-    this.retryAfterMs = opts.retryAfterMs;
-    this.resetAt = opts.resetAt;
-    this.blankBoundExceeded = opts.blankBoundExceeded;
-    this.endpointClass = opts.endpointClass;
-    this.quota = opts.quota;
+    // Unknown kind degrades to non-retryable bad-request: a junk kind
+    // must never drive retry/fallback decisions.
+    this.kind = asKind(kind) ?? "bad-request";
+    this.status = asStatus(safeGet(opts, "status"));
+    this.provider = asProvider(safeGet(opts, "provider"));
+    this.retryAfterMs = asRetryAfterMs(safeGet(opts, "retryAfterMs"));
+    this.resetAt = asResetAt(safeGet(opts, "resetAt"));
+    this.blankBoundExceeded = asExactBool(safeGet(opts, "blankBoundExceeded"));
+    this.endpointClass = asEndpointClass(safeGet(opts, "endpointClass"));
+    this.quota = asExactBool(safeGet(opts, "quota"));
     this.retryable =
-      (kind === "rate-limit" || kind === "unreachable" || kind === "timeout" || kind === "server" || kind === "blank-reply") &&
-      !opts.blankBoundExceeded &&
-      !opts.quota;
+      (this.kind === "rate-limit" || this.kind === "unreachable" || this.kind === "timeout" || this.kind === "server" || this.kind === "blank-reply") &&
+      this.blankBoundExceeded !== true &&
+      this.quota !== true;
   }
 }
 
@@ -106,15 +161,14 @@ export function rateLimitHints(headers?: HeaderBag): { retryAfterMs?: number; re
 
 /** Duck-typed check (robust across module copies / serialised errors). */
 export function isProviderError(e: unknown): e is ProviderError {
-  return (
-    e instanceof ProviderError ||
-    (e instanceof Error && e.name === "ProviderError" && typeof (e as { kind?: unknown }).kind === "string")
-  );
+  if (!(e instanceof Error)) return false;
+  if (asKind(safeGet(e, "kind")) === undefined) return false;
+  return e instanceof ProviderError || safeGet(e, "name") === "ProviderError";
 }
 
 /** The typed kind of an error, or undefined for untyped legacy errors. */
 export function providerKindOf(e: unknown): ProviderErrorKind | undefined {
-  return isProviderError(e) ? (e as ProviderError).kind : undefined;
+  return isProviderError(e) ? asKind(safeGet(e, "kind")) : undefined;
 }
 
 const KIND_BY_STATUS = (status: number): ProviderErrorKind => {
@@ -126,7 +180,7 @@ const KIND_BY_STATUS = (status: number): ProviderErrorKind => {
 
 /** True for quota/plan-limit exhaustion (duck-typed, serialisation-safe). */
 export function isQuotaProviderError(e: unknown): boolean {
-  return isProviderError(e) && (e as ProviderError).quota === true;
+  return isProviderError(e) && safeGet(e, "quota") === true;
 }
 
 const MAX_RESET_AHEAD_MS = 366 * 24 * 3600_000;
@@ -145,13 +199,14 @@ function saneResetMs(ms: number, now: number): number | undefined {
  * ignored, never thrown on. Header hints stay rateLimitHints' job.
  */
 export function bodyResetHints(bodyText: string, now: number = Date.now()): { retryAfterMs?: number; resetAt?: string } {
-  const text = String(bodyText ?? "").slice(0, 16_384);
+  const at = typeof now === "number" && Number.isFinite(now) ? now : Date.now();
+  const text = asString(bodyText).slice(0, 16_384);
   const hints: { retryAfterMs?: number; resetAt?: string } = {};
   const field = text.match(/"(?:resets?_at|resets?At|reset_time|quota_reset_at|window_reset_at)"\s*:\s*(?:"([^"]{1,64})"|(-?\d+(?:\.\d+)?))/);
   if (field) {
     const raw = field[1] ?? field[2]!;
     const n = Number(raw);
-    const ms = saneResetMs(Number.isFinite(n) && /^-?\d/.test(raw) ? (n > 1e12 ? n : n * 1000) : Date.parse(raw), now);
+    const ms = saneResetMs(Number.isFinite(n) && /^-?\d/.test(raw) ? (n > 1e12 ? n : n * 1000) : Date.parse(raw), at);
     if (ms != null) hints.resetAt = new Date(ms).toISOString();
   }
   if (!hints.resetAt) {
@@ -159,7 +214,7 @@ export function bodyResetHints(bodyText: string, now: number = Date.now()): { re
     const secs = retry ? Number(retry[1]) : NaN;
     if (Number.isFinite(secs) && secs >= 0 && secs * 1000 <= MAX_RESET_AHEAD_MS) {
       hints.retryAfterMs = Math.round(secs * 1000);
-      hints.resetAt = new Date(now + hints.retryAfterMs).toISOString();
+      hints.resetAt = new Date(at + hints.retryAfterMs).toISOString();
     }
   }
   if (!hints.resetAt) {
@@ -168,12 +223,12 @@ export function bodyResetHints(bodyText: string, now: number = Date.now()): { re
       const ms = (Number(dur[1] ?? 0) * 3600 + Number(dur[2] ?? 0) * 60 + Number(dur[3] ?? 0)) * 1000;
       if (ms > 0 && ms <= MAX_RESET_AHEAD_MS) {
         hints.retryAfterMs = Math.round(ms);
-        hints.resetAt = new Date(now + hints.retryAfterMs).toISOString();
+        hints.resetAt = new Date(at + hints.retryAfterMs).toISOString();
       }
     }
   }
   if (hints.resetAt && hints.retryAfterMs == null) {
-    hints.retryAfterMs = Math.max(0, Date.parse(hints.resetAt) - now);
+    hints.retryAfterMs = Math.max(0, Date.parse(hints.resetAt) - at);
   }
   return hints;
 }
@@ -188,18 +243,21 @@ export function providerErrorFromStatus(
 ): ProviderError {
   // P10.6c: fine class for surfacing + body scrubbed/capped before it
   // can reach a user/log/bench row (keys/hosts/URLs never echoed).
-  const failure = classifyEndpointFailure({ status, headers, body: bodyText, phase: "request" });
+  const safeStatus = asStatus(status);
+  const safeContext = capLabel(context);
+  const safeBody = asString(bodyText);
+  const failure = classifyEndpointFailure({ status: safeStatus, headers, body: safeBody, phase: "request" });
   // Quota-error classification: quota/plan-limit responses (402, or
   // 429 with quota/plan markers) are NOT transient — quota=true makes
   // the error non-retryable so withRetry never storms the route; the
   // runner fails over / queues by lane and the reset time is named.
   // Unknown/bare 429s stay transient rate-limit (conservative).
   const quota = failure.class === "quota-exhausted";
-  const kind = quota ? "rate-limit" : KIND_BY_STATUS(status);
+  const kind = quota ? "rate-limit" : safeStatus !== undefined ? KIND_BY_STATUS(safeStatus) : "bad-request";
   const headerHints = kind === "rate-limit" ? rateLimitHints(headers) : {};
   // Body reset (plan window) wins over header reset (often a shorter
   // rate window); header retry-after still paces transient retries.
-  const bodyHints = quota ? bodyResetHints(bodyText) : {};
+  const bodyHints = quota ? bodyResetHints(safeBody) : {};
   const hints = {
     ...(headerHints.retryAfterMs != null ? { retryAfterMs: headerHints.retryAfterMs } : {}),
     ...(bodyHints.retryAfterMs != null ? { retryAfterMs: bodyHints.retryAfterMs } : {}),
@@ -209,27 +267,28 @@ export function providerErrorFromStatus(
   const quotaNote = quota
     ? ` [quota exhausted — not retrying${hints.resetAt ? `; resets at ${hints.resetAt}` : ""}]`
     : "";
-  return new ProviderError(kind, `${context} ${status}: ${scrubEndpointText(bodyText)}${quotaNote}`, {
-    status, provider, ...hints, endpointClass: failure.class, ...(quota ? { quota: true } : {}),
+  return new ProviderError(kind, `${safeContext} ${safeStatus ?? "unknown"}: ${scrubEndpointText(safeBody)}${quotaNote}`, {
+    status: safeStatus, provider, ...hints, endpointClass: failure.class, ...(quota ? { quota: true } : {}),
   });
 }
 
 /** Missing credential — auth class, fails loudly, never falls back. */
 export function providerAuthError(message: string, provider?: string): ProviderError {
   const endpointClass: EndpointFailureClass =
-    /not set|no usable key|not configured|missing/i.test(message) ? "not-configured" : "auth-401";
-  return new ProviderError("auth", message, { provider, endpointClass });
+    /not set|no usable key|not configured|missing/i.test(asString(message).slice(0, PROVIDER_ERROR_SCAN_MAX_CHARS)) ? "not-configured" : "auth-401";
+  return new ProviderError("auth", asString(message), { provider, endpointClass });
 }
 
 /** Client-side deadline abort. */
 export function providerTimeoutError(context: string, timeoutMs: number, model: string, provider?: string): ProviderError {
-  return new ProviderError("timeout", `${context} timeout after ${timeoutMs}ms model=${model}`, { provider, endpointClass: "timeout" });
+  const safeMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 0 && timeoutMs <= MAX_HINT_AHEAD_MS ? timeoutMs : 0;
+  return new ProviderError("timeout", `${capLabel(context)} timeout after ${safeMs}ms model=${capLabel(model)}`, { provider, endpointClass: "timeout" });
 }
 
 /** Empty/malformed provider payload — server class (transient retry applies). */
 export function providerEmptyError(message: string, provider?: string): ProviderError {
-  const endpointClass: EndpointFailureClass = /malformed/i.test(message) ? "malformed-json" : "unknown";
-  return new ProviderError("server", message, { provider, endpointClass });
+  const endpointClass: EndpointFailureClass = /malformed/i.test(asString(message).slice(0, PROVIDER_ERROR_SCAN_MAX_CHARS)) ? "malformed-json" : "unknown";
+  return new ProviderError("server", asString(message), { provider, endpointClass });
 }
 
 /**
@@ -242,10 +301,14 @@ export function providerEmptyError(message: string, provider?: string): Provider
  * records, bench rows and fallback reasons carry it verbatim.
  */
 export function blankReplyError(model: string, streak: number, bound: number, provider?: string): ProviderError {
-  const exceeded = streak >= bound;
+  const safeCount = (v: number, min: number): number =>
+    typeof v === "number" && Number.isFinite(v) ? Math.min(Math.max(Math.floor(v), min), 1_000_000) : min;
+  const safeStreak = safeCount(streak, 0);
+  const safeBound = safeCount(bound, 1);
+  const exceeded = safeStreak >= safeBound;
   return new ProviderError(
     "blank-reply",
-    `Blank reply from ${model}: provider returned an empty completion (${streak}/${bound} consecutive blank replies${exceeded ? " — blank-reply guard bound reached, failing over or stopping by name" : ""})`,
+    `Blank reply from ${capLabel(model)}: provider returned an empty completion (${safeStreak}/${safeBound} consecutive blank replies${exceeded ? " — blank-reply guard bound reached, failing over or stopping by name" : ""})`,
     { provider, blankBoundExceeded: exceeded },
   );
 }
@@ -260,8 +323,7 @@ export function blankReplyError(model: string, streak: number, bound: number, pr
  */
 export function isBlankReplyError(e: unknown): boolean {
   if (providerKindOf(e) === "blank-reply") return true;
-  const msg = e instanceof Error ? e.message : String(e);
-  return /blank (?:reply|response|completion)|empty (?:reply|response|completion)|returned an empty response/i.test(msg);
+  return /blank (?:reply|response|completion)|empty (?:reply|response|completion)|returned an empty response/i.test(errorText(e));
 }
 
 /**
@@ -271,25 +333,29 @@ export function isBlankReplyError(e: unknown): boolean {
  */
 export function wrapTransportError(e: unknown, context: string, provider?: string, phase: EndpointPhase = "connect"): unknown {
   if (isProviderError(e)) return e;
-  const msg = e instanceof Error ? e.message : String(e);
-  const name = e instanceof Error ? e.name : "";
-  const code = (e as { code?: unknown })?.code;
-  const causeCode = (e as { cause?: { code?: unknown } })?.cause?.code;
-  const codes = [code, causeCode].filter((c): c is string => typeof c === "string");
+  const msg = errorText(e);
+  const name = e instanceof Error ? asString(safeGet(e, "name")).slice(0, LABEL_MAX_CHARS) : "";
+  const codes = [safeGet(e, "code"), safeGet(safeGet(e, "cause"), "code")]
+    .filter((c): c is string => typeof c === "string")
+    .map((c) => c.slice(0, LABEL_MAX_CHARS));
+  const safePhase: EndpointPhase =
+    phase === "config" || phase === "connect" || phase === "request" || phase === "stream" || phase === "tool" || phase === "parse"
+      ? phase : "connect";
+  const safeContext = capLabel(context);
   const failure = classifyEndpointFailure({
-    errorName: name, errorCode: codes[0], message: msg, phase,
+    errorName: name, errorCode: codes[0], message: msg, phase: safePhase,
   });
   if (name === "TimeoutError" || /\btimeout\b/i.test(msg)) {
-    return new ProviderError("timeout", `${context}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: "timeout" });
+    return new ProviderError("timeout", `${safeContext}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: "timeout" });
   }
   if (
     codes.some((c) => /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|UND_ERR/.test(c)) ||
     /fetch failed|socket hang up|connection (?:refused|reset|closed)|network/i.test(msg)
   ) {
-    return new ProviderError("unreachable", `${context}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: failure.class });
+    return new ProviderError("unreachable", `${safeContext}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: failure.class });
   }
   if (failure.class === "tls") {
-    return new ProviderError("bad-request", `${context}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: "tls" });
+    return new ProviderError("bad-request", `${safeContext}: ${scrubEndpointText(msg)}`, { provider, cause: e, endpointClass: "tls" });
   }
   return e;
 }
@@ -301,7 +367,7 @@ export function wrapTransportError(e: unknown, context: string, provider?: strin
  * providerKindOf wins. Kept deliberately narrow and labelled.
  */
 export function classifyProviderErrorLegacy(e: unknown): ProviderErrorKind | undefined {
-  const msg = e instanceof Error ? e.message : String(e);
+  const msg = errorText(e);
   if (/\b40[13]\b|unauthorized|forbidden|invalid api key|authentication/i.test(msg)) return "auth";
   if (/\b429\b|quota|rate[ _-]?limit|too many requests|insufficient(?:\s+\w+)?\s*(?:credits?|balance|funds)?|billing|exceeded your|payment required|capacity/i.test(msg)) return "rate-limit";
   if (/timeout|timed out/i.test(msg)) return "timeout";

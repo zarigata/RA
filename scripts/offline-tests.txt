@@ -604,3 +604,4 @@ ra/tests/tui-palette-entry-bounds.test.ts
 ra/tests/tui-overlays-entry-bounds.test.ts
 tests/routing-entry-bounds.test.ts
 tests/endpoint-errors-entry-bounds.test.ts
+tests/provider-error-entry-bounds.test.ts

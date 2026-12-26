@@ -10668,10 +10668,19 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `llm-jp` (sibling infers family, never generic); dated
     alias only. Smoke-passed only. Proof: +1 test
     harness-matrix (41/0 file), negative control 0/1 pre-fix,
-    count pins 132->133 (matrix/iterate/legion),
-    HARNESS_MATRIX coverage entry. Logic-only, no
-    screenshots. Residual: Server-Cards provenance gate (no
-    import path); CONFIG_FILE_MAX_BYTES director-gated.
+    count pins 132->133 (matrix/iterate/legion), neighbours
+    matrix+iterate+selector 108/0, brand-inventory regen no
+    drift, HARNESS_MATRIX coverage entry. Logic-only, no
+    screenshots. Full explicit-list sharded at 127954e (temp
+    HOME, 6 parallel shards, 573 ra entries): ra 6,674 pass/34
+    fail — 31 timeout-class contention (>5 s) + 2
+    pack-inventory temp-HOME + 1 daemon SSE-cap slot race
+    (solo re-run 17/0), none in touched surface (new test
+    pass in-shard), no clean single-pass green claimed;
+    anubis 581 pass/2 skip/0 fail (58 entries). Logs goal
+    hidden_files claims/verify-1516/. Residual: Server-Cards
+    provenance gate (no import path); CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Matrix-refresh audit DONE 2026-12-26 (loop
     1416Z):** probe pre-fix: `hy4.1-flash` resolved to `hy4`
     via its "hy4" substring alias (wrong checkpoint claim),

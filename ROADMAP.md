@@ -10676,7 +10676,14 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (matrix/iterate/legion), HARNESS_MATRIX coverage entry.
     Logic-only, no screenshots. Residual: Server-Cards
     provenance + Board/TUI compat plain-words items;
-    CONFIG_FILE_MAX_BYTES director-gated.
+    CONFIG_FILE_MAX_BYTES director-gated. Full explicit-list
+    sharded at 6843339 (temp HOME, 6 parallel shards, 573 ra
+    entries): ra 6,673 pass/29 fail — 27 timeout-class
+    contention (>5 s) + 2 pack-inventory temp-HOME, none in
+    touched surface (new test pass in-shard), no clean
+    single-pass green claimed, solo re-runs owed a quiet
+    tree; anubis 581 pass/2 skip/0 fail (58 entries). Logs
+    goal hidden_files claims/verify-1416/.
   - [x] **MCP IPv6 blocked-address completeness DONE
     2026-12-26 (loop 1316Z):** audit vs MCP Inspector 2.21
     incomplete-IPv6 fix. Probe pre-fix: `classifyMcpHost`

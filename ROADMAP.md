@@ -10680,7 +10680,14 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     60/0, brand-inventory regen + drift 21/0. Logic-only,
     no screenshots. Residual: matrix-refresh + Server-Cards
     provenance + compat-dir provenance items;
-    CONFIG_FILE_MAX_BYTES director-gated.
+    CONFIG_FILE_MAX_BYTES director-gated. Full explicit-list
+    sharded at d7f723b: anubis 581 pass/2 skip/0 fail (58
+    entries), ra 6,653 pass/41 fail (572 entries, 6 shards) —
+    40 timeout-class contention (>5s), 1 brand-inventory
+    drift from the ROADMAP edit itself (regen, solo
+    brand+new 18/0), new suite 5/5 in-shard, no clean
+    single-pass green claimed, solo re-runs owed a quiet
+    tree. Logs: goal hidden_files claims/verify-1316/.
   - [x] **Skills loading/provenance audit DONE 2026-12-26
     (loop 1246Z):** audit of load/import paths vs SEP-2640
     SHA-256 manifest pattern + Qwen Code 0.32 installed-path

@@ -26,7 +26,7 @@ import { activeRunCount } from "../execution.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
 import { collectToolCallEvent, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
-import { startLegacyTui, snapshotLegacyTuiOptions, resolveTuiPrefs, type TuiOptions } from "./legacy.ts";
+import { startLegacyTui, snapshotLegacyTuiOptions, resolveTuiPrefs, resolveTuiDisplay, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, sessionPaletteEntries, themeProblemEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
@@ -180,10 +180,11 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   let prefs: TuiPrefs = loadPrefs();
   const glyphs = getTuiGlyphs(useAsciiGlyphs(process.env));
   let onboarded = !shouldOnboard(prefs);
-  let savedTheme = prefs.theme;
+  const display = resolveTuiDisplay(config, prefs); // W1-m loop 0946Z one-read snapshot
+  let savedTheme = display.savedTheme;
   stdin.setRawMode(true);
   stdin.resume();
-  stdout.write(ALT_ENTER + CURSOR_HIDE + PASTE_ENTER + (prefs.mouse !== false ? MOUSE_ENTER : "") + OSC_TITLE(`${APP_NAME} — ${opts.cwd}`));
+  stdout.write(ALT_ENTER + CURSOR_HIDE + PASTE_ENTER + (display.mouse ? MOUSE_ENTER : "") + OSC_TITLE(`${APP_NAME} — ${opts.cwd}`));
 
   // Detect the terminal background (OSC 11) so a light terminal gets a light
   // theme by default. Best effort with a short timeout.
@@ -203,10 +204,10 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     });
   }
 
-  const themeId = { current: savedTheme ?? config.theme ?? "stone" }; // P10.5 plain default; saved/config theme preserved
+  const themeId = { current: savedTheme ?? display.configTheme ?? "stone" }; // P10.5 plain default; saved/config theme preserved
   let palette: ColorPalette = readablePalette(getPalette(themeId.current));
   let previewing = false;
-  const scrollSpeed = Math.max(1, prefs.scrollSpeed ?? 3);
+  const scrollSpeed = display.scrollSpeed;
   const mdStyle = { accent: (s: string) => sty.accent(s), muted: (s: string) => sty.muted(s), strong: (s: string) => sty.strong(s), error: (s: string) => sty.err(s) };
 
   const sty = {
@@ -444,7 +445,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   const beginTurnTelemetry = () => { turnStartTs = Date.now(); firstTokenTs = 0; lastTokenTs = 0; turnStreamChars = 0; };
   /** OSC 9 + BEL desktop notification (iTerm2/WezTerm/kitty), pref-gated. */
   const notify = (title: string) => {
-    if (prefs.notify === false || process.env.RA_NO_NOTIFY) return;
+    if (!display.notify || process.env.RA_NO_NOTIFY) return;
     try { stdout.write(`\x1b]9;${title}\x07`); } catch { /* non-tty */ }
   };
   const turnTelemetryLine = (): string | null => {
@@ -671,7 +672,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       glyphs,
     });
     out.push(sty.bar(fit(W, header)));
-    out.push(sty.muted(fit(W, buildStatusLine({ width: W, cwd: cwdShort, branch: branch(), theme: themeId.current, lane: setupNeeded ? undefined : lane, mode: currentLane ?? (editor.text.trim() ? resolveLane(editor.text).lane : undefined), costUsd: sessionCostUsd(), glyphs, effort, permissionMode, model: config.model, template: config.statusline }))));
+    out.push(sty.muted(fit(W, buildStatusLine({ width: W, cwd: cwdShort, branch: branch(), theme: themeId.current, lane: setupNeeded ? undefined : lane, mode: currentLane ?? (editor.text.trim() ? resolveLane(editor.text).lane : undefined), costUsd: sessionCostUsd(), glyphs, effort, permissionMode, model: config.model, template: display.statusline }))));
 
     if (paletteOpen) {
       const title = t(" search everything — commands · agents · files · models · sessions · themes ");
@@ -1496,7 +1497,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       rmSync(dir, { recursive: true, force: true });
       stdin.setRawMode(true);
       stdin.resume();
-      stdout.write(ALT_ENTER + CURSOR_HIDE + PASTE_ENTER + (prefs.mouse !== false ? MOUSE_ENTER : ""));
+      stdout.write(ALT_ENTER + CURSOR_HIDE + PASTE_ENTER + (display.mouse ? MOUSE_ENTER : ""));
       scheduleRender();
     }
   };
@@ -1860,8 +1861,8 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       return;
     }
     // P8 W1-M4: user keybinds (config.keybinds) run before defaults.
-    if (k.type === "ctrl" && config.keybinds) {
-      const bound = config.keybinds[`ctrl+${k.name}`];
+    if (k.type === "ctrl") {
+      const bound = display.keybinds[`ctrl+${k.name}`];
       if (bound) { void submit(bound.startsWith("/") ? bound : `/${bound}`); return; }
     }
     if (k.type === "ctrl" && k.name === "g") { void composeInEditor(); return; }

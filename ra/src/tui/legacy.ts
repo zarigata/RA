@@ -147,6 +147,80 @@ export function resolveTuiPrefs(opts: unknown, session: unknown, config: unknown
   };
 }
 
+export interface ResolvedTuiDisplay {
+  /** Bounded prefs theme, or undefined (OSC/config/default then decide). */
+  savedTheme: string | undefined;
+  /** Bounded config theme, or undefined. */
+  configTheme: string | undefined;
+  /** Bounded statusline template, or undefined for the default line. */
+  statusline: string | undefined;
+  /** Plain bounded keybind map (fresh object; caller mutation is inert). */
+  keybinds: Record<string, string>;
+  /** Finite scroll speed in [1, 20]; junk falls back to 3. */
+  scrollSpeed: number;
+  /** Only an explicit prefs false disables mouse/notify (as before). */
+  mouse: boolean;
+  notify: boolean;
+}
+
+/**
+ * W1-m config theme/statusline/keybinds hostile re-read bounds
+ * (loop 0946Z, PROVISIONAL): probe pre-fix showed startFullscreen
+ * re-read config.theme/statusline/keybinds and prefs.theme/
+ * scrollSpeed/mouse/notify raw on every render/key — a 100k theme
+ * reached the status/workspace labels, a statusline template
+ * carried raw ESC/control bytes, a non-string keybind action
+ * raw-threw on bound.startsWith (both TUI paths), a 100k keybind
+ * action was submitted whole, and scrollSpeed Infinity/NaN
+ * poisoned wheel scrolling. One guarded snapshot for both paths:
+ * every field read exactly once through safe getters, theme
+ * capped 64/control-free, statusline capped 4096/control-free
+ * (oversize drops to the default line, never a truncated
+ * template), keybinds scanned (first 256 keys, max 64 kept,
+ * combo-shaped keys, actions capped 512/control-free, reserved
+ * keys refused), scrollSpeed clamped finite, sane shapes and
+ * precedence unchanged. Hostile values are never stringified.
+ */
+export function resolveTuiDisplay(config: unknown, prefs: unknown): ResolvedTuiDisplay {
+  const cleanTheme = (v: unknown): string | undefined => {
+    const s = legacyCleanString(v, 64);
+    return s && s.trim() === s ? s : undefined;
+  };
+  const rawStatusline = legacySafeGet(config, "statusline");
+  const statusline = typeof rawStatusline === "string" && rawStatusline.length > 0
+    && rawStatusline.length <= 4096 && !LEGACY_CONTROL_RE.test(rawStatusline)
+    ? rawStatusline
+    : undefined;
+  const keybinds: Record<string, string> = {};
+  const rawBinds = legacySafeGet(config, "keybinds");
+  if (rawBinds && typeof rawBinds === "object" && !Array.isArray(rawBinds)) {
+    let keys: string[] = [];
+    try { keys = Object.keys(rawBinds as Record<string, unknown>); } catch { keys = []; }
+    for (const key of keys.slice(0, 256)) {
+      if (Object.keys(keybinds).length >= 64) break;
+      if (!/^(ctrl\+)?[a-z0-9][a-z0-9_-]{0,15}$/.test(key)) continue;
+      if (key === "constructor" || key === "prototype" || key === "__proto__") continue;
+      const action = legacySafeGet(rawBinds, key);
+      if (typeof action === "string" && action.trim().length > 0
+        && action.length <= 512 && !LEGACY_CONTROL_RE.test(action)) {
+        keybinds[key] = action;
+      }
+    }
+  }
+  const rawScroll = legacySafeGet(prefs, "scrollSpeed");
+  return {
+    savedTheme: cleanTheme(legacySafeGet(prefs, "theme")),
+    configTheme: cleanTheme(legacySafeGet(config, "theme")),
+    statusline,
+    keybinds,
+    scrollSpeed: typeof rawScroll === "number" && Number.isFinite(rawScroll)
+      ? Math.min(20, Math.max(1, rawScroll))
+      : 3,
+    mouse: legacySafeGet(prefs, "mouse") !== false,
+    notify: legacySafeGet(prefs, "notify") !== false,
+  };
+}
+
 export async function startLegacyTui(rawOpts: TuiOptions): Promise<void> {
   const { options: opts, dropped } = snapshotLegacyTuiOptions(rawOpts);
   if (dropped.length) {
@@ -249,7 +323,7 @@ export async function startLegacyTui(rawOpts: TuiOptions): Promise<void> {
     // P10.5: no splash/clear by default; RA_SPLASH=1 opts in.
     if (splashEnabled()) {
       console.clear();
-      console.log(renderSplash(config.theme));
+      console.log(renderSplash(resolveTuiDisplay(config, {}).configTheme));
     }
     const remoteTag = remoteOk ? ` · connected to ${opts.remoteUrl}` : "";
     console.log(
@@ -351,7 +425,7 @@ export async function startLegacyTui(rawOpts: TuiOptions): Promise<void> {
     readline.emitKeypressEvents(process.stdin, rl);
     process.stdin.setRawMode(true);
     // Keybinds from config (default: ctrl+p → palette)
-    const keybinds: Record<string, string> = { "ctrl+p": "palette", ...config.keybinds };
+    const keybinds: Record<string, string> = { "ctrl+p": "palette", ...resolveTuiDisplay(config, {}).keybinds }; // W1-m loop 0946Z bounded snapshot
     process.stdin.on("keypress", (_str, key) => {
       if (!key) return;
       if (key.name === "escape" && busy) {

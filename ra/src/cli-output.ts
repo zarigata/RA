@@ -387,6 +387,7 @@ export function formatSkillsListCli(appName: string, skills: unknown, diagnostic
     for (const s of group.slice(0, CLI_LIST_ROWS_MAX)) {
       lines.push(`  ${boundCliField(s?.name, "name", "skills list")} — ${boundCliField(s?.description, "description", "skills list", CLI_PROSE_MAX)}`);
       if (s?.whenToUse) lines.push(`    when: ${boundCliField(s.whenToUse, "whenToUse", "skills list", CLI_PROSE_MAX)}`);
+      if (s?.compat) lines.push(`    compat: read from ~/${boundCliField(s.compat, "compat", "skills list")}/skills (another tool's folder, not your own ${appName} skills)`);
       if (s?.imported) {
         lines.push(skillImportedLine(s, appName, "skills list"));
         lines.push(...cliBoundedLines(cliRows(s.imported.tampered), "tamper notes", "skills list", (t) => `    ! ${boundCliField(t, "tampered", "skills list", CLI_PROSE_MAX)}`, 10));
@@ -398,7 +399,7 @@ export function formatSkillsListCli(appName: string, skills: unknown, diagnostic
   }
   if (!all.length) lines.push("no skills found (bundled ra/skills, ~/.ra/skills, or .ra/skills in this project)");
   lines.push(...cliBoundedLines(cliRows(diagnostics) as Array<any>, "diagnostics", "skills list", (d) =>
-    `  ! ${boundCliField(d?.name, "name", "skills list")} [${boundCliField(d?.source, "source", "skills list")}] refused: ${boundCliField(d?.problem, "problem", "skills list", CLI_PROSE_MAX)} (${boundCliField(d?.path, "path", "skills list")})`));
+    `  ! ${boundCliField(d?.name, "name", "skills list")} [${boundCliField(d?.source, "source", "skills list")}${d?.compat ? `, compat ~/${boundCliField(d.compat, "compat", "skills list")}/skills` : ""}] refused: ${boundCliField(d?.problem, "problem", "skills list", CLI_PROSE_MAX)} (${boundCliField(d?.path, "path", "skills list")})`));
   return lines.join("\n");
 }
 export function formatSkillShowCli(skill: any, usage: { total: number; lastAt: string } | null, proseName: string): string {
@@ -407,8 +408,9 @@ export function formatSkillShowCli(skill: any, usage: { total: number; lastAt: s
   const prov = imp
     ? `\nimported (untrusted) from ${boundCliField(imp.source, "source", "skills show")}${imp.finalUrl && imp.finalUrl !== imp.source ? `\nfinal URL after redirects: ${boundCliField(imp.finalUrl, "finalUrl", "skills show")}` : ""} on ${boundCliField(imp.importedAt, "importedAt", "skills show")}${cliRows(imp.scripts).length ? `\nscripts (inert, never run by ${proseName}): ${boundCliJoin(imp.scripts, "skills show", ", ", "scripts")}` : ""}${cliBoundedLines(cliRows(imp.tampered), "tamper notes", "skills show", (t) => `\n! ${boundCliField(t, "tampered", "skills show", CLI_PROSE_MAX)}`).join("")}`
     : "";
+  const compatLine = s.compat ? `\ncompat: read from ~/${boundCliField(s.compat, "compat", "skills show")}/skills (another tool's folder ${proseName} reads but does not own — it may have been installed by that tool, not written by you)` : "";
   const body = typeof s.body === "string" ? s.body : "";
-  return `${boundCliField(s.name, "name", "skills show")} [${boundCliField(s.source, "source", "skills show")}] — ${boundCliField(s.description, "description", "skills show", CLI_PROSE_MAX)}\npath: ${boundCliField(s.path, "path", "skills show")}${s.whenToUse ? `\nwhen: ${boundCliField(s.whenToUse, "whenToUse", "skills show", CLI_PROSE_MAX)}` : ""}${prov}\nused: ${usage ? `${cliNum(usage.total)} time${usage.total === 1 ? "" : "s"} (last ${boundCliField(usage.lastAt, "lastAt", "skills show")})` : "never yet"}\n\n${body}`;
+  return `${boundCliField(s.name, "name", "skills show")} [${boundCliField(s.source, "source", "skills show")}] — ${boundCliField(s.description, "description", "skills show", CLI_PROSE_MAX)}\npath: ${boundCliField(s.path, "path", "skills show")}${s.whenToUse ? `\nwhen: ${boundCliField(s.whenToUse, "whenToUse", "skills show", CLI_PROSE_MAX)}` : ""}${prov}${compatLine}\nused: ${usage ? `${cliNum(usage.total)} time${usage.total === 1 ? "" : "s"} (last ${boundCliField(usage.lastAt, "lastAt", "skills show")})` : "never yet"}\n\n${body}`;
 }
 
 /* W1-m residual (PROVISIONAL, 2026-12-22): skills remove plan +

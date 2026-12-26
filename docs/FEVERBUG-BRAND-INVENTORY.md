@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4567 tracked text files (plus filename matches);
-53698 total RA / Relic / Anubis / Egyptian occurrences.
+53701 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9635 |
-| internal-id | 7722 |
+| brand-label | 9637 |
+| internal-id | 7723 |
 | historical | 36305 |
 | gated | 36 |
 
@@ -54,8 +54,8 @@ single count.
 | tests | 3817 | 1818 | 0 | 11 | 5646 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1204 | 1107 | 0 | 2 | 2313 |
-| other | 92 | 650 | 0 | 0 | 742 |
+| other-source | 1206 | 1107 | 0 | 2 | 2315 |
+| other | 92 | 651 | 0 | 0 | 743 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34759 |
+| ra | 34762 |
 | anubis | 4918 |
 | legacyPath | 4504 |
 | raEnv | 4237 |
@@ -163,7 +163,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 574 |
+| `scripts/offline-tests.txt` | 575 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

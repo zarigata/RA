@@ -10655,7 +10655,9 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     catalog-import provenance still owed before any import
     path (no import path exists in tree, verified loop
     1316Z); skills loading/provenance audit DONE 2026-12-26
-    (loop 1246Z, below). See docs/META_LOG.md 2026-12-26.
+    (loop 1246Z, below); compat-dir provenance DONE
+    2026-12-26 (loop 1346Z, below). See docs/META_LOG.md
+    2026-12-26.
   - [x] **MCP IPv6 blocked-address completeness DONE
     2026-12-26 (loop 1316Z):** audit vs MCP Inspector 2.21
     incomplete-IPv6 fix. Probe pre-fix: `classifyMcpHost`
@@ -10688,6 +10690,30 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     brand+new 18/0), new suite 5/5 in-shard, no clean
     single-pass green claimed, solo re-runs owed a quiet
     tree. Logs: goal hidden_files claims/verify-1316/.
+  - [x] **Compat-dir skills provenance DONE 2026-12-26
+    (loop 1346Z):** queued residual from loop 1246Z. Probe
+    pre-fix: skills in ~/.agents/.claude/.codex/.cursor
+    discovered as source "user" with no distinction and the
+    model-facing trust frame called them "[user skill]" —
+    identical to the user's own ~/.ra skills though another
+    tool/marketplace may have installed them; a symlinked
+    SKILL.md in a compat dir pointing outside framed the
+    same. Now PROVISIONAL: entry + diagnostic carry
+    `compat: ".claude"` etc. (source/precedence/removal
+    semantics unchanged, own shadows compat, compat shadows
+    bundled), trust frame names the compat folder as
+    third-party guidance with the secret/script guard,
+    SKILL list + CLI list/show name it, imported-untrusted
+    frame stays stronger, forged compat label flattened/
+    capped, non-compat output byte-identical. Proof: +7
+    tests skills-compat-provenance (631 offline entries),
+    negative control 2 pass/5 fail pre-fix, scoped
+    neighbours 106/0 across 6 files. Logic-only, no
+    screenshots. Residual: Board/TUI plain-words still say
+    "your personal skills" for compat copies (UI surface,
+    eyeball-gated slice); matrix-refresh + Server-Cards
+    provenance items; CONFIG_FILE_MAX_BYTES
+    director-gated.
   - [x] **Skills loading/provenance audit DONE 2026-12-26
     (loop 1246Z):** audit of load/import paths vs SEP-2640
     SHA-256 manifest pattern + Qwen Code 0.32 installed-path

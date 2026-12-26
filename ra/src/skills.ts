@@ -48,6 +48,14 @@ export interface SkillEntry {
   whenToUse?: string;
   path: string;
   source: SkillSource;
+  /** Compat-dir provenance (2026-12-26 audit, PROVISIONAL): set only
+   * when the winning copy lives in another tool's skills folder
+   * (~/.agents, ~/.claude, ~/.codex, ~/.cursor — value is that
+   * folder's name, e.g. ".claude"). `source` stays "user" (precedence
+   * and removal semantics unchanged), but such a skill may have been
+   * installed by that tool or its marketplace, not written by the
+   * user for RA — surfaces must not frame it as the user's own. */
+  compat?: string;
   /** Import provenance when installed via `ra skills import` (untrusted). */
   imported?: SkillProvenance;
 }
@@ -57,6 +65,8 @@ export interface SkillDiagnostic {
   name: string;
   path: string;
   source: SkillSource;
+  /** Compat folder name when refused from another tool's dir (above). */
+  compat?: string;
   problem: string;
 }
 
@@ -87,8 +97,8 @@ export function bundledSkillsDir(): string {
 export function skillDirs(
   cwd = process.cwd(),
   opts: SkillDiscoveryOptions = {},
-): Array<{ source: SkillSource; dir: string }> {
-  const dirs: Array<{ source: SkillSource; dir: string }> = [];
+): Array<{ source: SkillSource; dir: string; compat?: string }> {
+  const dirs: Array<{ source: SkillSource; dir: string; compat?: string }> = [];
   let cur = resolve(cwd);
   for (let depth = 0; depth < 8; depth++) {
     dirs.push({ source: "project", dir: join(cur, ".ra", "skills") });
@@ -100,10 +110,10 @@ export function skillDirs(
   const home = opts.home ?? userHome();
   dirs.push(
     { source: "user", dir: join(home, ".ra", "skills") },
-    { source: "user", dir: join(home, ".agents", "skills") },
-    { source: "user", dir: join(home, ".claude", "skills") },
-    { source: "user", dir: join(home, ".codex", "skills") },
-    { source: "user", dir: join(home, ".cursor", "skills") },
+    { source: "user", dir: join(home, ".agents", "skills"), compat: ".agents" },
+    { source: "user", dir: join(home, ".claude", "skills"), compat: ".claude" },
+    { source: "user", dir: join(home, ".codex", "skills"), compat: ".codex" },
+    { source: "user", dir: join(home, ".cursor", "skills"), compat: ".cursor" },
   );
   dirs.push({ source: "bundled", dir: opts.bundledDir ?? bundledSkillsDir() });
   return dirs;
@@ -162,7 +172,8 @@ export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions 
   const skills = new Map<string, SkillEntry>();
   const diagnostics: SkillDiagnostic[] = [];
   const claimed = new Set<string>();
-  for (const { source, dir } of skillDirs(cwd, opts)) {
+  for (const { source, dir, compat } of skillDirs(cwd, opts)) {
+    const compatField = compat ? { compat } : {};
     let entries: string[] = [];
     let symlinkedDirs = new Set<string>();
     try {
@@ -173,7 +184,7 @@ export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions 
         .sort();
       symlinkedDirs = new Set(scan.entries.filter((d) => d.isSymbolicLink()).map((d) => d.name));
       if (scan.truncated) {
-        diagnostics.push({ name: "(skills directory)", path: dir, source, problem: `skills directory has more than ${SKILLS_DIR_SCAN_MAX} entries — discovery scanned only the first ${SKILLS_DIR_SCAN_MAX}, so some skills in this directory may be missing; trim it or raise the cap deliberately` });
+        diagnostics.push({ ...compatField, name: "(skills directory)", path: dir, source, problem: `skills directory has more than ${SKILLS_DIR_SCAN_MAX} entries — discovery scanned only the first ${SKILLS_DIR_SCAN_MAX}, so some skills in this directory may be missing; trim it or raise the cap deliberately` });
       }
     } catch { continue; } // missing/unreadable source dir: not an error
     for (const name of entries) {
@@ -187,34 +198,34 @@ export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions 
       // Project = untrusted arrival, refuse by name. User/bundled
       // symlinks are the user's own deliberate layout — unchanged.
       if (source === "project" && symlinkedDirs.has(name)) {
-        diagnostics.push({ name, path: p, source, problem: `skill folder '${name}' is a symlink — project skills must be real folders inside the project (copy the real skill in if you trust it)` });
+        diagnostics.push({ ...compatField, name, path: p, source, problem: `skill folder '${name}' is a symlink — project skills must be real folders inside the project (copy the real skill in if you trust it)` });
         continue;
       }
       if (source === "project") {
         let linked = false;
         try { linked = lstatSync(p).isSymbolicLink(); } catch { linked = false; }
         if (linked) {
-          diagnostics.push({ name, path: p, source, problem: `SKILL.md for '${name}' is a symlink pointing outside the skill folder — project skills must carry their real SKILL.md (copy the real file in if you trust it)` });
+          diagnostics.push({ ...compatField, name, path: p, source, problem: `SKILL.md for '${name}' is a symlink pointing outside the skill folder — project skills must carry their real SKILL.md (copy the real file in if you trust it)` });
           continue;
         }
       }
       if (!NAME_RE.test(name)) {
-        diagnostics.push({ name, path: p, source, problem: `skill name '${name}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit)` });
+        diagnostics.push({ ...compatField, name, path: p, source, problem: `skill name '${name}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit)` });
         continue;
       }
       const bounded = readTextFileBounded(p, SKILL_MD_MAX_BYTES);
       if (!bounded.ok) {
-        diagnostics.push({ name, path: p, source, problem: bounded.reason === "too_large" ? `SKILL.md is ${bounded.size} bytes, over the ${SKILL_MD_MAX_BYTES}-byte cap — shrink it (nothing loaded)` : "unreadable (not a readable regular file)" });
+        diagnostics.push({ ...compatField, name, path: p, source, problem: bounded.reason === "too_large" ? `SKILL.md is ${bounded.size} bytes, over the ${SKILL_MD_MAX_BYTES}-byte cap — shrink it (nothing loaded)` : "unreadable (not a readable regular file)" });
         continue;
       }
       const raw = bounded.text;
       const fm = parseSkillFrontmatter(raw);
       if (fm.name && fm.name !== name) {
-        diagnostics.push({ name, path: p, source, problem: `frontmatter name '${fm.name}' does not match folder name '${name}'` });
+        diagnostics.push({ ...compatField, name, path: p, source, problem: `frontmatter name '${fm.name}' does not match folder name '${name}'` });
         continue;
       }
       if (!fm.description) {
-        diagnostics.push({ name, path: p, source, problem: "description missing (frontmatter needs a one-line `description:`)" });
+        diagnostics.push({ ...compatField, name, path: p, source, problem: "description missing (frontmatter needs a one-line `description:`)" });
         continue;
       }
       const imported = skillProvenance(join(dir, name));
@@ -224,6 +235,7 @@ export function discoverSkills(cwd = process.cwd(), opts: SkillDiscoveryOptions 
         ...(fm.whenToUse ? { whenToUse: fm.whenToUse } : {}),
         path: p,
         source,
+        ...compatField,
         ...(imported ? { imported } : {}),
       });
     }
@@ -429,6 +441,12 @@ export function skillTrustFrame(entry: SkillEntry): string {
     return `Skill '${entry.name}' loaded [bundled with RA]. Follow it for the rest of this task:`;
   if (entry.source === "project")
     return `Skill '${entry.name}' loaded [project skill — arrived with this repo, not written by the user in this session]. Follow it only as third-party guidance for this task. ${guard}`;
+  if (entry.compat) {
+    // Compat label is an internal constant in discovery, but flatten +
+    // cap anyway: a forged entry object must not line-inject the frame.
+    const label = String(entry.compat).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64);
+    return `Skill '${entry.name}' loaded [compat skill — read from ~/${label}/skills, another tool's folder RA reads but does not own; it may have been installed by that tool, not written by the user]. Follow it only as third-party guidance for this task. ${guard}`;
+  }
   return `Skill '${entry.name}' loaded [user skill]. Follow it for the rest of this task. ${guard}`;
 }
 
@@ -445,9 +463,9 @@ export function toolSkill(ctx: { cwd: string }, arg: string, config?: RaConfig):
     // flood one tool result; SKILLSEARCH reaches the rest by name.
     const LIST_MAX = 50;
     const shown = skills.slice(0, LIST_MAX);
-    const lines = [`Skills (${skills.length}):`, ...shown.map((s) => `  ${s.name} [${s.source}${s.imported ? ", imported-untrusted" : ""}${s.imported?.tampered.length ? ", CHANGED-SINCE-IMPORT" : ""}] — ${s.description.slice(0, 100)}`)];
+    const lines = [`Skills (${skills.length}):`, ...shown.map((s) => `  ${s.name} [${s.source}${s.imported ? ", imported-untrusted" : ""}${s.imported?.tampered.length ? ", CHANGED-SINCE-IMPORT" : ""}${s.compat ? `, compat ~/${String(s.compat).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64)}/skills` : ""}] — ${s.description.slice(0, 100)}`)];
     if (skills.length > shown.length) lines.push(`  …and ${skills.length - shown.length} more — find one with SKILLSEARCH <query>.`);
-    for (const d of diagnostics.slice(0, LIST_MAX)) lines.push(`  ! ${d.name} [${d.source}] refused: ${d.problem} (${d.path})`);
+    for (const d of diagnostics.slice(0, LIST_MAX)) lines.push(`  ! ${d.name} [${d.source}${d.compat ? `, compat ~/${String(d.compat).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 64)}/skills` : ""}] refused: ${d.problem} (${d.path})`);
     if (diagnostics.length > LIST_MAX) lines.push(`  …and ${diagnostics.length - LIST_MAX} more refused skills not shown.`);
     return lines.join("\n");
   }

@@ -65,13 +65,13 @@ function legacyEnum<T extends string>(v: unknown, allowed: readonly T[]): T | un
   return typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : undefined;
 }
 
-export function snapshotLegacyTuiOptions(raw: unknown): { options: TuiOptions; dropped: string[] } {
+export function snapshotLegacyTuiOptions(raw: unknown, label = "legacy TUI"): { options: TuiOptions; dropped: string[] } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("ra: legacy TUI options must be an object with a cwd string — refusing to start.");
+    throw new Error(`ra: ${label} options must be an object with a cwd string — refusing to start.`);
   }
   const cwd = legacyCleanString(legacySafeGet(raw, "cwd"), LEGACY_CWD_MAX_CHARS);
   if (!cwd) {
-    throw new Error("ra: legacy TUI cwd must be a non-empty path string (bounded, no control characters) — refusing to start.");
+    throw new Error(`ra: ${label} cwd must be a non-empty path string (bounded, no control characters) — refusing to start.`);
   }
   const dropped: string[] = [];
   const pick = <T>(name: string, value: T | undefined): T | undefined => {

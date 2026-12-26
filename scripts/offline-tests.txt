@@ -614,3 +614,4 @@ ra/tests/tui-legacy-entry-bounds.test.ts
 ra/tests/workflow-types-entry-bounds.test.ts
 ra/tests/bench-external-run-entry-bounds.test.ts
 ra/tests/legion-recorded-reuse-entry-bounds.test.ts
+ra/tests/tui-app-entry-bounds.test.ts

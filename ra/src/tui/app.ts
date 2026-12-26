@@ -26,7 +26,7 @@ import { activeRunCount } from "../execution.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
 import { collectToolCallEvent, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
-import { startLegacyTui, type TuiOptions } from "./legacy.ts";
+import { startLegacyTui, snapshotLegacyTuiOptions, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, sessionPaletteEntries, themeProblemEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
@@ -73,12 +73,27 @@ const TIPS = [
   "/moa asks several agents and synthesizes one answer",
 ].map((s) => t(s, APP_NAME));
 
-export async function startTui(opts: TuiOptions): Promise<void> {
+export async function startTui(rawOpts: TuiOptions): Promise<void> {
+  // W1-m entry bounds (loop 0646Z, PROVISIONAL): snapshot through
+  // the legacy gate BEFORE any side effect (dirs/env/locale) or
+  // caller-object mutation. Pre-fix, null opts raw-threw TypeError
+  // when an active session existed, the caller's opts.cwd was
+  // rewritten in place, and the TTY fullscreen path consumed junk
+  // effort/model/sessionId/remoteUrl unbounded. Junk optional
+  // fields drop by name; hostile values are never stringified.
+  const { options: opts, dropped } = snapshotLegacyTuiOptions(rawOpts, "TUI");
+  if (dropped.length) {
+    console.error(`ra: ignoring invalid TUI option(s): ${dropped.join(", ")} — using session/config defaults instead.`);
+  }
   ensureRaDirs();
   loadEnv(ANUBIS_HOME);
   initLocale(); // first run: detect + lock ~/.ra/locale.json; later runs: reuse the lock
   const activeSession = getActiveSession();
-  if (activeSession && !opts.remoteUrl) opts.cwd = activeSession.cwd;
+  if (activeSession && !opts.remoteUrl) {
+    // Adopt only a bounded active-session cwd; a junk store entry
+    // must not relocate the launch (snapshot re-validates).
+    try { opts.cwd = snapshotLegacyTuiOptions({ cwd: activeSession.cwd }, "TUI").options.cwd; } catch { /* keep launch cwd */ }
+  }
   if (!process.stdin.isTTY || process.env.RA_LEGACY_TUI === "1") return startLegacyTui(opts);
   await startFullscreen(opts);
 }

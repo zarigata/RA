@@ -10707,7 +10707,13 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     narrow}.png (temp HOME ~/.claude alpha-helper, overflow 0/0,
     desktop card label in-frame PASS provisional; narrow DOM
     compat text present, framing scrolled past alpha card —
-    residual). Full verify numbers in follow-up proof commit.
+    residual). Full explicit-list sharded at 721f2c5 (temp
+    HOME, 6 parallel shards, 573 ra entries): ra 6,697 pass/10
+    fail — 8 timeout-class contention (>5 s) + 2 pack-inventory
+    temp-HOME, none in touched surface (new tests pass
+    in-shard), no clean single-pass green claimed, solo
+    re-runs owed a quiet tree; anubis 581 pass/2 skip/0 fail
+    (58 entries). Logs goal hidden_files claims/verify-1446/.
     Residual: Server-Cards provenance gate (no import path);
     CONFIG_FILE_MAX_BYTES director-gated; director eyeball.
   - [x] **MCP IPv6 blocked-address completeness DONE

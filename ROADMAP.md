@@ -10291,6 +10291,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     CONFIG_FILE_MAX_BYTES director-
     gated; pack-inventory live-tree
     fails owed a quiet-tree run.
+  - [x] **W1-m delegate beyond anthropic: anubis hello-py.ts entry bounds
+    DONE 2026-12-26 (loop 0316Z):** last anubis/src file without W1-m
+    markers. Probe pre-fix: ensureHelloPyBody coerced junk via RegExp.test
+    (evil toString threw, Symbol threw, {toString:()=>"print(1)"} returned
+    the object itself), comment/string "print" and top-level "return"
+    counted runnable, argful hello got a crashing hello() appended, async
+    hello a never-awaited one, "__main__" inside a string suppressed the
+    guard, NUL bytes passed through, multi-MB bodies scanned/copied
+    unbounded. Now PROVISIONAL: non-string -> stub with no coercion,
+    >1Mi chars returned untouched (never scanned/rewritten/stubbed over),
+    NUL -> stub, runnable = real print call (not full-line comment/quoted)
+    or indented return, guard appended only when hello is sync and
+    callable with no args (defaults/variadic ok), real if-__main__ guard
+    either operand order suppresses append; sane output byte-identical.
+    Proof: +12 tests hello-py-entry-bounds (610 offline entries), negative
+    control pre-fix probe + 0 pass/1 fail, scoped neighbours 36/0 +
+    offline-list-drift 3/0, full sharded at 23c4e99 anubis 581/2skip/0
+    (58 files), ra 6,542 pass/6 fail of 6,548 (timeout/fake-provider
+    flakes + brand-inventory drift, regen 5eaebfe), every failing file
+    green solo (board-p55 10/0, tool-output 20/0, tool-set-preset 13/0,
+    sessions-v2 9/0, cli-session-mcp 4/0, brand-inventory 13/0) --
+    effective 6,548/0, no clean single-pass green claimed. Logs: goal
+    hidden_files verify-0316/. Logic-only, no screenshots. Residual:
+    W1-m delegate queue beyond hello-py (anubis/src complete; ra/src
+    entry delegates next -- completions/long-horizon/paths/
+    promptup-project/resume/system-instruction + subdir files without
+    W1-m markers); CONFIG_FILE_MAX_BYTES director-gated; pack-inventory
+    live-tree fails owed a quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

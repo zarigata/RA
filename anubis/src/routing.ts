@@ -14,7 +14,27 @@ import { buildReport, loadUsage } from "./cost.ts";
 import type { RaConfig } from "./config.ts";
 
 export type RoutingMode = "local-first" | "quality-first" | "balanced" | "economy";
-export const ROUTING_MODES: RoutingMode[] = ["local-first", "quality-first", "balanced", "economy"];
+export const ROUTING_MODES: RoutingMode[] = Object.freeze([
+  "local-first", "quality-first", "balanced", "economy",
+]) as RoutingMode[];
+
+/** W1-m entry bounds (PROVISIONAL, 2026-12-26): model ids, provider
+ * blocks, config and env reach here from parsed config / caller
+ * records, and hostile shapes raw-threw — Symbol model, throwing
+ * config/env/provider getters, non-string baseURL/RA_ROUTING — while
+ * junk small_model values (42) were returned as the model and a
+ * string budget cap was silently coerced. Deny/default: unreadable
+ * input reads as absent (local-first, no cap, not cloud), only
+ * non-empty string model names count, numbers are never coerced,
+ * scans capped. Sane input behaviour byte-identical. */
+export const ROUTING_MODEL_SCAN_MAX_CHARS = 512;
+export const ROUTING_BASE_URL_SCAN_MAX_CHARS = 8_192;
+const safeGet = (obj: unknown, key: string): unknown => {
+  try { return obj && typeof obj === "object" ? (obj as Record<string, unknown>)[key] : undefined; }
+  catch { return undefined; }
+};
+const nonEmptyString = (v: unknown): string | undefined =>
+  typeof v === "string" && v ? v : undefined;
 
 /** Pure: is this model id cloud-KIND for routing decisions (escalation,
  * budget downshift)? True for the ollama-cloud/cloud lane prefixes AND for
@@ -26,18 +46,35 @@ export function isCloudModelId(
   model: string,
   providers?: Record<string, { options?: { baseURL?: string } }>,
 ): boolean {
-  if (/^(ollama-cloud|cloud)\//i.test(model)) return true;
-  if (!providers) return false;
-  const slash = model.indexOf("/");
+  if (typeof model !== "string" || !model) return false;
+  const scan = model.length > ROUTING_MODEL_SCAN_MAX_CHARS
+    ? model.slice(0, ROUTING_MODEL_SCAN_MAX_CHARS) : model;
+  if (/^(ollama-cloud|cloud)\//i.test(scan)) return true;
+  if (!providers || typeof providers !== "object") return false;
+  const slash = scan.indexOf("/");
   if (slash <= 0) return false;
-  const def = providers[model.slice(0, slash)];
-  if (!def?.options?.baseURL) return false;
-  return !/localhost|127\.0\.0\.1|192\.168\./.test(def.options.baseURL.replace(/\{env:[A-Z0-9_]+\}/g, ""));
+  // Own keys only: "__proto__"/"constructor" segments must not read
+  // inherited shapes as a provider block.
+  let own = false;
+  try { own = Object.prototype.hasOwnProperty.call(providers, scan.slice(0, slash)); } catch { return false; }
+  if (!own) return false;
+  const def = safeGet(providers, scan.slice(0, slash));
+  const baseURL = safeGet(safeGet(def, "options"), "baseURL");
+  if (typeof baseURL !== "string" || !baseURL) return false;
+  const urlScan = baseURL.length > ROUTING_BASE_URL_SCAN_MAX_CHARS
+    ? baseURL.slice(0, ROUTING_BASE_URL_SCAN_MAX_CHARS) : baseURL;
+  return !/localhost|127\.0\.0\.1|192\.168\./.test(urlScan.replace(/\{env:[A-Z0-9_]+\}/g, ""));
 }
 
 export function resolveRoutingMode(config: Pick<RaConfig, "routing">, env: Record<string, string | undefined> = process.env): RoutingMode {
-  const raw = (env.RA_ROUTING ?? config.routing?.mode ?? "local-first").toLowerCase();
-  return (ROUTING_MODES as string[]).includes(raw) ? (raw as RoutingMode) : "local-first";
+  const fromEnv = safeGet(env, "RA_ROUTING");
+  const fromConfig = safeGet(safeGet(config, "routing"), "mode");
+  // A string env value wins even when empty/bogus (prior behaviour);
+  // a non-string/unreadable one reads as absent and config decides.
+  const raw = typeof fromEnv === "string" ? fromEnv
+    : typeof fromConfig === "string" ? fromConfig : "local-first";
+  const mode = raw.length > 32 ? "" : raw.toLowerCase();
+  return (ROUTING_MODES as string[]).includes(mode) ? (mode as RoutingMode) : "local-first";
 }
 
 /**
@@ -50,15 +87,16 @@ export function applyRoutingMode(
   tier: string,
   config: Pick<RaConfig, "routing" | "model" | "small_model">,
 ): string {
+  const fallback = typeof configured === "string" ? configured : "";
   const mode = resolveRoutingMode(config);
   if (mode === "quality-first") {
-    if (tier === "meta") return config.small_model ?? configured;
-    return config.model ?? configured;
+    if (tier === "meta") return nonEmptyString(safeGet(config, "small_model")) ?? fallback;
+    return nonEmptyString(safeGet(config, "model")) ?? fallback;
   }
   if (mode === "economy") {
-    return config.small_model ?? configured;
+    return nonEmptyString(safeGet(config, "small_model")) ?? fallback;
   }
-  return configured; // local-first and balanced trust the tier decision
+  return fallback; // local-first and balanced trust the tier decision
 }
 
 // ---- budget guard ----
@@ -66,7 +104,8 @@ export function applyRoutingMode(
 /** Session spend in USD across all models (from ~/.ra/usage.json). */
 export function sessionSpentUsd(): number {
   try {
-    return Number(buildReport(loadUsage()).reduce((s, r) => s + r.cost, 0).toFixed(4));
+    const spent = Number(buildReport(loadUsage()).reduce((s, r) => s + r.cost, 0).toFixed(4));
+    return Number.isFinite(spent) && spent > 0 ? spent : 0;
   } catch {
     return 0;
   }
@@ -74,9 +113,10 @@ export function sessionSpentUsd(): number {
 
 /** Pure: is this spend over the configured cap (0/undefined = no cap)? */
 export function isOverBudget(spentUsd: number, config: Pick<RaConfig, "budget">): boolean {
-  const cap = config.budget?.session_usd;
-  if (!cap || cap <= 0) return false;
-  return spentUsd >= cap;
+  const cap = safeGet(safeGet(config, "budget"), "session_usd");
+  if (typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0) return false;
+  if (spentUsd === Number.POSITIVE_INFINITY) return true; // safe direction: downshift
+  return typeof spentUsd === "number" && Number.isFinite(spentUsd) && spentUsd >= cap;
 }
 
 /** True once the session crosses budget.session_usd (0/undefined = no cap). */
@@ -91,8 +131,10 @@ export function downshiftForBudget(
   spentUsd = sessionSpentUsd(),
   providers?: Record<string, { options?: { baseURL?: string } }>,
 ): string | null {
-  if (!isOverBudget(spentUsd, config) || !isCloudModelId(model, providers ?? (config.provider as Record<string, { options?: { baseURL?: string } }> | undefined))) return null;
-  return config.small_model ?? null;
+  const providerBlock = providers ?? safeGet(config, "provider");
+  if (!isOverBudget(spentUsd, config)
+    || !isCloudModelId(model, providerBlock as Record<string, { options?: { baseURL?: string } }> | undefined)) return null;
+  return nonEmptyString(safeGet(config, "small_model")) ?? null;
 }
 
 /**
@@ -106,14 +148,16 @@ export function escalationChain(
   spentUsd = sessionSpentUsd(),
 ): string[] {
   const mode = resolveRoutingMode(config);
-  const providers = config.provider as Record<string, { options?: { baseURL?: string } }> | undefined;
+  const providers = safeGet(config, "provider") as Record<string, { options?: { baseURL?: string } }> | undefined;
   const out: string[] = [];
   if (isCloudModelId(primary, providers)) {
-    if (downshiftForBudget(primary, config, spentUsd, providers)) out.push(downshiftForBudget(primary, config, spentUsd, providers)!);
+    const down = downshiftForBudget(primary, config, spentUsd, providers);
+    if (down) out.push(down);
     return out;
   }
-  if (mode === "balanced" && config.model && isCloudModelId(config.model, providers)) {
-    out.push(config.model);
+  const big = nonEmptyString(safeGet(config, "model"));
+  if (mode === "balanced" && big && isCloudModelId(big, providers)) {
+    out.push(big);
   }
   return out;
 }

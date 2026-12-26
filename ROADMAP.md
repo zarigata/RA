@@ -10539,6 +10539,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     context/apply-profiles-cli hostile re-read audit);
     CONFIG_FILE_MAX_BYTES director-gated; contention fails
     owed quiet-tree solo re-runs.
+  - [x] **W1-m delegate beyond legion/usage:
+    ra/src/legion/context.ts hostile re-read bounds DONE
+    2026-12-26 (loop 1046Z):** probe pre-fix Proxy file lists
+    (throwing length/slice/element traps), a throwing index
+    getter and a revoked proxy all threw raw (secret-bearing
+    messages) out of buildContextPacket; a newline in a path
+    spoofed the `--- path ---` packet markers with a fake
+    trusted section. Now PROVISIONAL: guarded one-read
+    snapshot (length read once, capped before iterating;
+    unreadable list -> no files, unreadable element -> that
+    entry only), control-char paths invalid; sane packets
+    byte-identical. Proof: +7 tests
+    legion-context-hostile-reread-bounds (625 offline
+    entries), negative control 3 pass/4 fail pre-fix, scoped
+    neighbours 47/0, full explicit-list sharded at ce2df5a
+    anubis 581 pass/2 skip/0 fail (58 entries), ra 6,636
+    pass/24 fail (567 entries, 6 shards) -- contention-class
+    timeouts + brand-inventory drift + own mkdtemp-cleanup
+    pin (both fixed, solo 25/0 with new suite), none in
+    touched surface, no clean single-pass green claimed,
+    solo re-runs owed a quiet tree. Logs: goal hidden_files
+    claims/verify-1046/. Logic-only, no screenshots.
+    Residual: W1-m delegate queue beyond legion/context
+    (remaining legion/* runtime: budgets/cache/claims/
+    apply-profiles-cli hostile re-read audit);
+    CONFIG_FILE_MAX_BYTES director-gated; contention fails
+    owed quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

@@ -10656,6 +10656,22 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     2026-12-26 (loop 1346Z, below); Board/TUI compat
     plain-words DONE 2026-12-26 (loop 1446Z, below). See docs/META_LOG.md
     2026-12-26.
+  - [x] **LLM-jp dated local profile DONE 2026-12-26 (loop
+    1516Z):** meta-queue candidate from META_LOG 2026-12-26
+    (only home-runnable Dec 26 drop). Probe pre-fix:
+    `llm-jp-4.2-8b-thinking` inferred generic local-small, no
+    family hint. Now PROVISIONAL dated profile (133 total):
+    NII ~8.6B dense, Apache 2.0, FP8+GGUF+EAGLE-3 [vendor via
+    secondary, not run], local-small, reasoning medium,
+    scout-leaning roles, context unverified (tier defaults,
+    labelled), no independent coding score; family hint
+    `llm-jp` (sibling infers family, never generic); dated
+    alias only. Smoke-passed only. Proof: +1 test
+    harness-matrix (41/0 file), negative control 0/1 pre-fix,
+    count pins 132->133 (matrix/iterate/legion),
+    HARNESS_MATRIX coverage entry. Logic-only, no
+    screenshots. Residual: Server-Cards provenance gate (no
+    import path); CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **Matrix-refresh audit DONE 2026-12-26 (loop
     1416Z):** probe pre-fix: `hy4.1-flash` resolved to `hy4`
     via its "hy4" substring alias (wrong checkpoint claim),

@@ -1258,6 +1258,17 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
     notes: "Matrix-refresh 2026-12-26 (daily meta-watch): Tencent Hy4.1 Flash open weights, 220B total / ~12B active, 1M ctx, INT4 available, Tencent Hy License [secondary, not run]. Datacentre-class: never a local lane. Existing hy4/hy4-flash evidence does NOT transfer to this checkpoint — dated alias only, bare 'hy4'/'hy4.1' claim no Flash checkpoint and this profile never claims hy4-flash. Smoke-passed only — not tuned until live evals land.",
   }),
+  // LLM-jp-4.2-8b-thinking (NII, Dec 25): ~8.6B dense, Apache
+  // 2.0, FP8 + GGUF + EAGLE-3 draft [vendor via secondary].
+  // Genuinely local-runnable class — the only home-runnable
+  // candidate in the Dec 26 meta sweep; no independent coding
+  // score yet. Dated alias only: bare 'llm-jp'/'llm-jp-4.2'
+  // claim no checkpoint. Smoke-passed only — not tuned.
+  profile("llm-jp-4.2-8b-thinking", "LLM-jp 4.2 8B Thinking (local)", "llm-jp", "local-small", ["llm-jp-4.2-8b-thinking"], {
+    reasoning: "medium",
+    roles: { planner: 2, builder: 3, critic: 2, scout: 4 },
+    notes: "Matrix-refresh 2026-12-26 (daily meta-watch): NII LLM-jp-4.2-8b-thinking, Dec 25, ~8.6B dense, Apache 2.0, FP8 + GGUF + EAGLE-3 draft published, RL experts for math/code/SWE merged [vendor via secondary, not run]. Local-runnable class (GGUF) unlike the Dec 26 datacentre drops; context window not verified Dec 26 — local-small tier defaults apply PROVISIONAL until a primary spec read. No independent coding score found — vendor numbers are never bare-model proof; scout/volume lane only, verify everything. Dated alias only: bare 'llm-jp'/'llm-jp-4.2-8b' claim no thinking checkpoint. Smoke-passed only — not tuned until live evals land.",
+  }),
 ];
 
 
@@ -1330,6 +1341,7 @@ const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
   { family: "bonsai", needles: ["bonsai"] },
   { family: "cognition", needles: ["devin"] },
   { family: "microsoft", needles: ["mai-code"] },
+  { family: "llm-jp", needles: ["llm-jp"] },
 ];
 
 function inferTier(bare: string): HarnessTier {

@@ -29,9 +29,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 132 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(132);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(132);
+  test("top-100 + P6.4 coverage fill: exactly 133 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(133);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(133);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -270,6 +270,32 @@ describe("harness resolution", () => {
     expect(hy.notes).toContain("does NOT transfer");
     expect(hy.notes).toContain("never a local lane");
     expect(hy.notes).toContain("Smoke-passed only");
+  });
+
+  test("matrix-refresh 2026-12-26: llm-jp-4.2-8b-thinking dated local profile", () => {
+    const jp = resolveHarness("llm-jp-4.2-8b-thinking");
+    expect(jp.id).toBe("llm-jp-4.2-8b-thinking");
+    expect(jp.family).toBe("llm-jp");
+    expect(jp.tier).toBe("local-small");
+    expect(jp.evalStatus).toBe("smoke-passed"); // smoke only, never "tuned"
+    expect(resolveHarness("llm-jp/llm-jp-4.2-8b-thinking").id).toBe("llm-jp-4.2-8b-thinking");
+    expect(resolveHarnessDetailed("llm-jp-4.2-8b-thinking").source).toBe("exact");
+    expect(unknownModelWarning("llm-jp-4.2-8b-thinking")).toBeNull();
+    // Bare/lookalike names claim no checkpoint (negative control
+    // pre-fix: dated id inferred generic, no family hint).
+    for (const bare of ["llm-jp", "llm-jp-4.2", "llm-jp-4.2-8b", "llm-jp-4.1-8b-thinking"]) {
+      expect(resolveHarnessDetailed(bare).profile.id).not.toBe("llm-jp-4.2-8b-thinking");
+    }
+    // Family hint: an unprofiled llm-jp sibling infers the family,
+    // never generic, and stays local-small by size.
+    const sib = resolveHarnessDetailed("llm-jp-4.2-8b-instruct");
+    expect(sib.source).toBe("inferred");
+    expect(sib.profile.family).toBe("llm-jp");
+    expect(sib.profile.tier).toBe("local-small");
+    expect(jp.notes).toContain("Apache 2.0");
+    expect(jp.notes).toContain("[vendor via secondary, not run]");
+    expect(jp.notes).toContain("No independent coding score");
+    expect(jp.notes).toContain("Smoke-passed only");
   });
 
   test("matrix-refresh 2026-12-07: mai-code/jev-router/nemotron-cascade + minimax-m4 evidence", () => {
@@ -526,9 +552,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 132 profiles pass the offline gate", () => {
+  test("all 133 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(132);
+    expect(report.totals.profiles).toBe(133);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -545,12 +571,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 132 profiles; --json is parseable", () => {
+  test("list prints 133 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("132 profiles");
+    expect(text.stdout).toContain("133 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(132);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(133);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

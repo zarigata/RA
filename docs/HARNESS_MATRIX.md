@@ -7,6 +7,16 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-26, loop 1516Z)
+
+133 profiles. +`llm-jp-4.2-8b-thinking` (NII Dec 25, ~8.6B
+dense, Apache 2.0, FP8 + GGUF + EAGLE-3 draft [vendor via
+secondary, not run]; local-small, genuinely home-runnable
+unlike the Dec 26 datacentre drops; no independent coding
+score yet; dated alias only, bare `llm-jp` claims no
+checkpoint — pre-fix probe inferred generic). Smoke-passed
+only — not tuned.
+
 ## Coverage (2026-12-26, daily meta-watch)
 
 132 profiles. +`ling-3.3-flash` (Ant inclusionAI Dec 25, MIT

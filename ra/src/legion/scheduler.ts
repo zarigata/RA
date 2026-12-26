@@ -7,9 +7,21 @@
 
 export type Lane = "llm" | "tool";
 
+/** Hard caps: junk options can never unbound a lane or its queue. */
+export const SCHEDULER_MAX_CONCURRENCY = 128;
+export const SCHEDULER_MAX_QUEUE = 100_000;
+
 export class QueueFullError extends Error {
   constructor(lane: Lane, cap: number) {
-    super(`legion ${lane} lane queue full (cap ${cap})`);
+    // Entry bounds (W1-m 2026-12-26): never stringify a hostile
+    // lane/cap into the message (throwing toString raw-threw,
+    // huge values echoed unbounded). Sane shape byte-identical.
+    const safeLane = lane === "llm" || lane === "tool" ? lane : "unknown";
+    const safeCap =
+      typeof cap === "number" && Number.isFinite(cap)
+        ? Math.min(Math.max(Math.floor(cap), 0), SCHEDULER_MAX_QUEUE)
+        : 0;
+    super(`legion ${safeLane} lane queue full (cap ${safeCap})`);
     this.name = "QueueFullError";
   }
 }
@@ -28,10 +40,6 @@ export interface SchedulerOptions {
   maxQueue?: number;
 }
 
-/** Hard caps: junk options can never unbound a lane or its queue. */
-export const SCHEDULER_MAX_CONCURRENCY = 128;
-export const SCHEDULER_MAX_QUEUE = 100_000;
-
 function boundedConcurrency(value: unknown, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 1) return fallback;
   return Math.min(Math.floor(value), SCHEDULER_MAX_CONCURRENCY);
@@ -44,6 +52,16 @@ function boundedQueue(value: unknown): number {
 
 function boundedPriority(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** Read one option field; a throwing getter/Proxy trap reads absent
+ * for that field only, never raw-throws out of the constructor. */
+function readOption(opts: object, key: keyof SchedulerOptions): unknown {
+  try {
+    return (opts as SchedulerOptions)[key];
+  } catch {
+    return undefined;
+  }
 }
 
 export class Scheduler {
@@ -62,15 +80,21 @@ export class Scheduler {
     // concurrency must never hang the lane (negative) or unbound
     // it (Infinity), and a NaN queue cap must never disable
     // backpressure.
-    const o = (opts && typeof opts === "object" ? opts : {}) as SchedulerOptions;
-    this.lanes.llm.concurrency = boundedConcurrency(o.llmConcurrency, 4);
-    this.lanes.tool.concurrency = boundedConcurrency(o.toolConcurrency, 16);
-    this.maxQueue = boundedQueue(o.maxQueue);
+    // Snapshot each field exactly once (W1-m 2026-12-26): a
+    // throwing getter/Proxy previously raw-threw here; now that
+    // field alone falls back, sane neighbours survive, and later
+    // caller mutation cannot rewire the lanes.
+    const o = opts && typeof opts === "object" ? opts : {};
+    this.lanes.llm.concurrency = boundedConcurrency(readOption(o, "llmConcurrency"), 4);
+    this.lanes.tool.concurrency = boundedConcurrency(readOption(o, "toolConcurrency"), 16);
+    this.maxQueue = boundedQueue(readOption(o, "maxQueue"));
   }
 
   submit<T>(lane: Lane, priority: number, run: () => Promise<T>): Promise<T> {
     if (lane !== "llm" && lane !== "tool") {
-      return Promise.reject(new TypeError(`legion scheduler: unknown lane ${String(lane)}`));
+      // Never echo the lane: hostile toString raw-threw and a
+      // huge string was reflected unbounded (W1-m 2026-12-26).
+      return Promise.reject(new TypeError("legion scheduler: unknown lane"));
     }
     if (typeof run !== "function") {
       return Promise.reject(new TypeError("legion scheduler: run must be a function"));

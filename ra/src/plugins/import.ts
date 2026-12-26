@@ -238,9 +238,29 @@ function readConfigForMerge(configPath: string): { cfg: Record<string, unknown> 
   return { cfg: r.value as Record<string, unknown> };
 }
 
+/* Save-cap guard (2026-12-26): saveManifest wrote the whole list
+ * unbounded while loadManifest refuses over IMPORT_MANIFEST_MAX_BYTES
+ * — proven live: a compact 4,135,824-byte manifest (181 hook-heavy
+ * records) loaded fine, then even removeImported (a shrink)
+ * re-serialised pretty to 6,503,565 bytes and every later load /
+ * import / remove / verify refused the oversize file forever.
+ * Records carry digest pins + hooksEnabled (security state), so
+ * never shed silently: pretty when it fits (byte-identical normal
+ * path), compact when only that fits, else refuse by name with the
+ * manifest untouched. UTF-8 bytes, not chars. */
 function saveManifest(m: Manifest, home: string): void {
+  const pretty = JSON.stringify(m, null, 2);
+  let body = pretty;
+  if (Buffer.byteLength(pretty, "utf-8") > IMPORT_MANIFEST_MAX_BYTES) {
+    const compact = JSON.stringify(m);
+    const bytes = Buffer.byteLength(compact, "utf-8");
+    if (bytes > IMPORT_MANIFEST_MAX_BYTES) {
+      throw new Error(`imports manifest ${manifestPath(home)} would serialise to ${bytes} bytes, over the ${IMPORT_MANIFEST_MAX_BYTES}-byte read cap — refusing to write an unloadable manifest, left untouched (fix: remove stale imports first, then retry)`);
+    }
+    body = compact;
+  }
   mkdirSync(join(home, ".ra"), { recursive: true });
-  writeFileSync(manifestPath(home), JSON.stringify(m, null, 2));
+  writeFileSync(manifestPath(home), body);
 }
 
 export interface ImportResult {
@@ -564,12 +584,14 @@ export function removeImported(idOrName: string, home = homedir()): boolean {
   const matches = manifest.imports.filter((r) => r.id === idOrName || r.name === idOrName);
   if (!matches.length) return false;
   manifest.imports = manifest.imports.filter((r) => !matches.includes(r));
+  // Save first: a save-cap refusal must delete nothing (records and
+  // files stay consistent); file removal after is force/best-effort.
+  saveManifest(manifest, home);
   for (const rec of matches) {
     if (!rec.targetPath) continue;
     if (rec.kind === "skill") rmSync(rec.targetPath, { recursive: true, force: true });
     else if (existsSync(rec.targetPath)) rmSync(rec.targetPath);
   }
-  saveManifest(manifest, home);
   return true;
 }
 

@@ -1,0 +1,16 @@
+Imports manifest save-cap proof (2026-12-26 loop 2046Z, logic-only)
+Pre-fix (d1ed4bb): compact imports.json at 4,135,824 bytes (181
+hook-heavy records, cap IMPORT_MANIFEST_MAX_BYTES 4,194,304) loaded
+fine; removeImported("p0") — a shrink — re-serialised pretty to
+6,503,565 bytes. Reload threw too_large and removeImported then
+threw the same: import/remove/verify bricked short of hand-pruning.
+Growth path identical (unbounded append, fat hookDefs/settings).
+Post-fix: saveManifest funnel writes pretty when it fits
+(byte-identical normal path), compact when only that fits (all
+records kept — digest pins/hooksEnabled never shed silently), else
+refuses by name with manifest untouched; removeImported saves
+before deleting files so a refusal deletes nothing. UTF-8 bytes.
+Tests: imports-manifest-save-cap 4/0 registered offline (negative
+control pre-fix 1 pass/3 fail), neighbours 47/0 across 5 files.
+Residual sibling noted: bench/status saveEvalStatusStore unbounded
+vs 1 MiB loader cap (earned tuned labels) — next slice candidate.

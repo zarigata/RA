@@ -1119,6 +1119,31 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   all solo-green 55/0 across 5 files with brand/help drift ->
   effective 6,748/0 across 580 files; anubis full 595 pass/
   5 skip/0 fail (61 files). No clean single-pass green claimed.
+- [x] Imports manifest save/load cap symmetry (2026-12-26 loop
+  2046Z): saveManifest wrote the whole list unbounded while
+  loadManifest refuses over IMPORT_MANIFEST_MAX_BYTES (4 MiB) —
+  proven live on d1ed4bb: compact 4,135,824-byte manifest (181
+  hook-heavy records) loaded, then even removeImported (a shrink)
+  re-serialised pretty to 6,503,565 bytes and import/remove/verify
+  refused the oversize file forever; growth path identical
+  (unbounded append, fat hookDefs/settings). Fix at the single
+  saveManifest funnel: pretty when it fits (byte-identical normal
+  path), compact when only that fits (records carry digest pins +
+  hooksEnabled — never shed silently), else refuse by name,
+  manifest untouched, UTF-8 bytes; removeImported saves before
+  deleting files so a refusal deletes nothing. Proof:
+  imports-manifest-save-cap 4/0 registered offline (negative
+  control pre-fix 1 pass/3 fail; shrink-stays-loadable, crossing
+  import refuses byte-identical, multibyte bytes-not-chars,
+  byte-identical normal), neighbours 47/0 across 5 files, brand
+  inventory regen, `docs/assets/imports-manifest-save-cap-2026-12-26.txt`.
+  Logic-only, no screenshots. Full sharded verify (4 shards, temp HOME,
+  claims/verify-2046.log): ra offline 7,336 pass/2 fail/2 skip
+  across 643 files — both fails in shard 1, names unbanked
+  (tail-truncated log), NOT claimed green, solo re-check owed;
+  anubis full 595 pass/5 skip/0 fail (61 files). Residual sibling:
+  bench/status saveEvalStatusStore unbounded vs 1 MiB loader cap
+  (earned tuned labels) — next slice candidate.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

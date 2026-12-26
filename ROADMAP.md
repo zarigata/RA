@@ -951,6 +951,22 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   read-only. Proof: silent-substitution-audit 8/0 (neg. control
   pre-fix 5/3), neighbours 52/0, brand regen 13/0,
   `docs/assets/silent-substitution-audit-2026-12-26.txt`.
+- [x] Session save/load cap symmetry (2026-12-26 loop 1646Z):
+  load refused files over SESSION_FILE_MAX_BYTES (32 MiB) but
+  save wrote them whole — proven live on e4bc773: one oversize
+  message saved 33,555,698 B, loader rejected its own file,
+  session lost to .corrupt/fresh. Fix in saveSession: shed redo
+  stack, then oldest messages, then truncate lone oversize
+  message with named marker, hostile id/cwd/inProgress capped
+  last; warn by name what was shed (PROVISIONAL order, newest
+  kept). Normal sessions byte-identical. Proof:
+  session-save-cap 5/0 registered offline (negative control
+  pre-fix 1/4), neighbours green (sessions-v2 list timeout =
+  real-HOME 16,658-file store env, temp-HOME 9/0 128 ms), brand
+  regen, `docs/assets/session-save-cap-2026-12-26.txt`.
+  Logic-only, no screenshots. Residual: full sharded verify
+  still owed (never sum across heads); CONFIG_FILE_MAX_BYTES
+  director-gated.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

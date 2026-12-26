@@ -1,0 +1,16 @@
+Session save/load cap symmetry — 2026-12-26 loop 1646Z
+Pre-fix probe (temp HOME, HEAD e4bc773): one message of
+SESSION_FILE_MAX_BYTES+1024 -> saveSession wrote 33,555,698 B
+(cap 33,554,432); loadSession refused own file as too large,
+backed it up as .corrupt, reloaded 0 messages. Whole session lost.
+Fix: saveSession sheds redo stack, then oldest messages, then
+truncates a lone oversize message with a named marker, caps
+hostile id/cwd/inProgress as last resort; warns by name with what
+was shed. Normal sessions byte-identical.
+Tests: ra/tests/session-save-cap.test.ts 5/0 (lone oversize,
+many-large oldest-shed/newest-kept, redo-first, normal unchanged,
+escape-heavy JSON expansion). Negative control pre-fix src:
+1 pass / 4 fail. Neighbours: session+index+timestamp+brand
+regen green; sessions-v2 list test times out on real HOME store
+(16,658 session files, pre-existing env) and passes 9/0 in
+128 ms under temp HOME. Logic-only, no UI surface, no screenshots.

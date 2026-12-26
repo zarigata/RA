@@ -312,8 +312,52 @@ export function saveSession(session: Session): void {
   const plain = normalizeSession(session, coreStr(safeGet(session, "cwd")))
     ?? { id: coreStr(safeGet(session, "id")), cwd: coreStr(safeGet(session, "cwd")), messages: [], simpleMode: false, created: now };
   plain.updated = now;
+  // Save/load cap symmetry (2026-12-26): load refuses files over
+  // SESSION_FILE_MAX_BYTES, but save wrote them whole — one huge
+  // message (or 200 large tool outputs) persisted a file its own
+  // loader then rejected as too large, losing the whole session to
+  // .bak/fresh on next load (proven live). Never write an
+  // unloadable file: shed redo stack first, then oldest messages,
+  // then truncate a lone oversize message with a named marker
+  // (PROVISIONAL order; newest context is what resume needs).
+  // Normal sessions serialise byte-identically.
+  let body = JSON.stringify(plain, null, 2);
+  if (Buffer.byteLength(body, "utf8") > SESSION_FILE_MAX_BYTES) {
+    const shed: string[] = [];
+    if (plain.redoStack?.length) { shed.push(`${plain.redoStack.length} redo entr${plain.redoStack.length === 1 ? "y" : "ies"}`); delete plain.redoStack; body = JSON.stringify(plain, null, 2); }
+    let dropped = 0;
+    while (Buffer.byteLength(body, "utf8") > SESSION_FILE_MAX_BYTES && plain.messages.length > 1) {
+      const n = Math.max(1, Math.floor(plain.messages.length / 2));
+      plain.messages.splice(0, n); dropped += n;
+      body = JSON.stringify(plain, null, 2);
+    }
+    if (dropped) shed.push(`${dropped} oldest message${dropped === 1 ? "" : "s"}`);
+    if (Buffer.byteLength(body, "utf8") > SESSION_FILE_MAX_BYTES && plain.messages.length === 1) {
+      const marker = "\n[truncated by FeverBug: message exceeded the session-file size cap]";
+      const m = plain.messages[0];
+      // JSON escaping can expand content; shrink until it fits.
+      let keep = Math.max(0, SESSION_FILE_MAX_BYTES - marker.length - 4096);
+      for (;;) {
+        m.content = m.content.slice(0, keep) + marker;
+        body = JSON.stringify(plain, null, 2);
+        if (Buffer.byteLength(body, "utf8") <= SESSION_FILE_MAX_BYTES || keep === 0) break;
+        keep = Math.floor(keep / 2);
+      }
+      shed.push("oversize message truncated");
+    }
+    if (Buffer.byteLength(body, "utf8") > SESSION_FILE_MAX_BYTES) {
+      // Hostile id/cwd/inProgress strings: cap them rather than
+      // write a file load would refuse.
+      plain.id = plain.id.slice(0, 512); plain.cwd = plain.cwd.slice(0, 4096);
+      if (plain.inProgress) plain.inProgress.task = plain.inProgress.task.slice(0, 4096);
+      delete plain.checkpoints; plain.messages = [];
+      body = JSON.stringify(plain, null, 2);
+      shed.push("hostile oversize fields capped");
+    }
+    console.warn(`${BRAND.proseName} session: saved session exceeded the ${SESSION_FILE_MAX_BYTES}-byte session-file cap — shed ${shed.join(", ")} so the file stays loadable.`);
+  }
   const tmp = `${p}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(plain, null, 2), "utf-8");
+  writeFileSync(tmp, body, "utf-8");
   // Atomic save + backup (W1-B2): the previous good file becomes
   // .bak before the rename, so a crash mid-save never bricks the
   // session — loadSession recovers from .bak.

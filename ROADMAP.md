@@ -1073,6 +1073,29 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   `docs/assets/checkpoint-manifest-save-cap-2026-12-26.txt`.
   Logic-only, no screenshots. Full sharded verify not run inside
   iteration clock — no full green claimed.
+- [x] Swarm manifest save/redact cap symmetry (2026-12-26 loop
+  1946Z): save() wrote redact(JSON.stringify(manifest)) whole;
+  per-field caps sum past REDACT_MAX_CHARS (4,194,304) at validated
+  maxima (16 tasks x 100k prompt + 1024 owned files + 128k output
+  + 64 tool calls) — proven live on 875c58f: manifest.json became
+  27 bytes "[truncated: 9199124 chars]", loadSwarm threw,
+  listSwarms silently empty, swarm unrecoverable (past 8 MiB the
+  bounded loader refused it too). Fix at the save funnel, shed
+  PROVISIONAL least-loss first on a clone (in-memory state
+  untouched): tool-call records, output/prompt text halved with
+  named truncation markers, file/conflict list tails, last-resort
+  512-char field cap; byte budget checked too; warn once per swarm
+  by name; normal manifests byte-identical. Proof:
+  swarm-manifest-save-cap 2/0 registered offline (negative control
+  pre-fix 1 pass/1 fail), swarm neighbours 55/0 across 9 files,
+  brand/offline-drift/help-drift 20/0 after regen, anubis full
+  595 pass/5 skip/0 fail (61 files), full ra offline list
+  single-pass 7,327 pass/2 skip/3 fail — all 3 timeouts under
+  fleet contention (sessions-v2 fork, cli-mcp bounds,
+  checkpoint-rewind bounds; solo re-run 22/0) -> effective
+  7,330/0/2skip across 641 files,
+  `docs/assets/swarm-manifest-save-cap-2026-12-26.txt`. Logic-only,
+  no screenshots.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

@@ -1,0 +1,13 @@
+Swarm manifest save-cap proof (2026-12-26 loop 1946Z, logic-only)
+Pre-fix (875c58f): 16 tasks at validated maxima (100k prompt, 1024 owned
+files, 128k output, 64 tool calls) -> manifest.json 27 bytes containing
+"[truncated: 9199124 chars]" (whole-JSON redact budget 4,194,304 chars
+exceeded, redact replaced the entire manifest); loadSwarm threw
+"Invalid swarm manifest", listSwarms count 0. Swarm unrecoverable.
+Post-fix: manifest 4,158,597 bytes, loadSwarm OK, listSwarms count 1,
+one named warn: shed 16 prompt(s) capped at 50000 chars (first save;
+later saves shed outputs/tool-calls silently under warn-once).
+Tests: swarm-manifest-save-cap 2/0 (negative control pre-fix 1 pass/1 fail),
+swarm neighbours 55/0 across 9 files, brand/offline-drift/help-drift 20/0,
+anubis full 595 pass/5 skip/0 fail (61 files).
+Full ra offline single-pass 7327 pass/2 skip/3 fail (all timeouts, solo 22/0) -> effective 7330/0/2skip, 641 files.

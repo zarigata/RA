@@ -6,7 +6,7 @@ import { readJsonFileBounded, readTextFileHead } from "./server/bounded-json.ts"
 import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { settledPool, checkRun, runSignal } from "./execution.ts";
-import { redact } from "../../anubis/src/redact.ts";
+import { redact, REDACT_MAX_CHARS } from "../../anubis/src/redact.ts";
 import { sanitizeToolCalls, toolCallsFromError, type CollectedToolCall } from "./run-events.ts";
 import { BRAND } from "./brand.ts";
 import { UsageError } from "./exit-codes.ts";
@@ -170,10 +170,64 @@ function manifestPath(repo: string, id: string): string {
   if (!validId(id)) throw new Error("Invalid swarm ID");
   return join(storeRoot(repo), id, "manifest.json");
 }
+const swarmSaveWarned = new Set<string>();
 function save(manifest: SwarmManifest): void {
   const path = manifestPath(manifest.repo, manifest.id);
   mkdirSync(join(storeRoot(manifest.repo), manifest.id), { recursive: true });
-  writeFileSync(path + ".tmp", redact(JSON.stringify(manifest, null, 2)).text + "\n", "utf-8");
+  // Never write a manifest the loader/redactor would destroy
+  // (2026-12-26): per-field caps still sum past the whole-JSON
+  // redact budget (16 tasks x 100k prompt + 128k output + tool
+  // calls + owned files), so redact() replaced the ENTIRE manifest
+  // with "[truncated: N chars]" — swarm unrecoverable, listSwarms
+  // silently empty; past 8MiB the bounded loader refused it too.
+  // Shed PROVISIONAL, least-loss first, on a clone (in-memory run
+  // state untouched): tool-call diagnostics, then output/prompt
+  // text halved with named truncation markers, then file/conflict
+  // list tails. Warn once per swarm by name; normal manifests
+  // byte-identical.
+  const budget = Math.min(REDACT_MAX_CHARS, SWARM_MANIFEST_MAX_BYTES) - 1;
+  let body = JSON.stringify(manifest, null, 2);
+  if (body.length > budget || Buffer.byteLength(body) > SWARM_MANIFEST_MAX_BYTES - 1) {
+    const shed: string[] = [];
+    const m = JSON.parse(body) as SwarmManifest;
+    const fits = () => (body = JSON.stringify(m, null, 2)).length <= budget && Buffer.byteLength(body) <= SWARM_MANIFEST_MAX_BYTES - 1;
+    let calls = 0;
+    for (const r of m.results) if (r.toolCalls?.length) { calls += r.toolCalls.length; delete r.toolCalls; }
+    if (calls) shed.push(`${calls} tool-call record(s)`);
+    for (let cap = SWARM_OUTPUT_MAX_CHARS / 2; !fits() && cap >= 512; cap /= 2) {
+      let n = 0;
+      for (const r of m.results) if (r.output.length > cap) { r.output = swarmCap(r.output, cap, "output"); n++; }
+      if (n) shed.push(`${n} output(s) capped at ${cap} chars`);
+    }
+    for (let cap = 50_000; !fits() && cap >= 512; cap = Math.floor(cap / 2)) {
+      let n = 0;
+      for (const t of m.tasks) if (t.prompt.length > cap) { t.prompt = swarmCap(t.prompt, cap, "prompt"); n++; }
+      if (n) shed.push(`${n} prompt(s) capped at ${cap} chars`);
+    }
+    for (let keep = 512; !fits() && keep >= 0; keep = keep ? Math.floor(keep / 2) : -1) {
+      let dropped = 0;
+      for (const t of m.tasks) if (t.files && t.files.length > keep) { dropped += t.files.length - keep; t.files = t.files.slice(0, keep); }
+      for (const r of m.results) if (r.files && r.files.length > keep) { dropped += r.files.length - keep; r.files = r.files.slice(0, keep); }
+      if (m.conflicts && m.conflicts.length > keep) { dropped += m.conflicts.length - keep; m.conflicts = m.conflicts.slice(0, keep); }
+      if (dropped) shed.push(`${dropped} file/conflict record(s)`);
+    }
+    if (!fits()) {
+      // Last resort: cap every remaining string (paths/errors).
+      const capStrings = (v: unknown): unknown =>
+        typeof v === "string" ? swarmCap(v, 512, "field")
+        : Array.isArray(v) ? v.map(capStrings)
+        : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, capStrings(x)]))
+        : v;
+      Object.assign(m, capStrings(m));
+      shed.push("remaining fields capped at 512 chars");
+      fits();
+    }
+    if (!swarmSaveWarned.has(manifest.id)) {
+      swarmSaveWarned.add(manifest.id);
+      console.warn(`${BRAND.proseName} swarm ${manifest.id}: manifest would exceed the ${budget}-char save budget and be destroyed on write — shed ${shed.join(", ")} so it stays loadable; branches/commits unaffected.`);
+    }
+  }
+  writeFileSync(path + ".tmp", redact(body).text + "\n", "utf-8");
   renameSync(path + ".tmp", path);
 }
 /** PROVISIONAL entry bounds (W1-m swarm load, 2026-12-23): junk

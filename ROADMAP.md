@@ -10506,6 +10506,33 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     session/config enum re-reads); CONFIG_FILE_MAX_BYTES
     director-gated; pack-inventory + contention fails owed
     quiet-tree solo re-runs.
+  - [x] **W1-m delegate beyond tui/app:
+    ra/src/legion/scheduler.ts hostile entry bounds DONE
+    2026-12-26 (loop 0716Z):** probe pre-fix constructor
+    raw-threw on a throwing llmConcurrency getter and on a
+    throwing Proxy, submit raw-threw on a lane with a throwing
+    toString and echoed a 100k-char lane unbounded, and
+    QueueFullError raw-threw on hostile lane/cap and printed
+    cap 1e+308. Now PROVISIONAL: each option field is
+    snapshotted once through a guarded read (that field alone
+    falls back, sane neighbours survive, caller mutation
+    cannot rewire), unknown-lane rejection never echoes the
+    value, QueueFullError prints only a known lane and a
+    clamped cap; sane lead/submit/queue-full shapes unchanged.
+    Proof: +6 tests legion-scheduler-hostile-entry-bounds (618
+    offline entries), negative control 2 pass/4 fail pre-fix,
+    scoped neighbours 37/0, full sharded at 985c2fc anubis
+    590/5skip/0 (60 files), ra 7,214 pass/2 skip/24 fail --
+    22 timeout-class contention + 1 port-4319 collision + 1
+    brand-inventory drift (regen, solo 13/0), none in the
+    touched surface, no clean single-pass green claimed, solo
+    re-runs of the 23 owed a quiet tree. Logs: goal
+    hidden_files claims/verify-0716/. Logic-only, no
+    screenshots. Residual: W1-m delegate queue beyond
+    scheduler (remaining legion/* runtime files; fullscreen
+    session/config enum re-reads); CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory + contention fails owed
+    quiet-tree solo re-runs.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

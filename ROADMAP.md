@@ -10367,6 +10367,32 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (tui/legacy, workflows/types, benchmark/external/run,
     legion/*); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory live-tree fails owed a quiet-tree run.
+  - [x] **W1-m delegate beyond ablation: ra/src/tui/legacy.ts entry
+    bounds DONE 2026-12-26 (loop 0446Z):** sole export startLegacyTui
+    probe pre-fix raw-threw TypeError/ENAMETOOLONG on null/junk/
+    missing/huge cwd, echoed a 100k-char sessionId unbounded to
+    stderr, and persisted junk effort/permissionMode/editReview/
+    model (100k-char + control-char modelOverride) into the session
+    store. Now PROVISIONAL validated snapshot
+    (snapshotLegacyTuiOptions): unusable cwd refuses by name, junk
+    optional fields dropped by name with bounded warning (session/
+    config fallback), hostile values never stringified/echoed,
+    throwing getters degrade, stored junk enums/modelOverride no
+    longer re-persist; sane inputs unchanged. Proof: +6 tests
+    tui-legacy-entry-bounds (613 offline entries), negative control
+    0 pass/1 fail pre-fix (snapshot export absent), scoped
+    neighbours 40/1 timeout flake green solo (sessions-v2 9/0),
+    full sharded at f310a4d anubis 581/2skip/0 (58 files), ra
+    6,573 pass/4 fail of 6,577 (brand-inventory drift regen +
+    checkpoint timeout, both green solo; pack-inventory live-tree
+    2 fail unchanged solo) -- effective 6,575/2, no clean
+    single-pass green claimed. Logs: goal hidden_files
+    verify-0446/. Logic-only, no screenshots. Residual: W1-m
+    delegate queue beyond legacy (workflows/types,
+    benchmark/external/run, legion/*; tui/app.ts startTui raw-throws
+    on null opts before delegating); CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory live-tree fails owed a
+    quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

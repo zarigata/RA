@@ -26,12 +26,14 @@ import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./context-limits.ts";
 import { parseProviderRateLimit } from "./endpoint-errors.ts";
 import {
   PROVIDER_CHAT_MAX_BYTES,
+  PROVIDER_STREAM_FRAME_MAX_CHARS,
   ProviderBodyError,
   readCappedBodyJson,
   readErrorBodyText,
   resolveMetadataTimeoutMs,
   StreamBounds,
 } from "./provider-body.ts";
+import { capRenderField, safeGet } from "./truncate.ts";
 import {
   MAX_THINKING_BUDGET,
   MIN_THINKING_BUDGET,
@@ -46,7 +48,55 @@ export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
 
 /** Default Claude models (models.dev naming), registered by key alone. */
-export const DEFAULT_ANTHROPIC_MODELS = ["claude-sonnet-4-5", "claude-haiku-4-5"];
+export const DEFAULT_ANTHROPIC_MODELS: readonly string[] = Object.freeze([
+  "claude-sonnet-4-5",
+  "claude-haiku-4-5",
+]);
+
+/** W1-m entry bounds (PROVISIONAL, 2026-12-26): hostile probe found the
+ * pure delegates below raw-threw TypeErrors on null/junk input, junk
+ * entries (null messages, bogus roles, null images/blocks) threw or
+ * reached the wire, counts/chars were unbounded (1e6 messages, 5e6-char
+ * content, 1e5 images, 1e6 response blocks, 5e6-char SSE token, 1e6-char
+ * error echo), junk usage produced a "5-3" total, NaN/Infinity usage and
+ * 1e9 temperature passed through, negative block indexes / string token
+ * counts passed through, whitespace/placeholder keys counted as usable,
+ * and DEFAULT_ANTHROPIC_MODELS was mutable. Now: junk degrades to the
+ * empty/no-key/null shape, real entries are count/char-capped at
+ * generous provisional ceilings, usage/index/temperature are sanitised
+ * to their wire bands, thinking blocks are copied. Sane output is
+ * byte-identical (anthropic-client suite pins it). */
+export const MAX_ANTHROPIC_MESSAGES = 4096;
+export const MAX_ANTHROPIC_MESSAGE_CHARS = 1_048_576;
+export const MAX_ANTHROPIC_PAYLOAD_CHARS = 16_777_216;
+export const MAX_ANTHROPIC_IMAGES_PER_MESSAGE = 100;
+export const MAX_ANTHROPIC_IMAGE_DATA_CHARS = 16_777_216;
+export const MAX_ANTHROPIC_THINKING_BLOCKS = 1024;
+export const MAX_ANTHROPIC_RESPONSE_BLOCKS = 4096;
+const MAX_ANTHROPIC_KEY_CHARS = 8192;
+const MAX_ANTHROPIC_URL_CHARS = 8192;
+const MAX_ANTHROPIC_MODEL_CHARS = 512;
+const MAX_ANTHROPIC_USAGE_TOKENS = 100_000_000;
+const MAX_ANTHROPIC_BLOCK_INDEX = 100_000;
+
+/** Bounded real string or null (hostile getters read as junk). */
+function boundedStr(v: unknown, max: number): string | null {
+  return typeof v === "string" ? v.slice(0, max) : null;
+}
+
+/** A usable API key: real string, trimmed, bounded, not a placeholder. */
+function usableKey(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > MAX_ANTHROPIC_KEY_CHARS) return null;
+  const k = v.trim();
+  return k && k !== "sk-ant-" && k !== "sk-ant-..." ? k : null;
+}
+
+/** Sanitised token count: finite, non-negative, floored, clamped. */
+function usageTokens(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0
+    ? Math.min(Math.floor(v), MAX_ANTHROPIC_USAGE_TOKENS)
+    : null;
+}
 
 /** A raw /v1/messages content block (thinking blocks are passed through opaquely). */
 export type AnthropicContentBlock = { type: string; [k: string]: unknown };
@@ -57,16 +107,19 @@ export { ANTHROPIC_DEFAULT_MAX_TOKENS };
 
 /** A usable key: set and not the .env.example placeholder. */
 export function hasAnthropicKey(env: Record<string, string | undefined>): boolean {
-  const k = env.ANTHROPIC_API_KEY ?? "";
-  return Boolean(k) && k !== "sk-ant-" && k !== "sk-ant-...";
+  return usableKey(safeGet(env, "ANTHROPIC_API_KEY")) !== null;
 }
 
 /** Expand `{env:VAR}` placeholders (same rule as resolveProviderClient). */
-function expandEnv(raw: string | undefined, env: Record<string, string | undefined>): string | null {
-  if (!raw) return null;
-  const missing = [...raw.matchAll(/\{env:([A-Z0-9_]+)\}/g)].some((m) => !env[m[1]!]);
+function expandEnv(raw: unknown, env: Record<string, string | undefined>): string | null {
+  if (typeof raw !== "string" || !raw || raw.length > MAX_ANTHROPIC_URL_CHARS) return null;
+  const lookup = (k: string): string | null => {
+    const v = safeGet(env, k);
+    return typeof v === "string" && v ? v : null;
+  };
+  const missing = [...raw.matchAll(/\{env:([A-Z0-9_]+)\}/g)].some((m) => lookup(m[1]!) === null);
   if (missing) return null;
-  return raw.replace(/\{env:([A-Z0-9_]+)\}/g, (_, k) => env[k]!);
+  return raw.replace(/\{env:([A-Z0-9_]+)\}/g, (_, k) => lookup(k)!);
 }
 
 /**
@@ -86,31 +139,74 @@ export function toAnthropicPayload(
   messages: ChatMessage[],
   thinkingBlocks?: ReadonlyMap<string, AnthropicContentBlock[]>,
 ): { system?: string; messages: Array<{ role: "user" | "assistant"; content: string | AnthropicContentBlock[] }> } {
-  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n") || undefined;
+  // W1-m: only real entries ride — object with a known role and real
+  // string content (junk content reads as empty, so the empty-drop rule
+  // below applies); count/char caps bound hostile transcripts.
+  const entries: Array<{ role: string; content: string; images: unknown }> = [];
+  try {
+    if (Array.isArray(messages)) {
+      for (const m of messages.slice(0, MAX_ANTHROPIC_MESSAGES)) {
+        const role = safeGet(m, "role");
+        if (role !== "system" && role !== "user" && role !== "assistant") continue;
+        const content = boundedStr(safeGet(m, "content"), MAX_ANTHROPIC_MESSAGE_CHARS) ?? "";
+        entries.push({ role, content, images: safeGet(m, "images") });
+      }
+    }
+  } catch { /* hostile proxy: unreadable = empty transcript */ }
+  const systemJoined = entries.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const system = systemJoined.slice(0, MAX_ANTHROPIC_MESSAGE_CHARS) || undefined;
   const out: Array<{ role: "user" | "assistant"; content: string | AnthropicContentBlock[] }> = [];
-  for (const m of messages) {
+  let payloadChars = 0;
+  for (const m of entries) {
+    const imageBlocks: AnthropicContentBlock[] = [];
+    try {
+      if (Array.isArray(m.images)) {
+        for (const img of m.images.slice(0, MAX_ANTHROPIC_IMAGES_PER_MESSAGE)) {
+          const mime = boundedStr(safeGet(img, "mime"), 128)?.trim();
+          const data = safeGet(img, "dataBase64");
+          if (!mime || typeof data !== "string" || !data || data.length > MAX_ANTHROPIC_IMAGE_DATA_CHARS) continue;
+          imageBlocks.push({ type: "image", source: { type: "base64", media_type: mime, data } });
+        }
+      }
+    } catch { /* hostile images list: no image blocks */ }
     // Empty text drops (API rejects empty text blocks) — unless the turn
     // carries attached images, which are content on their own (W1-M4).
-    if (m.role === "system" || (!m.content.trim() && !m.images?.length)) continue;
+    if (m.role === "system" || (!m.content.trim() && !imageBlocks.length)) continue;
+    if (payloadChars >= MAX_ANTHROPIC_PAYLOAD_CHARS) break;
+    const content = m.content.slice(0, MAX_ANTHROPIC_PAYLOAD_CHARS - payloadChars);
+    payloadChars += content.length;
     // Interleaved thinking: raw blocks (thinking/redacted, stream order)
     // replace the assistant string — the text becomes a trailing text block.
-    const raw = m.role === "assistant" ? thinkingBlocks?.get(m.content) : undefined;
-    const imageBlocks = (m.images ?? []).map((img) => ({
-      type: "image",
-      source: { type: "base64", media_type: img.mime, data: img.dataBase64 },
-    }) as AnthropicContentBlock);
+    let raw: AnthropicContentBlock[] | undefined;
+    if (m.role === "assistant" && thinkingBlocks && typeof thinkingBlocks.get === "function") {
+      try {
+        const stored = thinkingBlocks.get(m.content);
+        if (Array.isArray(stored)) {
+          raw = stored.slice(0, MAX_ANTHROPIC_THINKING_BLOCKS)
+            .filter((b) => b && typeof b === "object" && typeof safeGet(b, "type") === "string")
+            .map((b) => {
+              const copy: AnthropicContentBlock = { ...b };
+              for (const f of ["thinking", "signature", "data"]) {
+                if (typeof copy[f] === "string") copy[f] = (copy[f] as string).slice(0, MAX_ANTHROPIC_MESSAGE_CHARS);
+              }
+              return copy;
+            });
+          if (!raw.length) raw = undefined;
+        }
+      } catch { raw = undefined; }
+    }
     const blockContent = raw
-      ? [...raw, { type: "text", text: m.content } as AnthropicContentBlock]
+      ? [...raw, { type: "text", text: content } as AnthropicContentBlock]
       : imageBlocks.length
-        ? [...imageBlocks, ...(m.content.trim() ? [{ type: "text", text: m.content } as AnthropicContentBlock] : [])]
-        : (m.content as string | AnthropicContentBlock[]);
+        ? [...imageBlocks, ...(content.trim() ? [{ type: "text", text: content } as AnthropicContentBlock] : [])]
+        : (content as string | AnthropicContentBlock[]);
     const last = out[out.length - 1];
     if (last && last.role === m.role) {
       last.content = typeof last.content === "string" && typeof blockContent === "string"
         ? `${last.content}\n\n${blockContent}`
         : [...(typeof last.content === "string" ? [{ type: "text", text: last.content } as AnthropicContentBlock] : last.content),
            ...(typeof blockContent === "string" ? [{ type: "text", text: blockContent } as AnthropicContentBlock] : blockContent)];
-    } else out.push({ role: m.role, content: blockContent });
+    } else out.push({ role: m.role as "user" | "assistant", content: blockContent });
   }
   // ponytail: the API demands a user-first alternating transcript; a neutral
   // nudge turn is enough for RA's tool-loop histories, which otherwise
@@ -121,14 +217,19 @@ export function toAnthropicPayload(
 
 /** Fail fast on budgets the Messages API would reject anyway (>= 1024, < max_tokens). */
 export function validateThinkingBudget(budget: number, maxTokens: number, source: string): void {
+  // W1-m: junk budget/source still fail BY NAME — never a raw TypeError
+  // from interpolating a Symbol, never a megabyte source echo.
+  const src = boundedStr(source, 256)?.trim() || "unknown source";
+  const got = typeof budget === "number" ? String(budget) : typeof budget;
   if (!Number.isInteger(budget) || budget < MIN_THINKING_BUDGET) {
-    throw new Error(`anthropic thinking budget_tokens must be an integer >= ${MIN_THINKING_BUDGET} (got ${budget}; ${source})`);
+    throw new Error(`anthropic thinking budget_tokens must be an integer >= ${MIN_THINKING_BUDGET} (got ${got}; ${src})`);
   }
   if (budget > MAX_THINKING_BUDGET) {
-    throw new Error(`anthropic thinking budget_tokens (${budget}) exceeds the ${MAX_THINKING_BUDGET} ceiling — ${source}`);
+    throw new Error(`anthropic thinking budget_tokens (${budget}) exceeds the ${MAX_THINKING_BUDGET} ceiling — ${src}`);
   }
-  if (budget >= maxTokens) {
-    throw new Error(`anthropic thinking budget_tokens (${budget}) must be < max_tokens (${maxTokens}); raise maxTokens — ${source}`);
+  if (typeof maxTokens !== "number" || !Number.isFinite(maxTokens) || budget >= maxTokens) {
+    const cap = typeof maxTokens === "number" ? String(maxTokens) : typeof maxTokens;
+    throw new Error(`anthropic thinking budget_tokens (${budget}) must be < max_tokens (${cap}); raise maxTokens — ${src}`);
   }
 }
 
@@ -154,28 +255,37 @@ export function buildAnthropicRequest(
   messages: ChatMessage[],
   opts: { temperature?: number; maxTokens?: number; stream?: boolean; thinkingBudget?: number; thinkingBlocks?: ReadonlyMap<string, AnthropicContentBlock[]> } = {},
 ): AnthropicRequest {
-  const { system, messages: mapped } = toAnthropicPayload(messages, opts.thinkingBlocks);
+  const thinkingBlocks = safeGet(opts, "thinkingBlocks") as
+    ReadonlyMap<string, AnthropicContentBlock[]> | undefined;
+  const { system, messages: mapped } = toAnthropicPayload(messages, thinkingBlocks);
   // Companion rule (thinking-budget.ts): explicit cap verbatim, else a
   // valid thinking budget + default headroom, else the client default.
-  const max_tokens = anthropicSentMaxTokens(opts);
+  const max_tokens = anthropicSentMaxTokens(opts && typeof opts === "object" ? opts : {});
+  const base = boundedStr(baseURL, MAX_ANTHROPIC_URL_CHARS)?.trim().replace(/\/$/, "")
+    || DEFAULT_ANTHROPIC_BASE_URL;
+  const temperature = safeGet(opts, "temperature");
+  const thinkingBudget = safeGet(opts, "thinkingBudget");
   return {
-    url: `${baseURL.replace(/\/$/, "")}/messages`,
+    url: `${base}/messages`,
     headers: {
-      "x-api-key": apiKey,
+      "x-api-key": boundedStr(apiKey, MAX_ANTHROPIC_KEY_CHARS) ?? "",
       "anthropic-version": ANTHROPIC_API_VERSION,
       "Content-Type": "application/json",
       "User-Agent": RA_USER_AGENT,
     },
     body: {
-      model,
+      model: boundedStr(model, MAX_ANTHROPIC_MODEL_CHARS) ?? "",
       max_tokens,
       ...(system ? { system } : {}),
       messages: mapped,
-      ...(opts.temperature != null ? { temperature: opts.temperature } : {}),
-      ...(opts.stream ? { stream: true } : {}),
-      ...(opts.thinkingBudget != null
-        ? (validateThinkingBudget(opts.thinkingBudget, max_tokens, "chat call"),
-           { thinking: { type: "enabled" as const, budget_tokens: opts.thinkingBudget } })
+      // Anthropic temperature band is 0..1; junk omits, out-of-band clamps.
+      ...(typeof temperature === "number" && Number.isFinite(temperature)
+        ? { temperature: Math.min(1, Math.max(0, temperature)) }
+        : {}),
+      ...(safeGet(opts, "stream") === true ? { stream: true } : {}),
+      ...(thinkingBudget != null
+        ? (validateThinkingBudget(thinkingBudget as number, max_tokens, "chat call"),
+           { thinking: { type: "enabled" as const, budget_tokens: thinkingBudget as number } })
         : {}),
     },
   };
@@ -191,22 +301,26 @@ export interface AnthropicMessagesResponse {
 
 /** Tag bare model id with the native claude provider prefix for pricing. */
 function claudeModelId(requestedModel: string): string {
-  return requestedModel.includes("/") ? requestedModel : `claude/${requestedModel}`;
+  const id = boundedStr(requestedModel, MAX_ANTHROPIC_MODEL_CHARS)?.trim() || "unknown";
+  return id.includes("/") ? id : `claude/${id}`;
 }
 
 /** Map a non-streaming /v1/messages response onto RA's ChatResult (pure). */
 export function mapAnthropicResponse(data: AnthropicMessagesResponse, requestedModel: string): ChatResult {
-  const blocks = Array.isArray(data?.content) ? data.content : [];
-  const content = blocks
-    .filter((b) => b.type === "text" && typeof b.text === "string")
-    .map((b) => b.text!)
-    .join("");
+  const rawBlocks = safeGet(data, "content");
+  const blocks = (Array.isArray(rawBlocks) ? rawBlocks.slice(0, MAX_ANTHROPIC_RESPONSE_BLOCKS) : [])
+    .filter((b) => b && typeof b === "object");
+  const joinField = (type: string, field: string): string => blocks
+    .filter((b) => safeGet(b, "type") === type && typeof safeGet(b, field) === "string")
+    .map((b) => (safeGet(b, field) as string).slice(0, MAX_ANTHROPIC_MESSAGE_CHARS))
+    .join("")
+    .slice(0, MAX_ANTHROPIC_PAYLOAD_CHARS);
+  const content = joinField("text", "text");
   // Thinking stays a distinct channel — never concatenated into the answer.
-  const thinking = blocks
-    .filter((b) => b.type === "thinking" && typeof b.thinking === "string")
-    .map((b) => b.thinking!)
-    .join("");
-  const u = data?.usage;
+  const thinking = joinField("thinking", "thinking");
+  const u = safeGet(data, "usage");
+  const input = usageTokens(safeGet(u, "input_tokens"));
+  const output = usageTokens(safeGet(u, "output_tokens"));
   return {
     content,
     ...(thinking ? { thinking } : {}),
@@ -214,11 +328,11 @@ export function mapAnthropicResponse(data: AnthropicMessagesResponse, requestedM
     // usage/cost on the requested id keeps the price + usage tables matching.
     model: claudeModelId(requestedModel),
     usage:
-      u && (u.input_tokens != null || u.output_tokens != null)
+      input !== null || output !== null
         ? {
-            prompt_tokens: u.input_tokens ?? 0,
-            completion_tokens: u.output_tokens ?? 0,
-            total_tokens: (u.input_tokens ?? 0) + (u.output_tokens ?? 0),
+            prompt_tokens: input ?? 0,
+            completion_tokens: output ?? 0,
+            total_tokens: (input ?? 0) + (output ?? 0),
           }
         : null,
   };
@@ -258,13 +372,14 @@ export interface AnthropicStreamPart {
  * cryptographic verification; the API rejects tampered blocks on re-send.
  */
 export function parseAnthropicEvent(data: string): AnthropicStreamPart | null {
+  if (typeof data !== "string" || data.length > PROVIDER_STREAM_FRAME_MAX_CHARS) return null;
   const d = data.trim();
   if (!d || d === "[DONE]") return null;
   let j: {
     type?: string;
     index?: number;
     message?: { model?: string; usage?: { input_tokens?: number } };
-    content_block?: { type?: string };
+    content_block?: AnthropicContentBlock;
     delta?: { type?: string; text?: string; thinking?: string; signature?: string };
     usage?: { output_tokens?: number };
     error?: { message?: string } | string;
@@ -276,26 +391,35 @@ export function parseAnthropicEvent(data: string): AnthropicStreamPart | null {
   }
   if (!j || typeof j !== "object" || Array.isArray(j)) return null;
   if (j.error) {
-    const msg = typeof j.error === "string" ? j.error : (j.error.message ?? JSON.stringify(j.error));
-    throw new ProviderError("server", `Provider stream error: ${msg}`, { provider: "anthropic" });
+    const raw = typeof j.error === "string" ? j.error : (j.error.message ?? JSON.stringify(j.error));
+    throw new ProviderError("server", `Provider stream error: ${capRenderField(raw, 8192)}`, { provider: "anthropic" });
   }
+  // W1-m: wire fields sanitised to their bands — junk index/token counts
+  // read as absent, junk delta text as empty, never passed through raw.
+  const index = typeof j.index === "number" && Number.isInteger(j.index)
+    && j.index >= 0 && j.index <= MAX_ANTHROPIC_BLOCK_INDEX ? j.index : undefined;
+  const deltaText = (v: unknown): string => (typeof v === "string" ? v : "");
   switch (j.type) {
     case "content_block_delta":
-      if (j.delta?.type === "thinking_delta") return { token: "", done: false, blockIndex: j.index, thinking: j.delta.thinking ?? "" };
-      if (j.delta?.type === "signature_delta") return { token: "", done: false, blockIndex: j.index, signature: j.delta.signature ?? "" };
-      return { token: j.delta?.type === "text_delta" ? j.delta.text ?? "" : "", done: false, blockIndex: j.index };
+      if (j.delta?.type === "thinking_delta") return { token: "", done: false, blockIndex: index, thinking: deltaText(j.delta.thinking) };
+      if (j.delta?.type === "signature_delta") return { token: "", done: false, blockIndex: index, signature: deltaText(j.delta.signature) };
+      return { token: j.delta?.type === "text_delta" ? deltaText(j.delta.text) : "", done: false, blockIndex: index };
     case "content_block_start": {
       const t = j.content_block?.type;
-      if (t === "thinking") return { token: "", done: false, blockIndex: j.index, blockKind: "thinking" };
-      if (t === "redacted_thinking") return { token: "", done: false, blockIndex: j.index, blockKind: "redacted_thinking", blockRaw: j.content_block };
+      if (t === "thinking") return { token: "", done: false, blockIndex: index, blockKind: "thinking" };
+      if (t === "redacted_thinking") return { token: "", done: false, blockIndex: index, blockKind: "redacted_thinking", blockRaw: { ...j.content_block } };
       return null;
     }
     case "content_block_stop":
-      return { token: "", done: false, blockIndex: j.index, blockDone: true };
+      return { token: "", done: false, blockIndex: index, blockDone: true };
     case "message_start":
-      return { token: "", done: false, model: j.message?.model, inputTokens: j.message?.usage?.input_tokens };
+      return {
+        token: "", done: false,
+        model: boundedStr(j.message?.model, MAX_ANTHROPIC_MODEL_CHARS) ?? undefined,
+        inputTokens: usageTokens(j.message?.usage?.input_tokens) ?? undefined,
+      };
     case "message_delta":
-      return { token: "", done: false, outputTokens: j.usage?.output_tokens };
+      return { token: "", done: false, outputTokens: usageTokens(j.usage?.output_tokens) ?? undefined };
     case "message_stop":
       return { token: "", done: true };
     default:
@@ -309,8 +433,14 @@ export class AnthropicClient extends OllamaClient {
   // options.thinking) — optional, tests construct bare clients.
   private providerDef?: ProviderDef;
   constructor(private acfg: { baseURL: string; apiKey: string; providerDef?: ProviderDef }) {
-    super({ baseURL: acfg.baseURL, apiKey: acfg.apiKey, kind: "cloud" });
-    this.providerDef = acfg.providerDef;
+    // W1-m: junk config degrades to defaults instead of poisoning every
+    // later header/URL build; sane config passes through verbatim.
+    const baseURL = boundedStr(safeGet(acfg, "baseURL"), MAX_ANTHROPIC_URL_CHARS)?.trim()
+      || DEFAULT_ANTHROPIC_BASE_URL;
+    const apiKey = boundedStr(safeGet(acfg, "apiKey"), MAX_ANTHROPIC_KEY_CHARS) ?? "";
+    super({ baseURL, apiKey, kind: "cloud" });
+    this.acfg = { baseURL, apiKey, providerDef: acfg?.providerDef };
+    this.providerDef = acfg?.providerDef;
   }
 
   /**
@@ -339,9 +469,14 @@ export class AnthropicClient extends OllamaClient {
    * treat that as "provider not configured".
    */
   static fromEnv(env: Record<string, string | undefined>, def?: ProviderDef): AnthropicClient | null {
-    const apiKey = expandEnv(def?.options?.apiKey, env) ?? (hasAnthropicKey(env) ? env.ANTHROPIC_API_KEY! : "");
-    if (!apiKey || apiKey === "sk-ant-" || apiKey === "sk-ant-...") return null;
-    const baseURL = expandEnv(def?.options?.baseURL, env) ?? env.ANTHROPIC_BASE_URL ?? DEFAULT_ANTHROPIC_BASE_URL;
+    const options = safeGet(def, "options");
+    const apiKey = usableKey(expandEnv(safeGet(options, "apiKey"), env))
+      ?? usableKey(safeGet(env, "ANTHROPIC_API_KEY"));
+    if (!apiKey) return null;
+    const envBase = safeGet(env, "ANTHROPIC_BASE_URL");
+    const baseURL = (expandEnv(safeGet(options, "baseURL"), env)
+      ?? (typeof envBase === "string" && envBase.trim() ? envBase : null)
+      ?? DEFAULT_ANTHROPIC_BASE_URL).slice(0, MAX_ANTHROPIC_URL_CHARS);
     return new AnthropicClient({ baseURL: baseURL.replace(/\/$/, ""), apiKey, providerDef: def });
   }
 
@@ -617,9 +752,11 @@ export function resolveAnthropicClient(
   providers: Record<string, ProviderDef> | undefined,
   env: Record<string, string | undefined>,
 ): AnthropicClient | null {
+  if (typeof configured !== "string" || configured.length > MAX_ANTHROPIC_MODEL_CHARS) return null;
   const slash = configured.indexOf("/");
   if (slash <= 0) return null;
   const provider = configured.slice(0, slash).toLowerCase();
   if (provider !== "claude" && provider !== "anthropic") return null;
-  return AnthropicClient.fromEnv(env, providers?.[provider]);
+  const def = providers && typeof providers === "object" ? safeGet(providers, provider) : undefined;
+  return AnthropicClient.fromEnv(env, def as ProviderDef | undefined);
 }

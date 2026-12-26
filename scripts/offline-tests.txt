@@ -210,6 +210,7 @@ ra/tests/web-ui.test.ts
 ra/tests/workflows.test.ts
 tests/aggregator.test.ts
 tests/anthropic-client.test.ts
+tests/anthropic-entry-bounds.test.ts
 tests/artifact-bounded.test.ts
 tests/backtest.test.ts
 tests/catalog.test.ts

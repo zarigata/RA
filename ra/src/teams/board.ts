@@ -4,7 +4,7 @@
 //   mailbox.jsonl  — coordinator ⇄ specialist messages (append-only)
 //   mission.log    — human-readable activity log (append-only)
 
-import { existsSync, mkdirSync, writeFileSync, appendFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, appendFileSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { readDirEntriesOrRefuse } from "../server/bounded-dir.ts";
 import { readJsonFileBounded, readTextFileTail } from "../server/bounded-json.ts";
 import { join } from "node:path";
@@ -51,6 +51,16 @@ export interface MailMessage {
 /** PROVISIONAL caps for team store reads (W1-m residual). */
 export const TEAM_BOARD_MAX_BYTES = 8 * 1024 * 1024;
 export const TEAM_MAILBOX_TAIL_BYTES = 4 * 1024 * 1024;
+/** Append-store compaction caps (2026-12-26, PROVISIONAL):
+ *  mailbox.jsonl / mission.log appended forever while readMail
+ *  only sees the newest TEAM_MAILBOX_TAIL_BYTES and mission.log
+ *  has no reader at all. Over cap the next append rewrites to
+ *  the reader-visible tail window (mission: newest
+ *  TEAM_MISSION_LOG_TAIL_BYTES) plus the new line, atomically;
+ *  any failure falls back to the plain append. */
+export const TEAM_MAILBOX_COMPACT_BYTES = 8 * 1024 * 1024;
+export const TEAM_MISSION_LOG_TAIL_BYTES = 1 * 1024 * 1024;
+export const TEAM_MISSION_LOG_COMPACT_BYTES = 4 * 1024 * 1024;
 /** PROVISIONAL scan cap (W1-m residual): real ~/.ra/teams is ~4
  *  entries. A truncated subset would present a partial team list
  *  as the whole store — refuse by name instead. */
@@ -299,10 +309,28 @@ export class TeamBoard {
     this.flush();
   }
 
+  /** Append with over-cap tail compaction (see caps above). */
+  private appendBounded(file: string, line: string, compactBytes: number, tailBytes: number): void {
+    const path = join(this.dir, file);
+    try {
+      if (statSync(path).size > compactBytes) {
+        const tail = readTextFileTail(path, tailBytes);
+        if (tail.ok) {
+          const kept = tail.text && !tail.text.endsWith("\n") ? tail.text + "\n" : tail.text;
+          const tmp = `${path}.tmp-${process.pid}`;
+          try { writeFileSync(tmp, kept + line, "utf-8"); renameSync(tmp, path); }
+          catch (e) { try { unlinkSync(tmp); } catch { /* best effort */ } throw e; }
+          return;
+        }
+      }
+    } catch { /* compaction is housekeeping; plain append below */ }
+    appendFileSync(path, line);
+  }
+
   logMission(line: string): void {
     mkdirSync(this.dir, { recursive: true });
     const safeLine = safeText(line, "").replace(/[\r\n]+/g, " ").slice(0, TEAM_BOARD_NOTE_MAX_CHARS);
-    appendFileSync(join(this.dir, "mission.log"), `${now()} ${safeLine}\n`);
+    this.appendBounded("mission.log", `${now()} ${safeLine}\n`, TEAM_MISSION_LOG_COMPACT_BYTES, TEAM_MISSION_LOG_TAIL_BYTES);
   }
 
   postMail(from: string, to: string, text: string): void {
@@ -313,7 +341,7 @@ export class TeamBoard {
       to: capId(to) ?? "unknown",
       text: typeof text === "string" ? text.slice(0, 4000) : "",
     };
-    appendFileSync(join(this.dir, "mailbox.jsonl"), `${JSON.stringify(msg)}\n`);
+    this.appendBounded("mailbox.jsonl", `${JSON.stringify(msg)}\n`, TEAM_MAILBOX_COMPACT_BYTES, TEAM_MAILBOX_TAIL_BYTES);
   }
 
   readMail(to?: string, limit = 50): MailMessage[] {

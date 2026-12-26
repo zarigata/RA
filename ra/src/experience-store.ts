@@ -21,7 +21,7 @@
 // automatic_weight_training: true).
 
 import { BRAND } from "./brand.ts";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readTextFileTail } from "./server/bounded-json.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -174,6 +174,18 @@ export function isExperienceRecordShape(v: unknown): v is ExperienceRecord {
 /** Append-only store read cap (W1-m, PROVISIONAL): newest tail only. */
 export const EXPERIENCE_READ_CAP_BYTES = 32 * 1024 * 1024;
 
+/** Append-store compaction cap (2026-12-26, PROVISIONAL): record +
+ *  reinforce/contradict/expire event lines appended forever while
+ *  load() folds them into current state — past this size the event
+ *  history is invisible disk growth. Deliberately below the read
+ *  cap so the fold is complete: over cap, the next append first
+ *  rewrites the store to one record line per folded record
+ *  (reinforcements/confidence/contradictions/status preserved
+ *  exactly), atomically; a truncated (over-read-cap) load never
+ *  compacts — older records beyond the tail must not be deleted
+ *  by a partial fold. Any failure falls back to the plain append. */
+export const EXPERIENCE_COMPACT_BYTES = 16 * 1024 * 1024;
+
 export class ExperienceStore {
   private records: Map<string, ExperienceRecord> | null = null;
   /** Lines skipped as corrupt/malformed on the last load (W2: named, counted). */
@@ -188,9 +200,33 @@ export class ExperienceStore {
 
   private now(): number { return this.opts.now?.() ?? Date.now(); }
 
+  /** Set when an over-cap fold did not shrink the store, so a
+   *  legitimately huge record set is not re-stringified per append;
+   *  cleared once the store is observed back under cap. */
+  private compactionNoGain = false;
+
+  private maybeCompact(): void {
+    let size: number;
+    try { size = statSync(this.path).size; } catch { return; }
+    if (size <= EXPERIENCE_COMPACT_BYTES) { this.compactionNoGain = false; return; }
+    if (this.compactionNoGain) return;
+    const records = this.load();
+    if (this.loadTruncated) return; // partial fold: never delete unseen history
+    const body = records.map((record) => JSON.stringify({ type: "record", record })).join("\n") + (records.length ? "\n" : "");
+    if (Buffer.byteLength(body) >= size) { this.compactionNoGain = true; return; }
+    const tmp = `${this.path}.tmp-${process.pid}`;
+    try { writeFileSync(tmp, body, "utf-8"); renameSync(tmp, this.path); }
+    catch (e) { try { unlinkSync(tmp); } catch { /* best effort */ } throw e; }
+    console.warn(`${BRAND.proseName} experience: compacted ${this.path} (${size} bytes) to ${records.length} folded record(s) — store exceeded the ${EXPERIENCE_COMPACT_BYTES}-byte compaction cap${this.skippedLines ? `; ${this.skippedLines} corrupt/malformed line(s) dropped` : ""}.`);
+  }
+
   private append(line: StoreLine): void {
     try {
       mkdirSync(dirname(this.path), { recursive: true });
+      // Compact BEFORE appending: callers fold the new line into the
+      // in-memory map only after append() returns, so the snapshot
+      // is exactly the pre-event state and the event lands after it.
+      try { this.maybeCompact(); } catch { /* housekeeping; plain append below */ }
       appendFileSync(this.path, `${JSON.stringify(line)}\n`, "utf-8");
     } catch (e) {
       throw new ExperienceError(

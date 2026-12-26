@@ -115,3 +115,110 @@ describe("hooks-audit compaction", () => {
     expect(lines).toHaveLength(2);
   });
 });
+
+// Residual slice (loop 1746Z): experience-store + teams
+// mailbox/mission.log were the remaining append-forever stores.
+import { EXPERIENCE_COMPACT_BYTES, ExperienceStore } from "../src/experience-store.ts";
+import {
+  TEAM_MAILBOX_COMPACT_BYTES, TEAM_MAILBOX_TAIL_BYTES,
+  TEAM_MISSION_LOG_COMPACT_BYTES, TEAM_MISSION_LOG_TAIL_BYTES, TeamBoard,
+} from "../src/teams/board.ts";
+
+const verifiedInput = (strategy: string) => ({
+  problemCategory: "c", description: "d", rootCause: "r",
+  successfulStrategy: strategy, verifiedSolution: "v", testProcedure: "t",
+  modelUsed: "m", evidenceRefs: ["e1"],
+  verification: { testsPassed: true, method: "command", detail: "ok" },
+  provenance: { source: "test", taskSummary: "t", model: "m" },
+});
+
+describe("experience-store compaction", () => {
+  test("over-cap event history compacts to folded records, semantics preserved on reload", () => {
+    const dir = tmpTracker.dir("ra-exp-compact-");
+    const path = join(dir, "experience.jsonl");
+    const seed = new ExperienceStore(path);
+    const first = seed.recordVerified(verifiedInput("s1")).record;
+    const reinforce = JSON.stringify({
+      type: "reinforce", id: first.id, at: "2026-12-26T00:00:00.000Z",
+      evidenceRef: "x".repeat(100),
+    }) + "\n";
+    const recordLine = readFileSync(path, "utf-8");
+    writeFileSync(path, recordLine + reinforce.repeat(120_000) + "corrupt line\n");
+    expect(statSync(path).size).toBeGreaterThan(EXPERIENCE_COMPACT_BYTES);
+    const store = new ExperienceStore(path);
+    const second = store.recordVerified(verifiedInput("s2")).record;
+    expect(statSync(path).size).toBeLessThan(16 * 1024);
+    const reloaded = new ExperienceStore(path);
+    expect(reloaded.list().map((r) => r.id).sort()).toEqual([first.id, second.id].sort());
+    const folded = reloaded.get(first.id)!;
+    expect(folded.reinforcements).toBe(120_000); // events folded, not lost
+    expect(folded.confidence).toBe(0.99);
+    expect(folded.evidenceRefs).toContain("x".repeat(100));
+    expect(existsSync(`${path}.tmp-${process.pid}`)).toBe(false);
+  });
+
+  test("under-cap appends keep event history byte-identical", () => {
+    const dir = tmpTracker.dir("ra-exp-append-");
+    const path = join(dir, "experience.jsonl");
+    const store = new ExperienceStore(path);
+    store.recordVerified({ ...verifiedInput("s1"), fingerprint: "fp1" });
+    const reinforced = store.recordVerified({ ...verifiedInput("s1"), fingerprint: "fp1" });
+    expect(reinforced.reinforced).toBe(true);
+    const lines = readFileSync(path, "utf-8").trim().split("\n");
+    expect(lines).toHaveLength(2); // record + reinforce, no rewrite
+    expect(JSON.parse(lines[1]!).type).toBe("reinforce");
+  });
+
+  test("over-read-cap (truncated) store never compacts — unseen history kept", () => {
+    const dir = tmpTracker.dir("ra-exp-truncated-");
+    const path = join(dir, "experience.jsonl");
+    const seed = new ExperienceStore(path);
+    const first = seed.recordVerified(verifiedInput("s1")).record;
+    const reinforce = JSON.stringify({
+      type: "reinforce", id: first.id, at: "2026-12-26T00:00:00.000Z",
+      evidenceRef: "y".repeat(100),
+    }) + "\n";
+    // >32 MiB read cap: load folds only the tail, compaction must refuse.
+    writeFileSync(path, readFileSync(path, "utf-8") + reinforce.repeat(200_000));
+    const before = statSync(path).size;
+    const store = new ExperienceStore(path);
+    store.recordVerified(verifiedInput("s2"));
+    expect(store.loadTruncated).toBe(true);
+    expect(statSync(path).size).toBeGreaterThan(before); // plain append only
+  });
+});
+
+describe("teams mailbox/mission compaction", () => {
+  test("over-cap mailbox compacts to reader tail + new mail; mission log to its tail + new line", () => {
+    const dir = tmpTracker.dir("ra-teams-compact-");
+    const board = new TeamBoard("compactprobe", dir);
+    const mail = JSON.stringify({ ts: "2026-12-26T00:00:00.000Z", from: "a", to: "b", text: "x".repeat(500) }) + "\n";
+    const recent = JSON.stringify({ ts: "2026-12-26T01:00:00.000Z", from: "a", to: "b", text: "recent-marker" }) + "\n";
+    writeFileSync(join(board.dir, "mailbox.jsonl"), mail.repeat(20_000) + recent);
+    writeFileSync(join(board.dir, "mission.log"), ("2026-12-26T00:00:00.000Z " + "y".repeat(500) + "\n").repeat(20_000));
+    expect(statSync(join(board.dir, "mailbox.jsonl")).size).toBeGreaterThan(TEAM_MAILBOX_COMPACT_BYTES);
+    expect(statSync(join(board.dir, "mission.log")).size).toBeGreaterThan(TEAM_MISSION_LOG_COMPACT_BYTES);
+    board.postMail("a", "b", "hello-newest");
+    board.logMission("newest mission line");
+    expect(statSync(join(board.dir, "mailbox.jsonl")).size).toBeLessThanOrEqual(TEAM_MAILBOX_TAIL_BYTES + 4096);
+    expect(statSync(join(board.dir, "mission.log")).size).toBeLessThanOrEqual(TEAM_MISSION_LOG_TAIL_BYTES + 4096);
+    const texts = board.readMail("b", 1000).map((m) => m.text);
+    expect(texts).toContain("recent-marker");
+    expect(texts[texts.length - 1]).toBe("hello-newest");
+    expect(readFileSync(join(board.dir, "mission.log"), "utf-8")).toContain("newest mission line");
+    expect(existsSync(join(board.dir, `mailbox.jsonl.tmp-${process.pid}`))).toBe(false);
+  });
+
+  test("under-cap mail/mission appends keep full history", () => {
+    const dir = tmpTracker.dir("ra-teams-append-");
+    const board = new TeamBoard("appendprobe", dir);
+    board.postMail("a", "b", "one");
+    board.postMail("a", "b", "two");
+    board.logMission("first");
+    board.logMission("second");
+    expect(board.readMail("b").map((m) => m.text)).toEqual(["one", "two"]);
+    const log = readFileSync(join(board.dir, "mission.log"), "utf-8");
+    expect(log).toContain("first");
+    expect(log).toContain("second");
+  });
+});

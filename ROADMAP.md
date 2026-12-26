@@ -986,6 +986,24 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   teams mailbox/mission.log append-only (reader tail-capped,
   compaction semantics differ — own slice); full sharded verify
   still owed (never sum across heads).
+- [x] Append-store compaction residual (2026-12-26 loop 1746Z):
+  experience-store + teams mailbox/mission.log were the last
+  append-forever stores (proven live on bfc945f: 23.0 MB / 11.2 MB
+  / 10.4 MB, all grew on append). Fixed semantics-preserving
+  (caps PROVISIONAL): experience compacts over 16 MiB — below the
+  32 MiB read cap so the fold is complete — to one record line per
+  folded record (reinforcements/confidence/contradictions/status
+  preserved; a truncated over-read-cap load NEVER compacts, unseen
+  history kept; no-gain fold not re-stringified per append);
+  mailbox over 8 MiB to reader-visible 4 MiB tail + new mail;
+  mission.log over 4 MiB to newest 1 MiB tail + new line. Atomic
+  tmp+rename with tmp cleanup, plain-append fallback, under-cap
+  appends byte-identical. Proof: append-store-compaction 10/0
+  (5 new; negative control pre-fix exports absent), neighbours
+  57/0 across 6 files, brand-inventory regen 13/0,
+  `docs/assets/append-store-compaction-2-2026-12-26.txt`.
+  Logic-only, no screenshots. Residual: full sharded verify
+  still owed (never sum across heads).
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

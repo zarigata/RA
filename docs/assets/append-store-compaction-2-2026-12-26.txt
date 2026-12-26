@@ -1,0 +1,12 @@
+Append-store compaction residual (loop 1746Z, 2026-12-26)
+Pre-fix probe on bfc945f: experience 23,040,537 B grew on append;
+mailbox 11,200,000 B grew; mission.log 10,440,000 B grew.
+Post-fix same probe: experience 1,185 B (folded, reinforcements
+120,000 preserved), mailbox 4,193,916 B (reader tail + new),
+mission.log 1,048,221 B (1 MiB tail + new). Caps PROVISIONAL:
+experience 16 MiB (< 32 MiB read cap; truncated load never
+compacts), mailbox 8 MiB -> 4 MiB tail, mission 4 MiB -> 1 MiB.
+Tests: append-store-compaction 10/0 (5 new; negative control
+pre-fix exports absent 0 pass/1 error), neighbours 57/0 across
+6 files, brand-inventory regen 13/0. Logic-only, no screenshots.
+Full sharded verify still owed (never sum across heads).

@@ -10478,6 +10478,36 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegating); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory + contention fails owed quiet-tree solo
     re-runs.
+  - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
+    session/config enum hostile re-read bounds DONE 2026-12-26
+    (loop 0916Z):** probe pre-fix startFullscreen consumed
+    session/config effort/permissionMode/editReview/model raw
+    (legacy path bounded since loop 0446Z) — junk config (100k
+    effort/mode/model, object edit_review with throwing toString)
+    reached status line, /mode echo (raw-throw), broker and run
+    opts, persistSessionPrefs re-persisted junk into the session
+    store forever, hostile config getter raw-threw, /model
+    mega-arg persisted and echoed unbounded. Now PROVISIONAL:
+    one shared guarded one-read snapshot `resolveTuiPrefs`
+    (legacy.ts) for both TUI paths — enum-validated, model
+    capped 256/control-free, precedence opts > session > config
+    > default, hostile values never stringified; persist writes
+    only the bounded model; /model refuses mega/invalid arg by
+    name, unknown mode/effort echoes capped 64; sane shapes
+    unchanged. Proof: +7 tests tui-fullscreen-prefs-bounds (622
+    offline entries), negative control 0 pass/1 fail/1 error
+    pre-fix, scoped neighbours 11 pass/0 fail, full sharded at
+    b070530 anubis 590 pass/5 skip/0 fail, ra 7,234 pass/2
+    skip/30 fail -- 29 timeout-class contention + 1
+    brand-inventory drift (regen, solo brand+drift 16/0), none
+    in the touched surface, no clean single-pass green claimed,
+    solo re-runs of the 29 owed a quiet tree. Logs: goal
+    hidden_files claims/verify-0916/. Logic-only, no
+    screenshots. Residual: W1-m delegate queue beyond
+    fullscreen prefs (config theme/statusline/keybinds re-reads
+    in tui/app; remaining legion/* runtime files);
+    CONFIG_FILE_MAX_BYTES director-gated; contention fails owed
+    quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond run-cli: legion pilot/tool-workers
     hostile re-read bounds DONE 2026-12-26 (loop 0846Z):** probe
     pre-fix hostile patch key injected arbitrary code into the

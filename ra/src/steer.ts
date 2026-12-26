@@ -5,7 +5,7 @@
 // subagents resume by re-spawning with their prior output as
 // context (resumeSubagentTask builds that prompt).
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readTextFileTail } from "./server/bounded-json.ts";
 import { dirname, join } from "node:path";
 import { RA_GLOBAL } from "../../anubis/src/config.ts";
@@ -13,6 +13,14 @@ import { normalizeSteerer } from "./shared-surface.ts";
 
 /** Mailbox drain cap (W1-m, PROVISIONAL): newest notes win. */
 export const STEER_READ_CAP_BYTES = 1024 * 1024;
+/** Append-store residual 3 (2026-12-26, PROVISIONAL): sendSteer
+ *  appended via flag:"a" (missed by the appendFileSync audit), so a
+ *  mailbox nobody drains (dead run) grew forever past the drain cap
+ *  — proven live at 3.0 MB, drain seeing only the newest tail.
+ *  Past this trigger the mailbox compacts to the reader-visible
+ *  tail before the new note lands; notes beyond the tail were
+ *  already invisible to drain, so nothing readable is lost. */
+export const STEER_COMPACT_BYTES = 2 * STEER_READ_CAP_BYTES;
 /** Entry bounds (W1-m, PROVISIONAL): a steering note is an
  * instruction injected mid-run, so junk/oversize is refused or
  * dropped by name — never silently truncated into a different
@@ -69,9 +77,29 @@ export function sendSteer(key: string, text: string, from = "user"): SteerNote {
   // runs additionally require a named human (shared-surface.ts).
   const note: SteerNote = { text, from: normalizeSteerer(from), ts: Date.now() };
   const p = steerPath(safeKey);
+  const line = `${JSON.stringify(note)}\n`;
   try {
     mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, `${JSON.stringify(note)}\n`, { flag: "a" });
+    // Compaction (residual 3): atomic tmp+rename keeping the
+    // reader-visible tail + the new note. Any failure falls back
+    // to the plain append — a note is never lost to compaction.
+    // Under the trigger the append is byte-identical to before.
+    let compacted = false;
+    try {
+      if (statSync(p).size > STEER_COMPACT_BYTES) {
+        const tail = readTextFileTail(p, STEER_READ_CAP_BYTES);
+        if (tail.ok) {
+          const tmp = `${p}.tmp.${process.pid}`;
+          try {
+            const kept = tail.text && !tail.text.endsWith("\n") ? `${tail.text}\n` : tail.text;
+            writeFileSync(tmp, kept + line, "utf-8");
+            renameSync(tmp, p);
+            compacted = true;
+          } catch { try { unlinkSync(tmp); } catch { /* best effort */ } }
+        }
+      }
+    } catch { /* missing/unreadable mailbox: plain append below */ }
+    if (!compacted) writeFileSync(p, line, { flag: "a" });
   } catch (e) {
     // Code only: the raw error echoes the full mailbox path.
     const code = (e as { code?: unknown })?.code;

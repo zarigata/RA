@@ -1,0 +1,15 @@
+Append-store compaction residual 3: steer mailbox + key-trace (loop 1846Z, 2026-12-26)
+Pre-fix probe on 8421b29: 3,007,600 B steer mailbox (200 valid notes,
+never drained) grew to 3,007,657 B on sendSteer — append via
+flag:"a" was missed by the appendFileSync audit; drain reads only
+the newest 1 MiB tail (70 of ~201 notes visible), so a dead run's
+mailbox grew forever. Sibling: TUI key-trace START line appended to
+/tmp/ra-key-trace.log on every fullscreen launch, tracing off.
+Post-fix: mailbox past PROVISIONAL 2 MiB trigger compacts atomically
+to the reader-visible 1 MiB tail + new note (beyond-tail notes were
+already invisible to drain; nothing readable lost), plain-append
+fallback, tmp cleanup, under-trigger appends byte-identical;
+key-trace START gated behind RA_KEY_TRACE=1 with the rest.
+Tests: steer-append-compaction 6/0 registered offline (negative
+control pre-fix: export absent, suite fails; growth proven by the
+live probe above), neighbours 46/0 combined. Logic-only, no screenshots.

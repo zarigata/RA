@@ -1029,6 +1029,31 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   under contention, explicit 20 s timeouts added, solo 5/0.
   No clean single-pass green claimed. Logs goal hidden_files
   claims/verify-1816/.
+- [x] Append-store compaction residual 3: steer mailbox +
+  key-trace (2026-12-26 loop 1846Z): sendSteer appended via
+  flag:"a" (missed by the appendFileSync audit), so a mailbox
+  nobody drains (dead run) grew forever past the 1 MiB drain
+  cap (proven live on 8421b29: 3,007,600 B grew to 3,007,657 B
+  on send, drain seeing 70 of ~201 notes). Now PROVISIONAL
+  2 MiB trigger compacts atomically to the reader-visible
+  1 MiB tail + new note (beyond-tail notes already invisible
+  to drain, nothing readable lost), plain-append fallback,
+  tmp cleanup, under-trigger appends byte-identical. Sibling:
+  TUI key-trace START line appended to /tmp/ra-key-trace.log
+  on every fullscreen launch with tracing off — gated behind
+  RA_KEY_TRACE=1. Proof: steer-append-compaction 6/0
+  registered offline (negative control pre-fix export absent;
+  growth proven by live probe), neighbours 46/0 combined,
+  `docs/assets/append-store-compaction-4-2026-12-26.txt`.
+  Logic-only, no screenshots. Residuals: selfheal BUGS.md +
+  setup .env user-owned (no compaction by design, unchanged).
+  Full explicit-list sharded at this slice (temp HOME, 6
+  parallel shards, 577 ra + 59 anubis entries): ra 6,720
+  pass/18 fail — 16 timeout-class contention (>5 s) + 2
+  pack-inventory temp-HOME (solo real-HOME 7/0; offline-drift
+  + brand-inventory + new suite solo 22/0); anubis 586 pass/
+  2 skip/0 fail. No clean single-pass green claimed. Logs
+  goal hidden_files claims/verify-1846/.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

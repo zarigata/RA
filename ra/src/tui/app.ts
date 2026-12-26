@@ -99,9 +99,13 @@ export async function startTui(rawOpts: TuiOptions): Promise<void> {
 }
 
 async function startFullscreen(opts: TuiOptions): Promise<void> {
-  try { writeFileSync("/tmp/ra-key-trace.log", `START pid=${process.pid} build=${RA_VERSION}\n`, { flag: "a" }); } catch {}
   /** Debug key/abort tracing: RA_KEY_TRACE=1 appends every decoded key event. */
   const keyTrace = process.env.RA_KEY_TRACE === "1";
+  // Append-store residual 3 (2026-12-26): the START line appended
+  // unconditionally on every fullscreen launch, growing
+  // /tmp/ra-key-trace.log forever even with tracing off. Gate it
+  // with the rest of the trace.
+  if (keyTrace) { try { writeFileSync("/tmp/ra-key-trace.log", `START pid=${process.pid} build=${RA_VERSION}\n`, { flag: "a" }); } catch {} }
   const keyLog = (m: string) => { try { writeFileSync("/tmp/ra-key-trace.log", `${Date.now()} ${m}\n`, { flag: "a" }); } catch {} };
   const config = applyEnvOverrides(applyProjectOverride(loadRaConfig(ANUBIS_HOME), opts.cwd));
   setPriceOverrides(priceOverridesFromConfig(config));

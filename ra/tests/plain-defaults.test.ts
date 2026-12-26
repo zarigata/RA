@@ -89,7 +89,7 @@ describe("plain default palette", () => {
   });
   test("TUI defaults to stone; saved/config theme still honoured (pin)", () => {
     const app = src("src/tui/app.ts");
-    expect(app).toContain('savedTheme ?? config.theme ?? "stone"');
+    expect(app).toContain('savedTheme ?? display.configTheme ?? "stone"'); // W1-m loop 0946Z bounded snapshot
     expect(app).not.toContain('?? "pharaonic"');
   });
 });

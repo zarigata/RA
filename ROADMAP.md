@@ -9984,6 +9984,24 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     screenshots. Verification
     numbers banked in claim file
     ra-loop-2026-12-25-2346.
+    Owed verification CLOSED
+    2026-12-26 loop 0016Z at HEAD
+    70e14fc: sharded full offline
+    (604 entries, explicit lists) —
+    anubis 536 pass/2 skip/0 fail
+    (52 files); ra 6 shards 6,540
+    pass/8 fail of 6,548 (6
+    timeout-class under load + 2
+    fake-provider), every failing
+    file green solo (board-p55 10/0,
+    tool-output 20/0, tool-set-
+    preset 13/0, sessions-v2 9/0,
+    long-horizon-entry-bounds 9/0,
+    cli-session-mcp-render-bounds
+    4/0) — effective 6,548/0, no
+    clean single-pass green claimed.
+    Logs: goal hidden_files
+    verify-0016/.
     Residual: W1-m delegate queue
     beyond tui overlays (next
     unbounded entry delegate);

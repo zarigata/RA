@@ -10058,6 +10058,56 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     director-gated; pack-inventory
     live-tree fails owed a quiet-tree
     run.
+  - [x] **W1-m delegate beyond
+    routing: anubis endpoint-
+    errors.ts entry bounds DONE
+    2026-12-26 (loop 0116Z):** module
+    claimed never-throws yet
+    throwing header get()/getters,
+    Symbol/non-string header values,
+    null classify input, throwing
+    input getters, non-string
+    errorCode/message/body and junk
+    scrub caps raw-threw,
+    cancelled:"false" classified
+    cancelled, junk headers coerced
+    via valueOf, class list mutable.
+    Now PROVISIONAL: safe accessors
+    (unreadable = absent/unknown),
+    exact booleans only, real
+    strings only, own-key record
+    headers, scrub scan/cap bounds,
+    ENDPOINT_FAILURE_CLASSES frozen;
+    sane output byte-identical
+    (snapshot old-vs-new 0 diffs).
+    Proof: +5 tests endpoint-errors-
+    entry-bounds (606 offline
+    entries), negative control
+    pre-fix 1 pass/4 fail, scoped
+    neighbours 30/0, full sharded
+    at 5394fed anubis 545/2skip/0
+    (54 files), ra 6,540 pass/8
+    fail of 6,548 (timeout/fake-
+    provider shard flakes), every
+    failing file green solo
+    (board-p55 10/0, tool-output
+    20/0, tool-set-preset 13/0,
+    sessions-v2 9/0, cli-session-
+    mcp-render-bounds 4/0)
+    — effective 6,548/0, no clean
+    single-pass green claimed.
+    Logs: goal hidden_files
+    verify-0116/. Logic-only, no
+    screenshots.
+    Residual: W1-m delegate queue
+    beyond endpoint-errors (next
+    unbounded entry delegate;
+    provider-error/pipeline/
+    anthropic lack W1-m markers);
+    CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory
+    live-tree fails owed a quiet-tree
+    run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

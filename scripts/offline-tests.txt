@@ -621,3 +621,4 @@ ra/tests/legion-scheduler-hostile-entry-bounds.test.ts
 ra/tests/legion-lead-hostile-entry-bounds.test.ts
 ra/tests/legion-run-cli-hostile-entry-bounds.test.ts
 ra/tests/legion-pilot-toolworkers-hostile-reread-bounds.test.ts
+ra/tests/legion-usage-hostile-reread-bounds.test.ts

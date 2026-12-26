@@ -66,6 +66,30 @@ function sanitiseTokens(value: unknown): number {
 export const USAGE_COST_MAX_USD = 1_000_000_000;
 /** Report-count cap per reconcile: excess reports count as ignored. */
 export const USAGE_REPORTS_MAX = 100_000;
+/** Report-id cap (PROVISIONAL): oversize/control-char ids are ignored
+ *  and never retained in the run-wide dedupe registry. */
+export const USAGE_REPORT_ID_CHARS_MAX = 512;
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/** Guarded one-read field access: a throwing getter/proxy reads as
+ *  `fallback`, never propagates (messages could carry secrets). */
+function readField(obj: unknown, key: string, fallback: unknown): unknown {
+  try {
+    if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return fallback;
+    return (obj as Record<string, unknown>)[key];
+  } catch {
+    return fallback;
+  }
+}
+
+/** Bounded control-free id, or undefined for junk/oversize shapes. */
+function saneReportId(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length > USAGE_REPORT_ID_CHARS_MAX + 64) return undefined;
+  const id = raw.trim();
+  if (!id || id.length > USAGE_REPORT_ID_CHARS_MAX || CONTROL_CHARS.test(id)) return undefined;
+  return id;
+}
 
 function sanitiseCost(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > USAGE_COST_MAX_USD)
@@ -75,11 +99,12 @@ function sanitiseCost(value: unknown): number | undefined {
 
 /** Hostile-input-proof one usage figure. Non-objects read as zero. */
 export function sanitiseUsage(raw: unknown): SanitisedUsage {
-  const r = (raw ?? {}) as Record<string, unknown>;
-  const costUsd = sanitiseCost(r.costUsd);
+  // Guarded one-read per figure: a throwing getter zeroes only its
+  // own figure; readable figures survive.
+  const costUsd = sanitiseCost(readField(raw, "costUsd", undefined));
   return {
-    tokensIn: sanitiseTokens(r.tokensIn),
-    tokensOut: sanitiseTokens(r.tokensOut),
+    tokensIn: sanitiseTokens(readField(raw, "tokensIn", undefined)),
+    tokensOut: sanitiseTokens(readField(raw, "tokensOut", undefined)),
     ...(costUsd !== undefined ? { costUsd } : {}),
   };
 }
@@ -107,9 +132,26 @@ export function reconcileUsage(
   const b = sanitiseUsage(base);
   // Entry bounds (W1-m residual): non-array appended / junk seen
   // registry read as empty/fresh instead of crashing accounting.
-  const reports = Array.isArray(appended) ? appended : [];
-  const registry = seen instanceof Set ? seen : new Set<string>();
-  const selfKey = typeof selfId === "string" ? selfId.trim() : undefined;
+  // Hostile re-read bounds (W1-m 2026-12-26): proxy arrays, throwing
+  // element/field getters and an evil registry degrade to
+  // ignored/fresh — accounting never throws, never double-counts.
+  let registry: Set<string> = seen instanceof Set ? seen : new Set<string>();
+  const registryHas = (id: string): boolean => {
+    try {
+      return registry.has(id);
+    } catch {
+      registry = new Set<string>(); // evil registry: fresh, as junk seen
+      return false;
+    }
+  };
+  const registryAdd = (id: string): void => {
+    try {
+      registry.add(id);
+    } catch {
+      registry = new Set<string>([id]);
+    }
+  };
+  const selfKey = saneReportId(selfId);
   let appendedTokensIn = 0;
   let appendedTokensOut = 0;
   let appendedCostUsd: number | undefined;
@@ -117,16 +159,33 @@ export function reconcileUsage(
   let reportsIgnored = 0;
   const add = (a: number, n: number) => Math.min(a + n, Number.MAX_SAFE_INTEGER);
 
-  if (reports.length > USAGE_REPORTS_MAX) reportsIgnored += reports.length - USAGE_REPORTS_MAX;
-  for (const report of reports.slice(0, USAGE_REPORTS_MAX)) {
-    const rawId = (report as UsageReport | null)?.id;
-    if (!report || typeof report !== "object" || typeof rawId !== "string" || !rawId.trim()) {
+  let reportCount = 0;
+  try {
+    if (Array.isArray(appended)) reportCount = appended.length;
+  } catch {
+    reportsIgnored++; // unreadable array: dropped, counted once
+  }
+  if (reportCount > USAGE_REPORTS_MAX) reportsIgnored += reportCount - USAGE_REPORTS_MAX;
+  const scan = Math.min(reportCount, USAGE_REPORTS_MAX);
+  for (let i = 0; i < scan; i++) {
+    let report: unknown;
+    try {
+      report = (appended as unknown[])[i];
+    } catch {
+      reportsIgnored++;
+      continue;
+    }
+    if (!report || typeof report !== "object") {
       reportsIgnored++;
       continue;
     }
     // Whitespace variants of one id are the same spend.
-    const id = rawId.trim();
-    if (registry.has(id)) {
+    const id = saneReportId(readField(report, "id", undefined));
+    if (id === undefined) {
+      reportsIgnored++;
+      continue;
+    }
+    if (registryHas(id)) {
       reportsIgnored++;
       continue;
     }
@@ -134,8 +193,11 @@ export function reconcileUsage(
     // skipped (in-session / self re-report): that spend is already
     // inside some base usage, so a later appended re-report of the
     // same id — same task or another — must not add it again.
-    registry.add(id);
-    if (report.inSession === true || (selfKey !== undefined && id === selfKey)) {
+    registryAdd(id);
+    // Unreadable inSession ignores the report: when we cannot prove
+    // the spend is outside the base, never risk double-counting it.
+    const inSession = readField(report, "inSession", "unreadable");
+    if (inSession === true || inSession === "unreadable" || (selfKey !== undefined && id === selfKey)) {
       reportsIgnored++;
       continue;
     }
@@ -170,6 +232,13 @@ export function reconcileUsage(
  * anything else reads as no reported spend.
  */
 export function usageFromError(err: unknown, selfId?: string, seen?: Set<string>): ReconciledUsage {
-  const e = (err ?? {}) as { usage?: unknown; appendedUsage?: UsageReport[] };
-  return reconcileUsage(e.usage, Array.isArray(e.appendedUsage) ? e.appendedUsage : undefined, selfId, seen);
+  const usage = readField(err, "usage", undefined);
+  const appendedUsage = readField(err, "appendedUsage", undefined);
+  let isArr = false;
+  try {
+    isArr = Array.isArray(appendedUsage);
+  } catch {
+    isArr = false;
+  }
+  return reconcileUsage(usage, isArr ? (appendedUsage as UsageReport[]) : undefined, selfId, seen);
 }

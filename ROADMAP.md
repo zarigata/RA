@@ -10393,6 +10393,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     on null opts before delegating); CONFIG_FILE_MAX_BYTES
     director-gated; pack-inventory live-tree fails owed a
     quiet-tree run.
+  - [x] **W1-m delegate beyond legacy: ra/src/workflows/types.ts
+    entry bounds DONE 2026-12-26 (loop 0516Z):** probe pre-fix
+    defineWorkflow was identity (null/junk/huge defs passed through,
+    caller mutation aliased the definition), WORKFLOW_ROLES a
+    mutable exported array (push/splice corrupted validation's
+    known-roles), WorkflowConfigError echoed 100k-char/control-char
+    messages and raw-threw on Symbol/hostile-toString. Now
+    PROVISIONAL: roles frozen; defineWorkflow refuses
+    non-plain-objects/throwing getters/over-cap containers
+    (1024, mirroring validate) by name and returns a snapshot
+    (semantic validation stays validateWorkflow's); error messages
+    bounded 8192 + control-stripped, hostile values never
+    stringified; sane inputs unchanged. Proof: +8 tests
+    workflow-types-entry-bounds (614 offline entries), negative
+    control 0 pass/1 fail pre-fix, scoped neighbours 54/1 timeout
+    flake green solo (workflows 19/0), full sharded at 183f659
+    anubis 590/5skip/0 (60 files, dir run), ra 6,582 pass/3 fail
+    of 6,585 (checkpoint timeout green solo 9/0; pack-inventory
+    live-tree 2 fail) -- effective 6,583/2, no clean single-pass
+    green claimed. Logs: goal hidden_files verify-0516/.
+    Logic-only, no screenshots. Residual: W1-m delegate queue
+    beyond workflows/types (benchmark/external/run, legion/*;
+    tui/app.ts startTui raw-throws on null opts before
+    delegating); CONFIG_FILE_MAX_BYTES director-gated;
+    pack-inventory live-tree fails owed a quiet-tree run.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

@@ -77,10 +77,28 @@ export function loadEvalStatusStore(path = defaultStatusPath()): EvalStatusStore
   return parsed;
 }
 
+/* Save-cap guard (2026-12-26): save wrote unbounded while load
+ * refuses over EVAL_STATUS_MAX_BYTES — proven live: a compact
+ * 1,035,203-byte store (200 records) loaded fine, then the bench-run
+ * final save re-serialised pretty to 1,053,416 bytes and every later
+ * load refused, bricking earned tuned labels. Records are earned
+ * state, never shed silently: pretty when it fits (byte-identical
+ * normal path), compact when only that fits, else refuse by name
+ * with the store untouched. UTF-8 bytes, not chars. */
 export function saveEvalStatusStore(store: EvalStatusStore, path = defaultStatusPath()): void {
+  const pretty = JSON.stringify(store, null, 2) + "\n";
+  let body = pretty;
+  if (Buffer.byteLength(pretty, "utf-8") > EVAL_STATUS_MAX_BYTES) {
+    const compact = JSON.stringify(store) + "\n";
+    const bytes = Buffer.byteLength(compact, "utf-8");
+    if (bytes > EVAL_STATUS_MAX_BYTES) {
+      throw new Error(`eval status store ${path} would serialise to ${bytes} bytes, over the ${EVAL_STATUS_MAX_BYTES}-byte read cap — refusing to write an unloadable store, left untouched (fix: prune stale tuned records by hand, then retry)`);
+    }
+    body = compact;
+  }
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(store, null, 2) + "\n");
+  writeFileSync(tmp, body);
   renameSync(tmp, path);
 }
 

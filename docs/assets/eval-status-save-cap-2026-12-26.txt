@@ -1,0 +1,14 @@
+Eval status store save-cap proof (2026-12-26 loop 2116Z, logic-only)
+Pre-fix (70553a8): compact eval-status.json at 1,035,203 bytes (200
+tuned records, cap EVAL_STATUS_MAX_BYTES 1,048,576) loaded fine;
+saveEvalStatusStore re-serialised pretty to 1,053,416 bytes. Reload
+threw too_large: earned tuned labels bricked short of hand-pruning
+or deleting the store and re-earning them. Bench-run final save is
+the live caller; growth path identical (unbounded record fields).
+Post-fix: saveEvalStatusStore writes pretty when it fits
+(byte-identical normal path), compact when only that fits (all
+records kept — earned labels never shed silently), else refuses by
+name with the store untouched. UTF-8 bytes, not chars.
+Tests: eval-status-save-cap 4/0 registered offline (negative
+control pre-fix 1 pass/3 fail), neighbours 102/0 across 5 files,
+bench.test solo 32/0 (first run 31/1 unnamed flake).

@@ -1144,6 +1144,28 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   anubis full 595 pass/5 skip/0 fail (61 files). Residual sibling:
   bench/status saveEvalStatusStore unbounded vs 1 MiB loader cap
   (earned tuned labels) — next slice candidate.
+- [x] Eval status store save/load cap symmetry (2026-12-26 loop
+  2116Z): saveEvalStatusStore wrote unbounded while
+  loadEvalStatusStore refuses over EVAL_STATUS_MAX_BYTES (1 MiB) —
+  proven live on 70553a8: compact 1,035,203-byte store (200 tuned
+  records) loaded, then the bench-run final save re-serialised
+  pretty to 1,053,416 bytes and every later load refused, bricking
+  earned tuned labels. Fix at the save funnel: pretty when it fits
+  (byte-identical normal path), compact when only that fits
+  (earned labels never shed silently), else refuse by name, store
+  untouched, UTF-8 bytes. Proof: eval-status-save-cap 4/0
+  registered offline (negative control pre-fix 1 pass/3 fail),
+  neighbours 102/0 across 5 files, bench.test solo 32/0 (first
+  31/1 unnamed flake), `docs/assets/eval-status-save-cap-2026-12-26.txt`.
+  Logic-only, no screenshots. Full sharded verify (4 shards, temp
+  HOME, claims/verify-2116.log): ra offline 6,752 pass/4 fail
+  across 585 files — pack-inventory x2 temp-HOME (solo real-HOME
+  7/0), tmp-leak + brand-inventory drift from the new test file
+  (fixed, solo 18/0) -> effective 6,756/0; anubis 586 pass/
+  2 skip/0 fail (59 files, temp HOME). Residual candidates:
+  tui/history save (200 entries x 16,384 chars can cross 4 MiB
+  multibyte) and approvals APPROVALS_CONFIG_MAX_BYTES
+  `16 * 10216 * 1024` (typo-looking, ~160 MiB) — next audit.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

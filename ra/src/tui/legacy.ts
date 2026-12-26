@@ -97,6 +97,56 @@ export function snapshotLegacyTuiOptions(raw: unknown, label = "legacy TUI"): { 
   return { options, dropped };
 }
 
+export interface ResolvedTuiPrefs {
+  effort: "low" | "standard" | "high";
+  permissionMode: "ask" | "auto" | "read-only" | "plan";
+  editReview: "review" | "auto";
+  /** Bounded model to apply, or undefined when no source is usable. */
+  model: string | undefined;
+}
+
+/**
+ * W1-m fullscreen session/config enum hostile re-read bounds
+ * (loop 0916Z, PROVISIONAL): the legacy path bounded these fields
+ * inline (loop 0446Z) but startFullscreen consumed session/config
+ * effort/permissionMode/editReview/model raw — junk config values
+ * (100k chars, object with throwing toString) reached the status
+ * line, /mode echo, broker and run opts, persistSessionPrefs
+ * wrote them back into the session store forever, and a hostile
+ * getter raw-threw. One guarded snapshot for both paths: every
+ * field read exactly once through safe getters, enums validated,
+ * model capped/control-free; precedence opts > session > config
+ * > default and sane shapes unchanged. Hostile values are never
+ * stringified/echoed.
+ */
+export function resolveTuiPrefs(opts: unknown, session: unknown, config: unknown): ResolvedTuiPrefs {
+  const cleanModel = (v: unknown): string | undefined => {
+    const s = legacyCleanString(v, LEGACY_MODEL_MAX_CHARS);
+    return s && !/\s/.test(s) ? s : undefined;
+  };
+  const permission = legacySafeGet(config, "permission");
+  const permissionModeRaw = permission && typeof permission === "object" && !Array.isArray(permission)
+    ? legacySafeGet(permission, "mode")
+    : undefined;
+  return {
+    effort: legacyEnum(legacySafeGet(opts, "effort"), ["low", "standard", "high"] as const)
+      ?? legacyEnum(legacySafeGet(session, "effort"), ["low", "standard", "high"] as const)
+      ?? legacyEnum(legacySafeGet(config, "effort"), ["low", "standard", "high"] as const)
+      ?? "standard",
+    permissionMode: legacyEnum(legacySafeGet(opts, "permissionMode"), ["ask", "auto", "read-only", "plan"] as const)
+      ?? legacyEnum(legacySafeGet(session, "permissionMode"), ["ask", "auto", "read-only", "plan"] as const)
+      ?? legacyEnum(permissionModeRaw, ["ask", "auto", "read-only", "plan"] as const)
+      ?? "ask",
+    editReview: legacyEnum(legacySafeGet(opts, "editReview"), ["review", "auto"] as const)
+      ?? legacyEnum(legacySafeGet(session, "editReview"), ["review", "auto"] as const)
+      ?? legacyEnum(legacySafeGet(config, "edit_review"), ["review", "auto"] as const)
+      ?? "auto",
+    model: cleanModel(legacySafeGet(opts, "model"))
+      ?? cleanModel(legacySafeGet(session, "modelOverride"))
+      ?? cleanModel(legacySafeGet(config, "model")),
+  };
+}
+
 export async function startLegacyTui(rawOpts: TuiOptions): Promise<void> {
   const { options: opts, dropped } = snapshotLegacyTuiOptions(rawOpts);
   if (dropped.length) {
@@ -123,28 +173,18 @@ export async function startLegacyTui(rawOpts: TuiOptions): Promise<void> {
   // P8 W1-B1/B3/B5: persisted front-door state + approval surfaces.
   // W1-m: a session/config written by an older junk entry must not
   // re-persist its bogus enums or oversized modelOverride forever.
-  let effort: "low" | "standard" | "high" =
-    opts.effort ?? legacyEnum(session.effort, ["low", "standard", "high"] as const) ??
-    legacyEnum(config.effort, ["low", "standard", "high"] as const) ?? "standard";
-  let permissionMode: "ask" | "auto" | "read-only" | "plan" =
-    opts.permissionMode ?? legacyEnum(session.permissionMode, ["ask", "auto", "read-only", "plan"] as const) ??
-    legacyEnum(config.permission?.mode, ["ask", "auto", "read-only", "plan"] as const) ?? "ask";
-  let editReview: "review" | "auto" =
-    opts.editReview ?? legacyEnum(session.editReview, ["review", "auto"] as const) ??
-    legacyEnum(config.edit_review, ["review", "auto"] as const) ?? "auto";
-  const cleanModel = (v: unknown): string | undefined => {
-    const s = legacyCleanString(v, LEGACY_MODEL_MAX_CHARS);
-    return s && !/\s/.test(s) ? s : undefined;
-  };
-  if (opts.model) { session.modelOverride = opts.model; config.model = opts.model; }
-  else if (cleanModel(session.modelOverride)) config.model = cleanModel(session.modelOverride)!;
-  else if (session.modelOverride !== undefined) session.modelOverride = cleanModel(config.model);
+  const prefs = resolveTuiPrefs(opts, session, config);
+  let effort = prefs.effort;
+  let permissionMode = prefs.permissionMode;
+  let editReview = prefs.editReview;
+  if (prefs.model) { session.modelOverride = prefs.model; config.model = prefs.model; }
+  else if (session.modelOverride !== undefined) session.modelOverride = undefined;
   if (session.inProgress) { session.inProgress = undefined; console.log(`${APP_NAME}: previous turn was interrupted — session restored (/rewind returns to the last checkpoint).`); }
   const persistPrefs = () => {
     session.effort = effort;
     session.permissionMode = permissionMode;
     session.editReview = editReview;
-    session.modelOverride = config.model;
+    session.modelOverride = resolveTuiPrefs({ model: config.model }, {}, {}).model;
     if (!remoteOk) saveSession(session);
   };
   persistPrefs();

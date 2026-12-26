@@ -26,7 +26,7 @@ import { activeRunCount } from "../execution.ts";
 import { expandMentionsWithImages } from "../tools/index.ts";
 import { collectToolCallEvent, toolCallsFromError, type CollectedToolCall } from "../run-events.ts";
 import { loadUsage, buildReport, formatCost, setPriceOverrides, priceOverridesFromConfig } from "../../../anubis/src/cost.ts";
-import { startLegacyTui, snapshotLegacyTuiOptions, type TuiOptions } from "./legacy.ts";
+import { startLegacyTui, snapshotLegacyTuiOptions, resolveTuiPrefs, type TuiOptions } from "./legacy.ts";
 import { highlightMatches } from "./fuzzy.ts";
 import { searchPalette, groupRows, collectProjectFiles, nativeCommandEntries, skillPaletteEntries, sessionPaletteEntries, themeProblemEntries, type PaletteEntry, type PaletteRow } from "./palette.ts";
 import { loadPrefs, savePrefs, shouldOnboard, type TuiPrefs } from "./prefs.ts";
@@ -116,14 +116,18 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   }
   // P8 W1-B2/B5: launch flags + persisted session state (model switch,
   // effort, permission mode, edit review) survive restarts.
-  let effort: import("../harness/wiring.ts").UserEffort = opts.effort ?? session.effort ?? config.effort ?? "standard";
-  let permissionMode: import("../approvals.ts").PermissionMode = opts.permissionMode ?? session.permissionMode ?? config.permission?.mode ?? "ask";
-  let editReview: "review" | "auto" = opts.editReview ?? session.editReview ?? config.edit_review ?? "auto";
-  if (opts.model) {
-    session.modelOverride = opts.model;
-    config.model = opts.model;
-  } else if (session.modelOverride) {
-    config.model = session.modelOverride;
+  // W1-m (loop 0916Z): resolve through the bounded one-read snapshot
+  // shared with legacy — junk session/config enums/model must not
+  // reach the status line, broker, run opts, or be re-persisted.
+  const sessionPrefs = resolveTuiPrefs(opts, session, config);
+  let effort: import("../harness/wiring.ts").UserEffort = sessionPrefs.effort;
+  let permissionMode: import("../approvals.ts").PermissionMode = sessionPrefs.permissionMode;
+  let editReview: "review" | "auto" = sessionPrefs.editReview;
+  if (sessionPrefs.model) {
+    session.modelOverride = sessionPrefs.model;
+    config.model = sessionPrefs.model;
+  } else if (session.modelOverride !== undefined) {
+    session.modelOverride = undefined;
   }
   const crashedTurn = session.inProgress !== undefined;
   if (crashedTurn) session.inProgress = undefined;
@@ -131,7 +135,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     session.effort = effort;
     session.permissionMode = permissionMode;
     session.editReview = editReview;
-    session.modelOverride = config.model;
+    session.modelOverride = resolveTuiPrefs({ model: config.model }, {}, {}).model;
     if (!remoteOk) saveSession(session);
   };
   persistSessionPrefs();
@@ -1039,7 +1043,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     switch (cmd) {
       case "/mode": {
         if (!arg) { push("info", t("permission mode: {0} — /mode ask|auto|read-only|plan", permissionMode)); scheduleRender(); return true; }
-        if (!["ask", "auto", "read-only", "plan"].includes(arg)) { push("activity", t("unknown mode '{0}' — ask|auto|read-only|plan", arg)); scheduleRender(); return true; }
+        if (!["ask", "auto", "read-only", "plan"].includes(arg)) { push("activity", t("unknown mode '{0}' — ask|auto|read-only|plan", arg.slice(0, 64))); scheduleRender(); return true; }
         permissionMode = arg as typeof permissionMode;
         broker.setMode(permissionMode);
         persistSessionPrefs();
@@ -1049,7 +1053,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       }
       case "/effort": {
         if (!arg) { push("info", t("reasoning effort: {0} — /effort low|standard|high", effort)); scheduleRender(); return true; }
-        if (!["low", "standard", "high"].includes(arg)) { push("activity", t("unknown effort '{0}' — low|standard|high", arg)); scheduleRender(); return true; }
+        if (!["low", "standard", "high"].includes(arg)) { push("activity", t("unknown effort '{0}' — low|standard|high", arg.slice(0, 64))); scheduleRender(); return true; }
         effort = arg as typeof effort;
         persistSessionPrefs();
         push("info", t("reasoning effort → {0} (saved to session; mapped per harness profile)", effort));
@@ -1066,6 +1070,12 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       }
       case "/model": {
         if (!arg) { openPalette("model:"); return true; }
+        // W1-m (loop 0916Z): a pasted mega-arg must not become the
+        // persisted model or echo unbounded; refuse by name.
+        if (!resolveTuiPrefs({ model: arg }, {}, {}).model) {
+          push("activity", t("model id too long or invalid (max 256 chars, no spaces) — unchanged"));
+          scheduleRender(); return true;
+        }
         config.model = arg;
         persistSessionPrefs();
         push("info", t("model → {0} (saved to session; harness re-resolves per model)", arg));

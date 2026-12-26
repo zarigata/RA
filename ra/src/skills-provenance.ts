@@ -10,7 +10,7 @@
 // no surface ever presents imported code as RA-vouched.
 
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { readFileBounded, readJsonFileBounded } from "./server/bounded-json.ts";
 import { readDirEntriesBounded } from "./server/bounded-dir.ts";
 
@@ -94,7 +94,7 @@ export const PROVENANCE_MAX_SCRIPTS = 128;
 const PROVENANCE_TEXT_MAX = 4096;
 function validManifestRelPath(v: unknown): v is string {
   return typeof v === "string" && v.length > 0 && v.length <= 512 &&
-    !v.includes("\0") && !v.includes("\\") && !v.startsWith("/") &&
+    !/[\u0000-\u001f\u007f]/.test(v) && !v.includes("\\") && !v.startsWith("/") &&
     !/^[A-Za-z]:/.test(v) &&
     v.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
 }
@@ -108,6 +108,16 @@ function validFileRecord(v: unknown): v is ImportedFileRecord {
     // downstream (stat only, never hash-read), not an invalid entry.
     (f.bytes === undefined || (typeof f.bytes === "number" && Number.isInteger(f.bytes) &&
     f.bytes >= 0));
+}
+
+/** Skills provenance audit (2026-12-26, SEP-2640/Qwen installed-path
+ *  warning): manifest text is attacker-controlled when a repo ships a
+ *  forged .ra-import.json. Control chars in source/finalUrl/dates are
+ *  flattened (never a reason to drop the manifest — dropping it would
+ *  dress the skill up as non-imported) so no surface, above all the
+ *  model-facing trust frame, can be line-injected by provenance. */
+function flatProvenanceText(v: string): string {
+  return v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 /** Read + shape-check a manifest; null when absent or not ours. Never throws. */
@@ -144,16 +154,28 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
   for (const f of m.files.slice(0, PROVENANCE_MAX_FILES)) {
     if (!validFileRecord(f)) {
       const shown = f && typeof f === "object" && typeof (f as {path?:unknown}).path === "string"
-        ? String((f as {path:string}).path).slice(0, 128) : "(entry)";
+        ? flatProvenanceText(String((f as {path:string}).path)).slice(0, 128) || "(entry)" : "(entry)";
       tampered.push(`${shown} (invalid manifest entry — not verified, never read outside the skill)`);
       continue;
     }
     const p = join(skillDir, ...f.path.split("/"));
     let size: number;
     try {
-      const st = statSync(p);
-      if (!st.isFile()) { tampered.push(`${f.path} (unreadable since import)`); continue; }
-      size = st.size;
+      // Installed-path audit (2026-12-26): import never installs
+      // symlinks, so any symlinked component means the recorded file
+      // now resolves outside the skill dir — flag it and never read
+      // through it (a matching outside hash must not verify clean).
+      let cur = skillDir;
+      let linked = false;
+      let st: ReturnType<typeof lstatSync> | undefined;
+      for (const seg of f.path.split("/")) {
+        cur = join(cur, seg);
+        st = lstatSync(cur);
+        if (st.isSymbolicLink()) { linked = true; break; }
+      }
+      if (linked) { tampered.push(`${f.path} (symlink since import — not verified, never read outside the skill)`); continue; }
+      if (!st!.isFile()) { tampered.push(`${f.path} (unreadable since import)`); continue; }
+      size = st!.size;
     } catch {
       tampered.push(`${f.path} (missing since import)`);
       continue;
@@ -166,6 +188,12 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
   }
   const known = new Set(m.files.filter(validFileRecord).map((f) => f.path));
   try {
+    // A symlinked scripts/ would list an outside directory's names
+    // into provenance; flag it instead of scanning through it.
+    if (lstatSync(join(skillDir, "scripts")).isSymbolicLink()) {
+      tampered.push("scripts/ (symlink since import — not scanned, never read outside the skill)");
+      throw new Error("scripts symlink");
+    }
     const scan = readDirEntriesBounded(join(skillDir, "scripts"), PROVENANCE_SCRIPTS_MAX_ENTRIES);
     for (const entry of scan.entries) {
       const rel = `scripts/${entry.name}`;
@@ -174,12 +202,12 @@ export function skillProvenance(skillDir: string): SkillProvenance | undefined {
     if (scan.truncated) tampered.push(`scripts/ (more than ${PROVENANCE_SCRIPTS_MAX_ENTRIES} entries — too many to verify since import)`);
   } catch { /* no scripts dir: nothing added */ }
   return {
-    source: m.source,
-    ...(m.finalUrl ? { finalUrl: m.finalUrl } : {}),
-    importedAt: m.importedAt,
+    source: flatProvenanceText(m.source),
+    ...(m.finalUrl ? { finalUrl: flatProvenanceText(m.finalUrl) } : {}),
+    importedAt: flatProvenanceText(m.importedAt),
     untrusted: true,
     scripts: m.scripts.filter((x): x is string => validManifestRelPath(x)).slice(0, PROVENANCE_MAX_SCRIPTS),
     tampered,
-    ...(typeof m.editedAt === "string" ? { editedAt: m.editedAt } : {}),
+    ...(typeof m.editedAt === "string" ? { editedAt: flatProvenanceText(m.editedAt).slice(0, 128) } : {}),
   };
 }

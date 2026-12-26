@@ -10652,10 +10652,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     weights pending; smoke-passed only); MCP Inspector 2.21
     follow-up (IPv6 blocked-address completeness +
     Server-Cards catalog-import provenance before any import
-    path); skills loading/provenance audit with the Dec 25
-    supply-chain item (SEP-2640 SHA-256 manifest pattern,
-    Qwen Code 0.32 installed-path execution as the warning).
-    See docs/META_LOG.md 2026-12-26.
+    path); skills loading/provenance audit DONE 2026-12-26
+    (loop 1246Z, below). See docs/META_LOG.md 2026-12-26.
+  - [x] **Skills loading/provenance audit DONE 2026-12-26
+    (loop 1246Z):** audit of load/import paths vs SEP-2640
+    SHA-256 manifest pattern + Qwen Code 0.32 installed-path
+    warning. Already sound: RA never executes skill scripts
+    (loader reads SKILL.md only, import strips exec bits),
+    MCP skills digest-pinned + approval-gated, project
+    symlink dir/SKILL.md refused, manifest traversal entries
+    invalid. Probe found one bounded hole class in
+    skills-provenance: a manifest entry through a symlinked
+    dir verified an OUTSIDE file clean by hash, a symlinked
+    scripts/ leaked outside filenames into provenance, and a
+    forged manifest source/path with newlines broke out of
+    the model-facing trust frame into a fake instruction
+    line. Now PROVISIONAL: any symlinked component of a
+    recorded file (or scripts/ itself) is tamper, never read
+    through; manifest text fields flattened of control chars
+    (manifest kept, untrusted label preserved — dropping it
+    would dress the skill as non-imported); control-char
+    paths invalid; trust frame flattens interpolation as
+    defence in depth. Sane provenance byte-identical. Proof:
+    +8 tests skills-provenance-symlink-injection (629 offline
+    entries), negative control 2 pass/6 fail pre-fix, scoped
+    new+supply-chain 19/0, wider skills neighbours 143/1
+    (1 timeout-class contention, solo new+supply-chain 19/0),
+    brand-inventory regen. Logic-only, no screenshots.
+    Residual: matrix-refresh + MCP Inspector items above;
+    compat-dir (~/.claude etc.) skills framed as user skills
+    with no provenance distinction — queued as audit residual
+    for a later slice; CONFIG_FILE_MAX_BYTES director-gated;
+    full sharded verify owed next run (clock) + contention
+    fails owed quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

@@ -10682,9 +10682,14 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: matrix-refresh + MCP Inspector items above;
     compat-dir (~/.claude etc.) skills framed as user skills
     with no provenance distinction — queued as audit residual
-    for a later slice; CONFIG_FILE_MAX_BYTES director-gated;
-    full sharded verify owed next run (clock) + contention
-    fails owed quiet-tree solo re-runs.
+    for a later slice; CONFIG_FILE_MAX_BYTES director-gated.
+    Full explicit-list sharded at 3184d0c: anubis 581 pass/2
+    skip/0 fail (58 entries), ra 6,644 pass/38 fail (571
+    entries, 6 shards) — all 38 timeout-class contention
+    (>5s), none in touched surface (new suite 8/8 in-shard;
+    brand+new solo 21/0 after regen), no clean single-pass
+    green claimed, solo re-runs owed a quiet tree. Logs: goal
+    hidden_files claims/verify-1246/.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

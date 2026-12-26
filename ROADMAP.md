@@ -10508,6 +10508,37 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     beyond display prefs (remaining legion/* runtime files);
     CONFIG_FILE_MAX_BYTES director-gated; contention fails owed
     quiet-tree solo re-runs.
+  - [x] **W1-m delegate beyond display prefs:
+    ra/src/legion/usage.ts hostile re-read bounds DONE
+    2026-12-26 (loop 1016Z):** probe pre-fix throwing getters
+    on report id/inSession/base tokensIn, a Proxy appended
+    array, a throwing element getter, an evil Set registry
+    and a throwing err.usage getter all threw raw
+    (secret-bearing messages) out of accounting; a 5M-char
+    report id was retained whole in the run-wide dedupe
+    registry; control-char ids accepted. Now PROVISIONAL:
+    guarded one-read snapshots per figure/report (throwing
+    figure zeroes only itself), ids capped 512/control-free
+    (oversize ignored, never retained), unreadable inSession
+    ignores + claims the id (never double-count), proxy/
+    throwing-element arrays degrade to ignored, evil
+    registry falls back fresh with in-call dedupe kept;
+    sane dedupe/inSession/self/cost shapes unchanged.
+    Proof: +8 tests legion-usage-hostile-reread-bounds (624
+    offline entries), negative control 0 pass/1 fail/1 error
+    pre-fix, scoped neighbours 31/0, full explicit-list
+    sharded at 68cdde7 anubis 581 pass/2 skip/0 fail (58
+    entries), ra 6,615 pass/31 fail (566 entries, 6 shards)
+    -- 30 timeout/contention-class + 1 brand-inventory
+    drift (regen, solo 21/0 with new suite), none in touched
+    surface, no clean single-pass green claimed, solo
+    re-runs owed a quiet tree. Logs: goal hidden_files
+    claims/verify-1016/. Logic-only, no screenshots.
+    Residual: W1-m delegate queue beyond legion/usage
+    (remaining legion/* runtime: budgets/cache/claims/
+    context/apply-profiles-cli hostile re-read audit);
+    CONFIG_FILE_MAX_BYTES director-gated; contention fails
+    owed quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond pilot/tool-workers: fullscreen
     session/config enum hostile re-read bounds DONE 2026-12-26
     (loop 0916Z):** probe pre-fix startFullscreen consumed

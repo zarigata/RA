@@ -73,21 +73,70 @@ export const PILOT_MAX_FIELD_CHARS = 256;
 export const PILOT_MAX_EVIDENCE_CHARS = 4_096;
 const TS_LITERAL_MAX_DEPTH = 8;
 const TS_LITERAL_MAX_ENTRIES = 128;
+/** PROVISIONAL hostile re-read caps (W1-m 2026-12-26): entry points
+ *  snapshot fields once (guarded) so a throwing/flipping getter can
+ *  neither raw-throw nor pass validation then render something else.
+ *  Patch keys must be plain identifiers — a hostile key previously
+ *  injected arbitrary code into the generated matrix source. */
+const PILOT_PATH_CHARS_MAX = 8_192;
+const PILOT_SOURCE_CHARS_MAX = 4 * 1024 * 1024;
+const PILOT_ENTRY_CHARS_MAX = 262_144;
+const PILOT_PATCH_STRING_CHARS_MAX = 8_192;
+const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-function tsLiteral(v: unknown, depth = 0): string {
-  if (depth > TS_LITERAL_MAX_DEPTH) throw new Error("legion pilot: patch literal nested too deep to render");
-  if (typeof v === "string") return JSON.stringify(v);
-  if (typeof v === "number") {
-    if (!Number.isFinite(v)) throw new Error("legion pilot: patch literal number must be finite");
-    return v >= 1000 ? v.toLocaleString("en-US").replace(/,/g, "_") : String(v);
+function readField(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== "object") return undefined;
+  try { return (obj as Record<string, unknown>)[key]; } catch { return undefined; }
+}
+function snapshotArray(v: unknown, max: number): unknown[] | null {
+  if (!Array.isArray(v)) return null;
+  let len: unknown;
+  try { len = v.length; } catch { return null; }
+  if (typeof len !== "number" || !Number.isInteger(len) || len < 0 || len > max) return null;
+  const out: unknown[] = [];
+  for (let i = 0; i < len; i++) {
+    try { out.push(v[i]); } catch { return null; }
   }
+  return out;
+}
+function clonePatch(v: unknown, depth: number): unknown {
+  const bad = () => new Error("legion pilot: patch literal is not renderable (plain data, identifier keys, bounded strings) — refusing");
+  if (depth > TS_LITERAL_MAX_DEPTH) throw bad();
+  if (typeof v === "string") {
+    if (v.length > PILOT_PATCH_STRING_CHARS_MAX) throw bad();
+    return v;
+  }
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) throw bad();
+    return v;
+  }
+  if (typeof v === "boolean" || v === null) return v;
   if (Array.isArray(v)) {
-    if (v.length > TS_LITERAL_MAX_ENTRIES) throw new Error("legion pilot: patch literal array too large to render");
-    return `[${v.map((x) => tsLiteral(x, depth + 1)).join(", ")}]`;
+    const items = snapshotArray(v, TS_LITERAL_MAX_ENTRIES);
+    if (!items) throw bad();
+    return items.map((x) => clonePatch(x, depth + 1));
   }
   if (v && typeof v === "object") {
+    let keys: string[];
+    try { keys = Object.keys(v); } catch { throw bad(); }
+    if (keys.length > TS_LITERAL_MAX_ENTRIES) throw bad();
+    const out: Record<string, unknown> = {};
+    for (const k of keys) {
+      if (!IDENT_RE.test(k) || k === "__proto__" || k === "constructor" || k === "prototype") throw bad();
+      out[k] = clonePatch(readField(v, k), depth + 1);
+    }
+    return out;
+  }
+  throw bad();
+}
+
+function tsLiteral(v: unknown, depth = 0): string {
+  // v is a clonePatch snapshot: plain bounded data, safe to walk.
+  if (typeof v === "string") return JSON.stringify(v);
+  if (typeof v === "number") return v >= 1000 ? v.toLocaleString("en-US").replace(/,/g, "_") : String(v);
+  if (Array.isArray(v)) return `[${v.map((x) => tsLiteral(x, depth + 1)).join(", ")}]`;
+  if (v && typeof v === "object") {
     const entries = Object.entries(v as Record<string, unknown>);
-    if (entries.length > TS_LITERAL_MAX_ENTRIES) throw new Error("legion pilot: patch literal object too large to render");
     return `{ ${entries.map(([k, val]) => `${k}: ${tsLiteral(val, depth + 1)}`).join(", ")} }`;
   }
   return JSON.stringify(v);
@@ -96,15 +145,24 @@ function tsLiteral(v: unknown, depth = 0): string {
 function saneCandidate(c: CandidateProfile): CandidateProfile {
   const bad = (what: string) => new Error(`legion pilot: candidate ${what} — refusing to render`);
   if (!c || typeof c !== "object" || Array.isArray(c)) throw bad("must be an object");
+  const out = {} as CandidateProfile;
   for (const k of ["id", "model", "family", "tier"] as const) {
-    if (typeof c[k] !== "string" || !c[k] || c[k].length > PILOT_MAX_FIELD_CHARS) throw bad(`${k} must be a non-empty string (max ${PILOT_MAX_FIELD_CHARS} chars)`);
+    const v = readField(c, k);
+    if (typeof v !== "string" || !v || v.length > PILOT_MAX_FIELD_CHARS) throw bad(`${k} must be a non-empty string (max ${PILOT_MAX_FIELD_CHARS} chars)`);
+    out[k] = v as never;
   }
-  if (!Array.isArray(c.aliases) || c.aliases.length > 32 || !c.aliases.every((a) => typeof a === "string" && a.length <= PILOT_MAX_FIELD_CHARS)) {
+  const aliases = snapshotArray(readField(c, "aliases"), 32);
+  if (!aliases || !aliases.every((a) => typeof a === "string" && a.length <= PILOT_MAX_FIELD_CHARS)) {
     throw bad("aliases must be a string array (max 32)");
   }
-  if (!c.patch || typeof c.patch !== "object" || Array.isArray(c.patch)) throw bad("patch must be an object");
-  if (typeof c.evidence !== "string" || c.evidence.length > PILOT_MAX_EVIDENCE_CHARS) throw bad(`evidence must be a string (max ${PILOT_MAX_EVIDENCE_CHARS} chars)`);
-  return c;
+  out.aliases = aliases as string[];
+  const patch = readField(c, "patch");
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw bad("patch must be an object");
+  out.patch = clonePatch(patch, 0) as Record<string, unknown>;
+  const evidence = readField(c, "evidence");
+  if (typeof evidence !== "string" || evidence.length > PILOT_MAX_EVIDENCE_CHARS) throw bad(`evidence must be a string (max ${PILOT_MAX_EVIDENCE_CHARS} chars)`);
+  out.evidence = evidence;
+  return out;
 }
 
 /** Render one matrix.ts profile entry from a candidate spec. */
@@ -127,23 +185,32 @@ export function renderProfileEntry(c: CandidateProfile): string {
  * when no such close exists.
  */
 export function insertMatrixEntries(source: string, entries: string[]): string | null {
+  if (typeof source !== "string" || source.length > PILOT_SOURCE_CHARS_MAX) {
+    throw new Error(`legion pilot: matrix source must be a string (max ${PILOT_SOURCE_CHARS_MAX} chars) — refusing`);
+  }
+  const snap = snapshotArray(entries, PILOT_MAX_CANDIDATES);
+  if (!snap || !snap.every((e) => typeof e === "string" && e.length <= PILOT_ENTRY_CHARS_MAX)) {
+    throw new Error(`legion pilot: entries must be a string array (max ${PILOT_MAX_CANDIDATES}, ${PILOT_ENTRY_CHARS_MAX} chars each) — refusing`);
+  }
   const marker = "  }),\n];\n";
   const start = source.indexOf("HARNESS_PROFILES");
   const idx = source.indexOf(marker, start >= 0 ? start : 0);
   if (idx < 0) return null;
-  return source.slice(0, idx) + `  }),\n${entries.join("\n")}\n];\n` + source.slice(idx + marker.length);
+  return source.slice(0, idx) + `  }),\n${(snap as string[]).join("\n")}\n];\n` + source.slice(idx + marker.length);
 }
 
 /** Insert entries before the HARNESS_PROFILES array close. Idempotent per id. */
 export function applyCandidatesToMatrix(source: string, candidates: CandidateProfile[]): { source: string; inserted: string[] } {
   if (typeof source !== "string") throw new Error("legion pilot: matrix source must be a string — refusing");
-  if (!Array.isArray(candidates) || candidates.length > PILOT_MAX_CANDIDATES) {
+  const snap = snapshotArray(candidates, PILOT_MAX_CANDIDATES);
+  if (!snap) {
     throw new Error(`legion pilot: candidates must be an array (max ${PILOT_MAX_CANDIDATES}) — refusing`);
   }
   if (insertMatrixEntries(source, []) === null) throw new Error("matrix insertion marker not found");
   const inserted: string[] = [];
   const entries: string[] = [];
-  for (const c of candidates) {
+  for (const raw of snap) {
+    const c = saneCandidate(raw as CandidateProfile);
     if (source.includes(`profile("${c.id}"`)) continue;
     entries.push(renderProfileEntry(c));
     inserted.push(c.id);
@@ -156,7 +223,7 @@ export function applyCandidatesToMatrix(source: string, candidates: CandidatePro
  *  plus slice-2's resolution pin (glm-5.2 now resolves to its own
  *  profile instead of the glm-5.3-flash family catch-all). */
 export function updateCountPins(testSource: string, total: number): string {
-  if (typeof testSource !== "string") throw new Error("legion pilot: test source must be a string — refusing");
+  if (typeof testSource !== "string" || testSource.length > PILOT_SOURCE_CHARS_MAX) throw new Error("legion pilot: test source must be a bounded string — refusing");
   // A junk total used to write literal NaN/-5 pins into the suite.
   if (typeof total !== "number" || !Number.isInteger(total) || total <= 0 || total > 100_000) {
     throw new Error(`legion pilot: profile total must be a positive integer (got ${String(total)}) — refusing to write count pins`);
@@ -184,7 +251,7 @@ export interface PilotPaths {
 }
 
 export function pilotPaths(cwd: string): PilotPaths {
-  if (typeof cwd !== "string") cwd = "";
+  if (typeof cwd !== "string" || cwd.length > PILOT_PATH_CHARS_MAX) cwd = "";
   return {
     cwd,
     matrixRel: "ra/src/harness/matrix.ts",
@@ -245,14 +312,21 @@ export async function runPilot(
   opts: { cwd: string; candidates?: CandidateProfile[]; emitTree?: TreeEmitter },
 ): Promise<PilotResult> {
   if (mode !== "legion" && mode !== "baseline") throw new Error(`legion pilot: mode must be "legion" or "baseline" (got ${String(mode)})`);
-  if (!opts || typeof opts !== "object" || typeof opts.cwd !== "string" || !opts.cwd) {
-    throw new Error("legion pilot: opts.cwd must be a non-empty string — refusing");
+  const optCwd = readField(opts, "cwd");
+  const optCandidates = readField(opts, "candidates");
+  const optEmit = readField(opts, "emitTree");
+  if (!opts || typeof opts !== "object" || typeof optCwd !== "string" || !optCwd || optCwd.length > PILOT_PATH_CHARS_MAX) {
+    throw new Error("legion pilot: opts.cwd must be a non-empty string (bounded) — refusing");
   }
-  if (opts.candidates != null && (!Array.isArray(opts.candidates) || opts.candidates.length > PILOT_MAX_CANDIDATES)) {
+  const candSnap = optCandidates == null ? null : snapshotArray(optCandidates, PILOT_MAX_CANDIDATES);
+  if (optCandidates != null && !candSnap) {
     throw new Error(`legion pilot: candidates must be an array (max ${PILOT_MAX_CANDIDATES}) — refusing`);
   }
-  const paths = pilotPaths(opts.cwd);
-  const candidates = opts.candidates ?? CANDIDATES_51_75;
+  const emitTree = typeof optEmit === "function" ? (optEmit as TreeEmitter) : undefined;
+  const paths = pilotPaths(optCwd);
+  // Snapshot+validate every candidate before anything spawns, so a
+  // hostile getter cannot flip a field between grouping and drafting.
+  const candidates = (candSnap ?? CANDIDATES_51_75).map((c) => saneCandidate(c as CandidateProfile));
   const groups: CandidateProfile[][] = [];
   if (mode === "legion") {
     for (let i = 0; i < candidates.length; i += 5) groups.push(candidates.slice(i, i + 5));
@@ -265,16 +339,16 @@ export async function runPilot(
   try {
     pilotHooks = new HookRuntime(validateHooksConfig(loadRaConfig(ANUBIS_HOME).hooks).hooks, {
       sessionId: `legion-pilot-${mode}`,
-      projectRoot: opts.cwd,
-      emitTree: opts.emitTree ? (e) => opts.emitTree!(e) : undefined,
+      projectRoot: optCwd,
+      emitTree: emitTree ? (e) => emitTree(e) : undefined,
     });
   } catch { /* no readable ra.json on this VM: pilot runs hookless */ }
   const lead = new LegionLead({
     project: `pilot-${mode}`,
-    cwd: opts.cwd,
+    cwd: optCwd,
     config: pilotConfig(paths, mode),
     runLlm: recordedLlmLane({ handlers: { [`${mode}-draft-`]: draftHandler(paths, groups) } }),
-    emitTree: opts.emitTree,
+    emitTree,
     reuseLadder: true,
     hooks: pilotHooks,
   });
@@ -386,7 +460,7 @@ export async function runPilot(
 
 /** Revert pilot-applied files so the other mode runs the same task. */
 export async function revertPilotFiles(cwd: string): Promise<void> {
-  if (typeof cwd !== "string" || !cwd) throw new Error("legion pilot: revert cwd must be a non-empty string — refusing");
+  if (typeof cwd !== "string" || !cwd || cwd.length > PILOT_PATH_CHARS_MAX) throw new Error("legion pilot: revert cwd must be a non-empty string (bounded) — refusing");
   const paths = pilotPaths(cwd);
   const proc = Bun.spawn(["git", "checkout", "--", paths.matrixRel, paths.testRel], { cwd, stdout: "pipe", stderr: "pipe" });
   // Drain capped + name failure: a silent failed revert would run the
@@ -400,7 +474,7 @@ export async function revertPilotFiles(cwd: string): Promise<void> {
 }
 
 export function pilotDraftsExist(cwd: string): boolean {
-  if (typeof cwd !== "string" || !cwd) return false;
+  if (typeof cwd !== "string" || !cwd || cwd.length > PILOT_PATH_CHARS_MAX) return false;
   return existsSync(pilotPaths(cwd).draftsDir);
 }
 
@@ -424,7 +498,7 @@ export class DraftsDirTooLargeError extends Error {
 }
 
 export function readMatrixSource(cwd: string): string {
-  if (typeof cwd !== "string" || !cwd) throw new Error("legion pilot: matrix cwd must be a non-empty string — refusing");
+  if (typeof cwd !== "string" || !cwd || cwd.length > PILOT_PATH_CHARS_MAX) throw new Error("legion pilot: matrix cwd must be a non-empty string (bounded) — refusing");
   const p = join(cwd, pilotPaths(cwd).matrixRel);
   const r = readTextFileBounded(p, MATRIX_SOURCE_MAX_BYTES);
   if (!r.ok) throw new Error(`legion pilot matrix ${p}: ${r.reason === "too_large" ? `too large (${r.size} bytes, cap ${MATRIX_SOURCE_MAX_BYTES})` : r.reason === "missing" ? "missing" : "not a readable file"} — refusing (fix: restore the matrix source, then re-run)`);

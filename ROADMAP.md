@@ -1096,6 +1096,29 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   7,330/0/2skip across 641 files,
   `docs/assets/swarm-manifest-save-cap-2026-12-26.txt`. Logic-only,
   no screenshots.
+- [x] Trust store save/load cap symmetry (2026-12-26 loop
+  2016Z): TRUST_ENTRIES_MAX (1,024) x path cap (4,096 chars)
+  multiplies past TRUST_STORE_MAX_BYTES (1 MiB) — proven live on
+  ef36fd3: the 268th 3,900-char-path add wrote a 1,049,132-byte
+  trust.json the loader refuses, every workspace read untrusted
+  (fail-closed), and trust/untrust then refused the oversize file
+  forever (bricked short of hand-pruning); a compact hand-written
+  store could likewise cross the cap re-serialised pretty. Fix at
+  the single writeTrustStore funnel: serialised UTF-8 byte length
+  checked before writing, crossing write refuses by name
+  (UsageError, store untouched) — trust entries never shed
+  silently (security gate); normal stores byte-identical. Proof:
+  trust-store-save-cap 4/0 registered offline (negative control
+  pre-fix 1 pass/3 fail; crossing add, compact re-serialise,
+  multibyte bytes-not-chars, byte-identical normal), trust
+  neighbours 25/0 across 4 files, brand inventory regen,
+  `docs/assets/trust-store-save-cap-2026-12-26.txt`. Logic-only,
+  no screenshots. Full sharded verify (4 shards, temp HOME,
+  claims/verify-2016): ra offline 6,744 pass/4 fail — 2
+  pack-inventory temp-HOME env + daemon-SSE/code-mode contention,
+  all solo-green 55/0 across 5 files with brand/help drift ->
+  effective 6,748/0 across 580 files; anubis full 595 pass/
+  5 skip/0 fail (61 files). No clean single-pass green claimed.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

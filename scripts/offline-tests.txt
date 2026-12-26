@@ -573,6 +573,7 @@ ra/tests/commands-plugins-manifest-row-bounds.test.ts
 ra/tests/commands-index-entry-bounds.test.ts
 ra/tests/selfheal-entry-bounds.test.ts
 ra/tests/trust-entry-bounds.test.ts
+ra/tests/trust-store-save-cap.test.ts
 ra/tests/anubis-trust-mirror-entry-bounds.test.ts
 ra/tests/check-failure-entry-bounds.test.ts
 ra/tests/glob-match-entry-bounds.test.ts

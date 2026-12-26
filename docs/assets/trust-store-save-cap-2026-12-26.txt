@@ -1,0 +1,20 @@
+Trust store save-cap proof (2026-12-26 loop 2016Z, logic-only)
+Pre-fix (ef36fd3): trustWorkspace with 3,900-char paths — the 268th
+add wrote trust.json at 1,049,132 bytes, over TRUST_STORE_MAX_BYTES
+(1,048,576; entry cap 1,024 x path cap 4,096 chars multiplies past
+the byte cap). loadTrustedWorkspaces then returned [] (every
+workspace untrusted, fail-closed) and both trust and untrust refused
+the oversize file forever — store bricked short of hand-pruning.
+Post-fix: the crossing add refuses by name (UsageError: would
+serialise to 1,049,132 bytes, over the 1,048,576-byte read cap, left
+untouched); store stays at 1,045,217 bytes / 267 entries loadable,
+untrust + further adds work. Guard is at the single writeTrustStore
+funnel (trust + untrust), measured in UTF-8 bytes; a compact
+hand-written store that would cross the cap when re-serialised
+pretty likewise refuses untouched. No trust entries ever shed
+silently (security gate); normal stores byte-identical.
+Tests: trust-store-save-cap 4/0 registered offline (negative control
+pre-fix 1 pass/3 fail), trust neighbours 25/0 across 4 files.
+Full sharded verify (claims/verify-2016): ra offline 6744 pass/4 fail
+(2 pack-inventory temp-HOME + SSE/code-mode contention, solo 55/0)
+-> effective 6748/0, 580 files; anubis 595 pass/5 skip/0 fail, 61 files.

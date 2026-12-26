@@ -108,6 +108,26 @@ export function isTrustedWorkspace(cwd: string, env: Record<string, string | und
   return loadTrustedWorkspaces().some((t) => normTrust(t) === norm);
 }
 
+/* Save-cap guard (2026-12-26): entry/path caps multiply past the
+ * byte cap (1,024 x 4,096 chars >> 1 MiB; proven live: the 268th
+ * long-path add wrote a 1,049,132-byte store the loader refuses,
+ * every workspace read untrusted, and trust/untrust then refused
+ * the oversize file forever — store bricked short of hand-pruning).
+ * A compact hand-written store could likewise cross the cap when
+ * re-serialised pretty. Never shed trust entries silently (this is
+ * a security gate): refuse the write by name, store untouched. */
+function writeTrustStore(p: string, list: string[]): void {
+  const body = `${JSON.stringify({ trusted: list }, null, 2)}\n`;
+  const bytes = Buffer.byteLength(body, "utf-8");
+  if (bytes > TRUST_STORE_MAX_BYTES) {
+    throw new UsageError(`trust store would serialise to ${bytes} bytes, over the ${TRUST_STORE_MAX_BYTES}-byte read cap; refusing to write an unloadable store and left it untouched (fix: remove stale entries with \`ra trust --remove\` in those workspaces, then retry)`);
+  }
+  mkdirSync(dirname(p), { recursive: true });
+  const tmp = `${p}.tmp.${process.pid}`;
+  writeFileSync(tmp, body, "utf-8");
+  renameSync(tmp, p);
+}
+
 export function trustWorkspace(cwd: string, path: string = trustPath()): void {
   const dir = requireTrustPath(cwd, "workspace");
   const p = requireTrustPath(path, "store path");
@@ -120,10 +140,7 @@ export function trustWorkspace(cwd: string, path: string = trustPath()): void {
     }
     list.push(norm);
   }
-  mkdirSync(dirname(p), { recursive: true });
-  const tmp = `${p}.tmp.${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify({ trusted: list }, null, 2)}\n`, "utf-8");
-  renameSync(tmp, p);
+  writeTrustStore(p, list);
 }
 
 export function untrustWorkspace(cwd: string, path: string = trustPath()): boolean {
@@ -132,10 +149,7 @@ export function untrustWorkspace(cwd: string, path: string = trustPath()): boole
   refuseOversizeTrustStore(p);
   const norm = normTrust(dir);
   const list = refuseOverCapTrustStore(p).filter((t) => normTrust(t) !== norm);
-  mkdirSync(dirname(p), { recursive: true });
-  const tmp = `${p}.tmp.${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify({ trusted: list }, null, 2)}\n`, "utf-8");
-  renameSync(tmp, p);
+  writeTrustStore(p, list);
   return true;
 }
 

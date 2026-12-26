@@ -10478,6 +10478,36 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegating); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory + contention fails owed quiet-tree solo
     re-runs.
+  - [x] **W1-m delegate beyond run-cli: legion pilot/tool-workers
+    hostile re-read bounds DONE 2026-12-26 (loop 0846Z):** probe
+    pre-fix hostile patch key injected arbitrary code into the
+    generated matrix source, insertMatrixEntries accepted 100 MB /
+    non-string entries, hostile candidate/spec/args getters and
+    toString raw-threw, validateLegionConfig retained the caller's
+    command array (post-validation mutation swapped echo for rm),
+    a `__proto__` tool vanished into the prototype, 5,000 arg
+    errors and 200k description / 100k pattern were retained, junk
+    cwd TypeError'd, unknown-tool error echoed 100k chars. Now
+    PROVISIONAL: guarded one-read snapshots everywhere (candidate
+    + patch deep-cloned plain-data with identifier keys only,
+    entries/source/count-pin sources capped, runPilot validates
+    candidates before spawn; substitute/validate/runToolWorker
+    snapshot command/values/specs/args/config, dangerous tool/arg
+    names refused, pattern/value/description/name/error caps,
+    scalar-only model args, bounded error echoes); sane shapes
+    unchanged. Proof: +6 tests
+    legion-pilot-toolworkers-hostile-reread-bounds (621 offline
+    entries), negative control 0 pass/6 fail pre-fix, scoped
+    neighbours 48 pass/0 fail, full sharded at 905255c anubis
+    590 pass/5 skip/0 fail, ra 7,209 pass/2 skip/48 fail -- 47
+    timeout-class contention + 1 brand-inventory drift (regen,
+    solo 13/0), none in the touched surface, no clean
+    single-pass green claimed, solo re-runs of the 47 owed a
+    quiet tree. Logs: goal hidden_files claims/verify-0846/.
+    Logic-only, no screenshots. Residual: W1-m delegate queue
+    beyond pilot/tool-workers (fullscreen session/config enum
+    re-reads); CONFIG_FILE_MAX_BYTES director-gated; contention
+    fails owed quiet-tree solo re-runs.
   - [x] **W1-m delegate beyond lead: ra/src/legion/run-cli.ts
     hostile entry bounds DONE 2026-12-26 (loop 0816Z):** probe
     pre-fix hostile config/provider-entry raw-threw, junk

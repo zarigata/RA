@@ -1166,6 +1166,31 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   tui/history save (200 entries x 16,384 chars can cross 4 MiB
   multibyte) and approvals APPROVALS_CONFIG_MAX_BYTES
   `16 * 10216 * 1024` (typo-looking, ~160 MiB) — next audit.
+- [x] TUI history save/load cap symmetry (2026-12-26 loop 2146Z):
+  default history write serialised the whole list unbounded while
+  the loader refuses over HISTORY_FILE_MAX_BYTES (4 MiB, oversize
+  reads as empty) — proven live on 36b98fa: 200 entries at
+  HISTORY_ENTRY_MAX_CHARS of CJK text serialise pretty to
+  9,829,693 bytes (escaped quotes 6,554,803), so one large
+  multibyte paste silently wiped all prompt recall on next TUI
+  start and every later add rewrote over-cap. Fix at the write
+  funnel (serializePromptHistory): shed oldest until the pretty
+  form fits (byte-identical when it already fits, newest always
+  kept, UTF-8/escaped bytes counted), hostile direct input
+  degrades without throwing; in-memory recall untouched. Proof:
+  tui-history-save-cap 4/0 registered offline (negative control
+  pre-fix export absent 0/1 + live byte proof), neighbours
+  combined 18/0 across 3 files, brand inventory regen,
+  `docs/assets/tui-history-save-cap-2026-12-26.txt`. Logic-only,
+  no screenshots. Full sharded verify (4 shards, temp HOME,
+  claims/verify-2146.log): ra offline 6,757 pass/3 fail across
+  586 files — pack-inventory x2 temp-HOME + harness-bounds
+  contention timeout, both files solo real-HOME 12/0 -> effective
+  6,760/0; anubis 586 pass/2 skip/0 fail (59 files, temp HOME).
+  Residual candidate: approvals APPROVALS_CONFIG_MAX_BYTES
+  `16 * 10216 * 1024` (~160 MiB, same value as director-gated
+  CONFIG_FILE_MAX_BYTES family) — audit only, do not change
+  without director word on the family.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

@@ -47,6 +47,37 @@ function sanitizeEntries(v: unknown): string[] {
   }
   return out.slice(-HISTORY_LIMIT);
 }
+/** Save-cap guard (2026-12-26): the default write serialised the whole
+ *  list unbounded while the loader refuses over HISTORY_FILE_MAX_BYTES
+ *  (oversize reads as empty) — 200 entries at HISTORY_ENTRY_MAX_CHARS
+ *  of multibyte text serialise to ~9.8 MB, so one add silently wiped
+ *  all recall on next start and every later add rewrote over-cap.
+ *  Recall is disposable and newest-first valuable: shed oldest until
+ *  the pretty form fits (byte-identical when it already fits), UTF-8
+ *  bytes not chars. A single entry is bounded upstream
+ *  (HISTORY_ENTRY_MAX_CHARS, worst-case escaped ~98 KB), so the
+ *  truncate-last path only guards unbounded direct callers. */
+export function serializePromptHistory(entries: string[]): string {
+  const list = (Array.isArray(entries) ? entries : []).slice(-HISTORY_LIMIT);
+  if (!list.length) return "[]\n";
+  const parts = list.map((e) => "  " + JSON.stringify(typeof e === "string" ? e : ""));
+  const partBytes = parts.map((p) => Buffer.byteLength(p, "utf-8"));
+  // "[\n" + parts.join(",\n") + "\n]\n"
+  let total = 2 + partBytes.reduce((s, b) => s + b, 0) + 2 * (parts.length - 1) + 3;
+  let start = 0;
+  while (total > HISTORY_FILE_MAX_BYTES && start < parts.length - 1) {
+    total -= partBytes[start]! + 2;
+    start++;
+  }
+  if (total > HISTORY_FILE_MAX_BYTES) {
+    let e = list[list.length - 1]!;
+    while (e.length && Buffer.byteLength(JSON.stringify([e], null, 2) + "\n", "utf-8") > HISTORY_FILE_MAX_BYTES) {
+      e = e.slice(0, Math.floor(e.length / 2));
+    }
+    return JSON.stringify(e ? [e] : [], null, 2) + "\n";
+  }
+  return "[\n" + parts.slice(start).join(",\n") + "\n]\n";
+}
 function safeGet(obj: unknown, key: string): unknown {
   try { return (obj as Record<string, unknown>)?.[key]; } catch { return undefined; }
 }
@@ -95,7 +126,7 @@ export function createPromptHistory(persisted: string[] = [], store: {
       ? (list: string[]) => {
           try {
             mkdirSync(join(homedir(), ".ra"), { recursive: true });
-            writeFileSync(HISTORY_PATH, JSON.stringify(list.slice(-HISTORY_LIMIT), null, 2) + "\n");
+            writeFileSync(HISTORY_PATH, serializePromptHistory(list));
           } catch { /* read-only home */ }
         }
       : () => {};

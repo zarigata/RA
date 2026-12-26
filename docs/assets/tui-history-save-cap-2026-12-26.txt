@@ -1,0 +1,18 @@
+TUI history save-cap proof (2026-12-26 loop 2146Z, logic-only)
+Pre-fix (36b98fa): default history write serialised the whole list
+unbounded while the loader refuses over HISTORY_FILE_MAX_BYTES
+(4 MiB, oversize reads as empty). 200 entries at
+HISTORY_ENTRY_MAX_CHARS (16,384) of CJK text serialise pretty to
+9,829,693 bytes; escaped-quote entries to 6,554,803 bytes. One add
+of a large multibyte paste therefore silently wiped all prompt
+recall on next TUI start, and every later add rewrote over-cap
+until 200 small prompts displaced the fat entries.
+Post-fix: serializePromptHistory sheds oldest entries until the
+pretty form fits the cap (byte-identical when it already fits,
+newest always kept, UTF-8 bytes not chars, escaped bytes counted);
+hostile direct input degrades without throwing or exceeding cap.
+In-memory recall is untouched; only the persisted suffix shrinks.
+Tests: tui-history-save-cap 4/0 registered offline (negative
+control pre-fix export absent 0 pass/1 fail + live byte proof
+above), neighbours tui-history + tui-history-entry-bounds
+combined 18/0 across 3 files.

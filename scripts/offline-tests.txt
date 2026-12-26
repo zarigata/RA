@@ -611,3 +611,4 @@ tests/provider-error-entry-bounds.test.ts
 ra/tests/bench-stats-entry-bounds.test.ts
 ra/tests/harness-ablation-entry-bounds.test.ts
 ra/tests/tui-legacy-entry-bounds.test.ts
+ra/tests/workflow-types-entry-bounds.test.ts

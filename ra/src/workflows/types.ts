@@ -15,7 +15,21 @@
 import type { SubagentRole } from "../legion/types.ts";
 import type { CollectedToolCall } from "../run-events.ts";
 
-export const WORKFLOW_ROLES: SubagentRole[] = ["scout", "builder", "critic", "verify", "docs", "planner"];
+// W1-m entry bounds (loop 0516Z, PROVISIONAL): probe pre-fix found
+// this module — the one workflows file without bounds — passing junk
+// straight through: defineWorkflow was identity (null/junk/huge defs
+// accepted, caller mutation aliased the definition), WORKFLOW_ROLES
+// was a mutable exported array (push/splice corrupted validation's
+// known-roles list), and WorkflowConfigError echoed 100k-char and
+// control-char messages unbounded and raw-threw on Symbol /
+// hostile-toString messages. Now: roles frozen, defineWorkflow
+// refuses non-plain-objects / throwing getters / over-cap containers
+// by name and returns a snapshot (semantic validation stays with
+// validateWorkflow), error messages bounded + control-stripped with
+// hostile values never stringified. Sane inputs unchanged.
+export const WORKFLOW_ROLES: SubagentRole[] = Object.freeze([
+  "scout", "builder", "critic", "verify", "docs", "planner",
+]) as SubagentRole[];
 
 export type WorkflowInputType = "string" | "number" | "boolean" | "json";
 
@@ -186,18 +200,78 @@ export interface WorkflowDef {
   recordedHandlers?: Record<string, RecordedHandler>;
 }
 
-/** Typed authoring helper: `export default defineWorkflow({ ... })`. */
-export function defineWorkflow(def: WorkflowDef): WorkflowDef {
-  return def;
+/** Container cap mirroring validate.ts steps/fields maxima. PROVISIONAL. */
+export const WORKFLOW_DEF_CONTAINER_MAX = 1024;
+/** Error-message cap; joined validation errors stay readable. PROVISIONAL. */
+export const WORKFLOW_CONFIG_ERROR_MESSAGE_MAX = 8192;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+
+/** Bounded, control-stripped error message; junk never stringified. */
+function boundedConfigMessage(message: unknown): string {
+  if (typeof message !== "string") {
+    return "invalid workflow definition (error message was not a string)";
+  }
+  const clean = message.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  if (clean.length <= WORKFLOW_CONFIG_ERROR_MESSAGE_MAX) return clean;
+  return `${clean.slice(0, WORKFLOW_CONFIG_ERROR_MESSAGE_MAX)}… [truncated: ${clean.length} chars exceeds the ${WORKFLOW_CONFIG_ERROR_MESSAGE_MAX}-char message cap]`;
 }
 
 /** Invalid workflow definition — config-class (exit 3, docs/EXIT_CODES.md). */
 export class WorkflowConfigError extends Error {
   readonly exitCode = 3;
   constructor(message: string) {
-    super(message);
+    super(boundedConfigMessage(message));
     this.name = "WorkflowConfigError";
   }
+}
+
+/**
+ * Typed authoring helper: `export default defineWorkflow({ ... })`.
+ * W1-m: refuses junk by name and snapshots the definition (top level
+ * plus steps/inputs/tools/recordedHandlers containers; handler
+ * functions and step objects pass by reference) so later caller
+ * mutation cannot alias what was defined. Semantic checks (refs,
+ * roles, budgets) remain validateWorkflow's job.
+ */
+export function defineWorkflow(def: WorkflowDef): WorkflowDef {
+  if (!isPlainObject(def)) {
+    throw new WorkflowConfigError(
+      "defineWorkflow: definition must be an object (export default defineWorkflow({ ... }))",
+    );
+  }
+  let snapshot: Record<string, unknown>;
+  try {
+    snapshot = { ...def };
+    for (const key of ["steps", "inputs", "tools", "recordedHandlers"] as const) {
+      const v = snapshot[key];
+      if (Array.isArray(v)) {
+        if (v.length > WORKFLOW_DEF_CONTAINER_MAX) {
+          throw new WorkflowConfigError(
+            `defineWorkflow: ${key} exceeds the ${WORKFLOW_DEF_CONTAINER_MAX}-entry cap`,
+          );
+        }
+        snapshot[key] = [...v];
+      } else if (isPlainObject(v)) {
+        if (Object.keys(v).length > WORKFLOW_DEF_CONTAINER_MAX) {
+          throw new WorkflowConfigError(
+            `defineWorkflow: ${key} exceeds the ${WORKFLOW_DEF_CONTAINER_MAX}-entry cap`,
+          );
+        }
+        snapshot[key] = { ...v };
+      }
+    }
+  } catch (e) {
+    if (e instanceof WorkflowConfigError) throw e;
+    throw new WorkflowConfigError(
+      "defineWorkflow: definition could not be read (a property access threw)",
+    );
+  }
+  return snapshot as WorkflowDef;
 }
 
 export type StepStatus = "done" | "error" | "denied" | "skipped";

@@ -247,12 +247,63 @@ function loadManifest(cwd: string): NamedCheckpoint[] {
   }
 }
 
-function saveManifest(cwd: string, list: Checkpoint[]): void {
+function saveManifest(cwd: string, list: NamedCheckpoint[]): void {
   const dir = checkpointDir(cwd);
   mkdirSync(dir, { recursive: true });
   const p = manifestPath(cwd);
+  // Never write a manifest the bounded loader would refuse to read
+  // back (2026-12-26): entries accumulated unbounded, so the file
+  // crossed CHECKPOINT_MANIFEST_MAX_BYTES, loadManifest ignored it,
+  // and the next save silently wiped every older checkpoint from
+  // the index. Shed PROVISIONAL, newest kept: first the counts the
+  // loader already slices away (invisible either way), then oldest
+  // entries, then — single entry still over — its oldest files.
+  // Warn by name what was shed; normal manifests byte-identical.
+  let shedEntries = 0;
+  let shedFiles = 0;
+  if (list.length > CHECKPOINT_MANIFEST_ENTRIES_MAX) {
+    shedEntries += list.length - CHECKPOINT_MANIFEST_ENTRIES_MAX;
+    list = list.slice(0, CHECKPOINT_MANIFEST_ENTRIES_MAX);
+  }
+  list = list.map((cp) => {
+    const files = Array.isArray(cp.files) ? cp.files.slice(0, CHECKPOINT_FILES_SCAN_MAX) : cp.files;
+    const absent = Array.isArray(cp.absent) ? cp.absent.slice(0, CHECKPOINT_FILES_SCAN_MAX) : cp.absent;
+    shedFiles += (Array.isArray(cp.files) ? cp.files.length - files.length : 0)
+      + (Array.isArray(cp.absent) ? cp.absent.length - (absent?.length ?? 0) : 0);
+    return files === cp.files && absent === cp.absent ? cp : { ...cp, files, ...(absent ? { absent } : {}) };
+  });
+  let body = JSON.stringify(list, null, 2);
+  while (Buffer.byteLength(body) > CHECKPOINT_MANIFEST_MAX_BYTES && list.length > 1) {
+    // Estimate per-entry bytes once so shedding many entries does
+    // not re-stringify the whole manifest per pop.
+    const over = Buffer.byteLength(body) - CHECKPOINT_MANIFEST_MAX_BYTES;
+    let freed = 0;
+    while (list.length > 1 && freed <= over) {
+      freed += Buffer.byteLength(JSON.stringify(list[list.length - 1], null, 2)) + 2;
+      list.pop();
+      shedEntries++;
+    }
+    body = JSON.stringify(list, null, 2);
+  }
+  if (Buffer.byteLength(body) > CHECKPOINT_MANIFEST_MAX_BYTES && list.length === 1) {
+    const cp = { ...list[0]!, files: [...(list[0]!.files ?? [])], absent: [...(list[0]!.absent ?? [])] };
+    while (Buffer.byteLength(body) > CHECKPOINT_MANIFEST_MAX_BYTES && (cp.files.length || cp.absent.length)) {
+      const over = Buffer.byteLength(body) - CHECKPOINT_MANIFEST_MAX_BYTES;
+      let freed = 0;
+      while (freed <= over && (cp.files.length || cp.absent.length)) {
+        const dropped = cp.files.length ? cp.files.shift()! : cp.absent.shift()!;
+        freed += Buffer.byteLength(JSON.stringify(dropped)) + 8;
+        shedFiles++;
+      }
+      body = JSON.stringify([cp], null, 2);
+    }
+    list = [cp];
+  }
+  if (shedEntries || shedFiles) {
+    console.warn(`${BRAND.proseName} checkpoints: ${p} would exceed the ${CHECKPOINT_MANIFEST_MAX_BYTES}-byte load cap — shed ${shedEntries} oldest checkpoint(s) and ${shedFiles} oldest file record(s) so the manifest stays loadable; newest kept.`);
+  }
   const tmp = `${p}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(list, null, 2), "utf-8");
+  writeFileSync(tmp, body, "utf-8");
   renameSync(tmp, p);
 }
 

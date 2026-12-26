@@ -1054,6 +1054,25 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   + brand-inventory + new suite solo 22/0); anubis 586 pass/
   2 skip/0 fail. No clean single-pass green claimed. Logs
   goal hidden_files claims/verify-1846/.
+- [x] Checkpoint manifest save/load cap symmetry (2026-12-26
+  loop 1916Z): loadManifest refuses manifests over
+  CHECKPOINT_MANIFEST_MAX_BYTES (16 MiB) but saveManifest wrote
+  the whole list unbounded — proven live on ccc54f6: near-cap
+  manifest (16,776,586 B, 5 checkpoints) crossed the cap after
+  repeated snapshots, loader ignored it, next save wiped all 5
+  old checkpoints from the index (only new ones listed). Fix at
+  the saveManifest funnel, shed PROVISIONAL newest-kept: counts
+  trimmed to loader-visible maxima (4096 entries / 10k files,
+  invisible either way), then oldest entries, then single
+  entry's oldest files; warn by name what was shed; normal
+  manifests byte-identical. Proof:
+  checkpoint-manifest-save-cap 4/0 registered offline (negative
+  control pre-fix 2 pass/2 fail), neighbours checkpoint +
+  diff-bounds + rewind-core + board-undo 60/0 combined,
+  offline-drift + brand-inventory 16/0 after regen,
+  `docs/assets/checkpoint-manifest-save-cap-2026-12-26.txt`.
+  Logic-only, no screenshots. Full sharded verify not run inside
+  iteration clock — no full green claimed.
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

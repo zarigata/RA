@@ -1,0 +1,3 @@
+seed bytes 16776586 cap 16777216 listed 5
+FeverBug checkpoints: /tmp/tmp.84bv2Mc1ha/.ra/checkpoints/tmp_ra-proj-xisMhG/manifest.json would exceed the 16777216-byte load cap — shed 1 oldest checkpoint(s) and 0 oldest file record(s) so the manifest stays loadable; newest kept.
+after bytes 14831452 listed 24

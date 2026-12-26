@@ -603,6 +603,7 @@ ra/tests/bench-validity-entry-bounds.test.ts
 ra/tests/provider-compat-entry-bounds.test.ts
 ra/tests/steer-entry-bounds.test.ts
 ra/tests/steer-append-compaction.test.ts
+ra/tests/checkpoint-manifest-save-cap.test.ts
 ra/tests/promptup-entry-bounds.test.ts
 ra/tests/tui-keys-mouse-entry-bounds.test.ts
 ra/tests/tui-tree-entry-bounds.test.ts

@@ -90,6 +90,8 @@ export interface SkillCopy {
   problem?: string;
   /** Import provenance when installed via import (untrusted). */
   imported?: SkillProvenance;
+  /** Compat folder name when in another tool's dir (see skills.ts). */
+  compat?: string;
 }
 
 export interface SkillRemovalPlan {
@@ -125,7 +127,7 @@ export interface SkillRemovalResult {
   fileCount: number;
   totalBytes: number;
   /** Copy now visible under the name, or null. */
-  revealed: { source: SkillSource; dir: string; path: string; description?: string } | null;
+  revealed: { source: SkillSource; dir: string; path: string; description?: string; compat?: string } | null;
   /** Usage history kept (labelled, never deleted). */
   usageKept: SkillUsageCount | null;
 }
@@ -150,7 +152,7 @@ function isOwnedDir(skillsDir: string): boolean {
  */
 export function enumerateSkillCopies(name: string, cwd: string, opts: SkillDiscoveryOptions = {}): SkillCopy[] {
   const copies: SkillCopy[] = [];
-  for (const { source, dir } of skillDirs(cwd, opts)) {
+  for (const { source, dir, compat } of skillDirs(cwd, opts)) {
     // Stream looking for the exact name only (unique per directory,
     // so stopping at the match is complete). Past the cap with no
     // match, absence cannot be claimed — refuse by name rather than
@@ -175,7 +177,7 @@ export function enumerateSkillCopies(name: string, cwd: string, opts: SkillDisco
       const skillDir = join(dir, entry.name);
       const path = join(skillDir, "SKILL.md");
       if (entry.isSymbolicLink()) {
-        copies.push({ source, dir: skillDir, path, owned: isOwnedDir(dir), symlink: true });
+        copies.push({ source, dir: skillDir, path, owned: isOwnedDir(dir), symlink: true, ...(compat ? { compat } : {}) });
         continue;
       }
       if (!entry.isDirectory()) continue; // a file named like a skill is not a skill
@@ -186,11 +188,11 @@ export function enumerateSkillCopies(name: string, cwd: string, opts: SkillDisco
         continue; // folder without SKILL.md is not a skill
       }
       if (mdStat.isSymbolicLink()) {
-        copies.push({ source, dir: skillDir, path, owned: isOwnedDir(dir), symlink: true });
+        copies.push({ source, dir: skillDir, path, owned: isOwnedDir(dir), symlink: true, ...(compat ? { compat } : {}) });
         continue;
       }
       if (!mdStat.isFile()) continue;
-      const copy: SkillCopy = { source, dir: skillDir, path, owned: isOwnedDir(dir), symlink: false };
+      const copy: SkillCopy = { source, dir: skillDir, path, owned: isOwnedDir(dir), symlink: false, ...(compat ? { compat } : {}) };
       if (!NAME_RE.test(name)) {
         copy.problem = `skill name '${name}' is not a valid skill name (letters, digits, '-' and '_', starting with a letter or digit)`;
       } else {
@@ -400,6 +402,7 @@ export function executeSkillRemoval(plan: SkillRemovalPlan, opts: SkillRemoveOpt
         dir: fresh.revealed.dir,
         path: fresh.revealed.path,
         ...(fresh.revealed.description ? { description: fresh.revealed.description } : {}),
+        ...(fresh.revealed.compat ? { compat: fresh.revealed.compat } : {}),
       }
     : null;
   return {

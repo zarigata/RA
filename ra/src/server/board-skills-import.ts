@@ -327,10 +327,10 @@ export class BoardSkillImportManager {
           path: probe.existing.path,
           plain: samePlace
             ? `You already have a skill called “${plainDisplayName(name, "a saved skill")}” in ${targetWord}. Adding this one would replace it.`
-            : `A skill called “${plainDisplayName(name, "a saved skill")}” already exists — ${plainSkillSource(probe.existing.source)}. Adding this one to ${targetWord} would ${target === "project" || probe.existing.source === "bundled" ? "hide the existing one behind the new one" : "be hidden behind the existing one"} — ${BRAND.proseName} never does that silently.`,
+            : `A skill called “${plainDisplayName(name, "a saved skill")}” already exists — ${plainSkillSource(probe.existing.source, probe.existing.compat)}. Adding this one to ${targetWord} would ${target === "project" || probe.existing.source === "bundled" ? "hide the existing one behind the new one" : "be hidden behind the existing one"} — ${BRAND.proseName} never does that silently.`,
           replacesPlain: samePlace
             ? `replace the existing “${plainDisplayName(name, "a saved skill")}” skill in ${targetWord}`
-            : `add “${plainDisplayName(name, "a saved skill")}” to ${targetWord} even though ${plainSkillSource(probe.existing.source)} with that name exists`,
+            : `add “${plainDisplayName(name, "a saved skill")}” to ${targetWord} even though ${plainSkillSource(probe.existing.source, probe.existing.compat)} with that name exists`,
         },
       };
     }

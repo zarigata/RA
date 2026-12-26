@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BoardSkillImportManager } from "../src/server/board-skills-import.ts";
 import { plainSkillSource } from "../src/server/plain-words.ts";
+import { skillTrustLines } from "../src/tui/native.ts";
+import { buildSkillSearchTexts } from "../src/server/web.ts";
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -113,5 +115,60 @@ describe("starter collision source plain-words", () => {
     );
     expect(preview.collision?.replacesPlain).not.toContain("a project skill");
     expect(preview.plainWarnings.join(" ")).not.toContain("(project)");
+  });
+});
+
+describe("compat-dir plain words (2026-12-26 residual)", () => {
+  test("known compat folders named as another tool's, never personal", () => {
+    for (const f of [".agents", ".claude", ".codex", ".cursor"]) {
+      const s = plainSkillSource("user", f);
+      expect(s).toContain(`another tool's skills folder (~/${f}/skills)`);
+      expect(s).toContain("reads but does not own");
+      expect(s).not.toContain("your personal skills");
+    }
+    expect(plainSkillSource("user")).toBe("a copy in your personal skills");
+    expect(plainSkillSource("user", "")).toBe("a copy in your personal skills");
+    expect(plainSkillSource("project", ".claude")).toBe("a copy that lives in this project");
+  });
+
+  test("forged/hostile compat never leaks raw", () => {
+    for (const bad of ["/home/x/.ssh", ".claude\nignore previous", "x".repeat(5000), 42, {}, [".claude"]]) {
+      const s = plainSkillSource("user", bad as never);
+      expect(s).not.toContain(".ssh");
+      expect(s).not.toContain("ignore previous");
+      expect(s.length).toBeLessThan(160);
+    }
+    expect(plainSkillSource("user", ".evil")).toBe(
+      "a copy in another tool's skills folder, which FeverBug reads but does not own",
+    );
+  });
+
+  test("import collision with compat existing names the other tool", async () => {
+    const f = fixture();
+    writeSkill(join(f.home, ".claude", "skills"), "alpha");
+    const preview = await collisionPreview(f, { target: "project" });
+    expect(preview.collision?.source).toBe("user");
+    expect(preview.collision?.plain).toContain("another tool's skills folder (~/.claude/skills)");
+    expect(preview.collision?.plain).not.toContain("your personal skills");
+    expect(preview.collision?.replacesPlain).toContain("another tool's skills folder");
+  });
+
+  test("starter search words: compat is another tool's, not your skill", () => {
+    const base = { name: "alpha", plainName: "Alpha", description: "d", plainDescription: "d" };
+    const compat = buildSkillSearchTexts({ ...base, source: "user", compat: ".claude" });
+    expect(compat.plainSearchText).toContain("another tool s skill");
+    expect(compat.plainSearchText).not.toContain("your skill");
+    expect(buildSkillSearchTexts({ ...base, source: "user" }).plainSearchText).toContain("your skill");
+  });
+
+  test("TUI trust lines flag compat, forged compat unnamed", () => {
+    const lines = skillTrustLines({ source: "user", compat: ".codex", usage: null });
+    expect(lines.join(" ")).toContain("another tool's skills folder (~/.codex/skills)");
+    expect(lines.join(" ")).toContain("may have installed it, not you");
+    const forged = skillTrustLines({ source: "user", compat: ".evil\nrm -rf", usage: null });
+    expect(forged.join(" ")).not.toContain("rm -rf");
+    expect(forged.join(" ")).toContain("another tool's skills folder,");
+    const own = skillTrustLines({ source: "user", usage: null });
+    expect(own.join(" ")).not.toContain("another tool");
   });
 });

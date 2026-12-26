@@ -262,8 +262,8 @@ export class BoardSkillRemoveManager {
       ...(copy.description ? { description: clean(copy.description) } : {}),
       ...(copy.problem ? { problem: clean(copy.problem) } : {}),
       plain: copy.problem
-        ? `${sourcePlain(copy.source)} that is currently broken and ${BRAND.proseName} cannot use it right now`
-        : `${sourcePlain(copy.source)}${desc?.text ? ` — ${desc.text.replace(/\.+$/, "")}` : ""}`,
+        ? `${sourcePlain(copy.source, copy.compat)} that is currently broken and ${BRAND.proseName} cannot use it right now`
+        : `${sourcePlain(copy.source, copy.compat)}${desc?.text ? ` — ${desc.text.replace(/\.+$/, "")}` : ""}`,
       ...(desc?.privateFile ? { plainPrivateFile: true } : {}),
     };
   }
@@ -422,13 +422,13 @@ export class BoardSkillRemoveManager {
     try {
       const result = executeSkillRemoval(plan, this.removeOpts(pending.origin));
       const revealed = result.revealed
-        ? { source: result.revealed.source, dir: result.revealed.dir, ...(result.revealed.description ? { description: clean(result.revealed.description) } : {}) }
+        ? { source: result.revealed.source, dir: result.revealed.dir, ...(result.revealed.description ? { description: clean(result.revealed.description) } : {}), ...(result.revealed.compat ? { compat: result.revealed.compat } : {}) }
         : null;
       const usageKept = result.usageKept ? { total: result.usageKept.total, lastAt: result.usageKept.lastAt } : null;
       const sentence = (shown: string) => !result.wasVisible
         ? `Removed the hidden ${result.origin === "project" ? "project" : "personal"} copy of \u201c${shown}\u201d. The copy ${BRAND.proseName} uses is unchanged.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
         : revealed
-          ? `Removed \u201c${shown}\u201d from ${result.origin === "project" ? "this project" : "your personal skills"}. The copy underneath — ${sourcePlain(revealed.source)} — is now the one ${BRAND.proseName} uses.${usageKept ? ` Usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
+          ? `Removed \u201c${shown}\u201d from ${result.origin === "project" ? "this project" : "your personal skills"}. The copy underneath — ${sourcePlain(revealed.source, revealed.compat)} — is now the one ${BRAND.proseName} uses.${usageKept ? ` Usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`
           : `Removed \u201c${shown}\u201d. ${BRAND.proseName} has forgotten how to do this; you can add the skill again any time.${usageKept ? ` Its usage history (${usageKept.total} past use${usageKept.total === 1 ? "" : "s"}) is kept, labelled with the skill's name.` : ""}`;
       const message = sentence(result.name);
       const plainMessage = sentence(plainDisplayName(result.name, "a saved skill"));

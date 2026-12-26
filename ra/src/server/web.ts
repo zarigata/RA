@@ -4974,7 +4974,12 @@ async function loadSkills() {
       li.appendChild(el('p', null, s.plainDescription || s.description || 'A saved recipe ${BRAND.proseName} can follow.'));
       if (s.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: its description names a private file — settings or secrets. Advanced mode shows the exact words.'));
       const sourceWords = { bundled: 'Built into ${BRAND.proseName}', user: 'Your skill', project: "This project's skill" };
-      li.appendChild(el('p', 'skill-source', sourceWords[s.source] || 'A skill'));
+      const compatFolders = ['.agents', '.claude', '.codex', '.cursor'];
+      li.appendChild(el('p', 'skill-source', s.source === 'user' && compatFolders.includes(s.compat)
+        ? "From another tool's skills folder (~/" + s.compat + "/skills) — ${BRAND.proseName} reads it there but does not own it"
+        : s.source === 'user' && s.compat
+          ? "From another tool's skills folder — ${BRAND.proseName} reads it there but does not own it"
+          : sourceWords[s.source] || 'A skill'));
       if (s.imported) {
         li.appendChild(el('p', 'skill-meta', 'Imported by you from ' + (s.imported.plainSource || 'somewhere on this computer') + ' — ${BRAND.proseName} treats it as untrusted and never runs its scripts.'));
         if (s.imported.privateFile) li.appendChild(el('p', 'skill-warn', 'Careful: it came from a private file — settings or secrets. Advanced mode shows the exact place.'));
@@ -7110,6 +7115,8 @@ export interface BoardSkill {
   /** Starter filter haystack: plain words ONLY (never raw path/description). */
   plainSearchText: string;
   source?: string;
+  /** Compat folder (another tool's) when source is "user" — see skills.ts. */
+  compat?: string;
   path?: string;
   whenToUse?: string;
   /** Import provenance (untrusted) when installed via `ra skills import`. */
@@ -7277,14 +7284,15 @@ export function buildSkillSearchTexts(s: {
   description: string;
   plainDescription: string;
   source?: string;
+  compat?: string;
   path?: string;
 }): { searchText: string; plainSearchText: string } {
   return {
-    searchText: normalizeSkillSearchText([s.name, s.description, s.source, s.path]),
+    searchText: normalizeSkillSearchText([s.name, s.description, s.source, s.compat, s.path]),
     plainSearchText: normalizeSkillSearchText([
       s.plainName,
       s.plainDescription,
-      s.source ? PLAIN_SKILL_SOURCE_WORDS[s.source] : undefined,
+      s.source === "user" && s.compat ? "another tool's skill" : s.source ? PLAIN_SKILL_SOURCE_WORDS[s.source] : undefined,
     ]),
   };
 }
@@ -7344,10 +7352,12 @@ function normalizeSkills(raw: unknown): BoardSkill[] | null {
         description,
         plainDescription: descPlain.text,
         ...(typeof s.source === "string" ? { source: s.source } : {}),
+        ...(typeof s.compat === "string" && s.compat ? { compat: s.compat.slice(0, 64) } : {}),
         ...(typeof s.path === "string" ? { path: s.path } : {}),
       }),
       ...(descPlain.privateFile ? { privateFile: true } : {}),
       ...(typeof s.source === "string" ? { source: s.source } : {}),
+      ...(typeof s.compat === "string" && s.compat ? { compat: s.compat.slice(0, 64) } : {}),
       ...(typeof s.path === "string" ? { path: s.path } : {}),
       ...(typeof s.whenToUse === "string" ? { whenToUse: s.whenToUse } : {}),
       ...(imp && typeof imp.source === "string" && typeof imp.importedAt === "string"

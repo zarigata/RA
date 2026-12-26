@@ -258,7 +258,7 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
   const usageShape = shapeSkillShowUsage(usageRaw, nowOf(snapField(opts, "now")));
   const words = countWords(rawBody);
   const plainName = plainDisplayName(skill.name, "A saved skill");
-  const sourcePlain = plainSkillSource(skill.source);
+  const sourcePlain = plainSkillSource(skill.source, skill.compat);
   return {
     ok: true,
     value: {
@@ -269,6 +269,7 @@ export function showBoardSkill(input: unknown, opts: BoardSkillShowOptions = {})
       ...(skill.whenToUse ? { whenToUse: skill.whenToUse } : {}),
       ...(whenPlain ? { plainWhenToUse: whenPlain.text } : {}),
       source: skill.source,
+      ...(skill.compat ? { compat: skill.compat } : {}),
       sourcePlain,
       path: skill.path,
       body: capped,

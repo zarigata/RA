@@ -81,7 +81,7 @@ export function normalizeSkills(
       whenToUse: (() => { const w = str(rec.whenToUse) ?? str(rec.when_to_use) ?? str(rec.when) ?? str(rec.trigger); return w ? sanitizeTerminalText(w.slice(0, 2_048)) : undefined; })(),
       source,
       trustLines: skillTrustLines(
-        { source, imported: rec.imported, usage: usageCounts ? (usageCounts.get(name) ?? null) : undefined },
+        { source, compat: rec.compat, imported: rec.imported, usage: usageCounts ? (usageCounts.get(name) ?? null) : undefined },
         opts,
       ),
     });
@@ -313,7 +313,7 @@ const TRUST_TEXT_CAP = 2_048;
 const TRUST_TAMPER_SHOWN = 3;
 
 export function skillTrustLines(
-  input: { source?: unknown; imported?: unknown; usage?: { total: number; lastAt?: string } | null | undefined },
+  input: { source?: unknown; compat?: unknown; imported?: unknown; usage?: { total: number; lastAt?: string } | null | undefined },
   opts: { home?: string; now?: number } = {},
 ): string[] {
   const home = opts.home ?? process.env.RA_PLUGIN_HOME ?? homedir();
@@ -350,6 +350,11 @@ export function skillTrustLines(
       if (list.includes("a private file")) privateFile = true;
       lines.push(`It carries script files (${list}). ${BRAND.proseName} never ran them — they stay inert.`);
     }
+  } else if (typeof input.compat === "string" && input.compat.length > 0 && input.source === "user") {
+    const known = [".agents", ".claude", ".codex", ".cursor"].includes(input.compat);
+    lines.push(known
+      ? `Heads up: this copy lives in another tool's skills folder (~/${input.compat}/skills), which ${BRAND.proseName} reads but does not own — that tool or its marketplace may have installed it, not you.`
+      : `Heads up: this copy lives in another tool's skills folder, which ${BRAND.proseName} reads but does not own — that tool or its marketplace may have installed it, not you.`);
   } else if (input.source === "bundled") {
     lines.push(`Built into ${BRAND.proseName} — it shipped with ${BRAND.proseName}, not added from outside.`);
   } else {
@@ -417,6 +422,7 @@ export async function loadSkillForTui(
         bodyTruncated: rawBody.length > SKILL_VIEW_BODY_CAP,
         trustLines: skillTrustLines({
           source: str(rec.source) ?? str(rec.origin) ?? "user",
+          compat: rec.compat,
           imported: rec.imported,
           usage: await loadUsageCounts().then((m) => (m ? (m.get(str(rec.name) ?? name) ?? null) : undefined)),
         }),

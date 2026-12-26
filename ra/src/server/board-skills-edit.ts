@@ -415,7 +415,7 @@ export function loadBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
       name,
       plainName,
       source: r.copy.source,
-      sourcePlain: plainSkillSource(r.copy.source),
+      sourcePlain: plainSkillSource(r.copy.source, r.copy.compat),
       path: r.copy.path,
       editable,
       ...(lock ? { lockReason: lock.reason, plainLockReason: lock.plain } : {}),
@@ -438,7 +438,7 @@ export function loadBoardSkillEdit(input: unknown, opts: BoardSkillEditOptions =
         ? `Edit '${name}' (${r.copy.source}) at ${r.copy.path}. Name is fixed; saving is bound to the loaded file hash. Editing counts as no use.`
         : `Edit '${name}' (${r.copy.source}): locked — ${lock!.reason}`,
       plainSummary: editable
-        ? `Change the words of “${plainName}” (${plainSkillSource(r.copy.source)}). Its name stays the same. Saving runs nothing and counts as no use.`
+        ? `Change the words of “${plainName}” (${plainSkillSource(r.copy.source, r.copy.compat)}). Its name stays the same. Saving runs nothing and counts as no use.`
         : lock!.plain,
     },
   };

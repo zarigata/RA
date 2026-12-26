@@ -2498,12 +2498,25 @@ export function plainStructuredDefault(
  * copy RA already has, never the raw value. Display only: the raw
  * source still drives precedence/removal, advanced shows it exactly.
  */
-export function plainSkillSource(source: unknown): string {
+const COMPAT_SKILL_FOLDERS = new Set([".agents", ".claude", ".codex", ".cursor"]);
+
+export function plainSkillSource(source: unknown, compat?: unknown): string {
   switch (source) {
     case "project":
       return "a copy that lives in this project";
-    case "user":
+    case "user": {
+      // Compat-dir copy (another tool's folder): never "your personal
+      // skills" — it may have been installed by that tool/marketplace.
+      // Only the four known folders are named; a forged/hostile compat
+      // value reads as a generic other-tool folder, never raw.
+      if (typeof compat === "string" && compat.length > 0) {
+        const where = COMPAT_SKILL_FOLDERS.has(compat)
+          ? `another tool's skills folder (~/${compat}/skills)`
+          : "another tool's skills folder";
+        return `a copy in ${where}, which ${BRAND.proseName} reads but does not own`;
+      }
       return "a copy in your personal skills";
+    }
     case "bundled":
       return `the copy built into ${BRAND.proseName}`;
     default:

@@ -10653,7 +10653,8 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     path (no import path exists in tree, verified loop
     1316Z); skills loading/provenance audit DONE 2026-12-26
     (loop 1246Z, below); compat-dir provenance DONE
-    2026-12-26 (loop 1346Z, below). See docs/META_LOG.md
+    2026-12-26 (loop 1346Z, below); Board/TUI compat
+    plain-words DONE 2026-12-26 (loop 1446Z, below). See docs/META_LOG.md
     2026-12-26.
   - [x] **Matrix-refresh audit DONE 2026-12-26 (loop
     1416Z):** probe pre-fix: `hy4.1-flash` resolved to `hy4`
@@ -10684,6 +10685,31 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     single-pass green claimed, solo re-runs owed a quiet
     tree; anubis 581 pass/2 skip/0 fail (58 entries). Logs
     goal hidden_files claims/verify-1416/.
+  - [x] **Board/TUI compat plain-words DONE 2026-12-26 (loop
+    1446Z):** queued residual from loops 1346Z/1416Z. Probe
+    pre-fix: compat-dir skills read "a copy in your personal
+    skills" / starter card "Your skill" / starter search "your
+    skill", TUI trust lines silent — identical to the user's own
+    ~/.ra skills. Now PROVISIONAL: `plainSkillSource(source,
+    compat)` names only the four known compat folders
+    (~/.agents/.claude/.codex/.cursor) as "another tool's skills
+    folder … reads but does not own", forged compat generic
+    unnamed, non-compat byte-identical; wired through Board
+    show/edit/new-shadow/import-collision/remove copy+revealed,
+    /api/skills payload `compat` + starter card label + starter
+    search words, TUI trust lines (list+viewer); probe/enumerate
+    carry compat (skills-import/skills-remove). Proof: +5 tests
+    board-plain-skill-source (10/0 file), negative control
+    5 pass/4 fail pre-fix (search test added after), scoped
+    neighbours 222 pass/1 timeout-fail solo-green 32/0 +
+    85/1 timeout, new+search solo 19/0. Captures
+    docs/assets/feverbug-compat-plain-words-2026-12-26-{desktop,
+    narrow}.png (temp HOME ~/.claude alpha-helper, overflow 0/0,
+    desktop card label in-frame PASS provisional; narrow DOM
+    compat text present, framing scrolled past alpha card —
+    residual). Full verify numbers in follow-up proof commit.
+    Residual: Server-Cards provenance gate (no import path);
+    CONFIG_FILE_MAX_BYTES director-gated; director eyeball.
   - [x] **MCP IPv6 blocked-address completeness DONE
     2026-12-26 (loop 1316Z):** audit vs MCP Inspector 2.21
     incomplete-IPv6 fix. Probe pre-fix: `classifyMcpHost`

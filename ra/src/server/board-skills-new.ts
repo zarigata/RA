@@ -247,7 +247,7 @@ export class BoardSkillNewManager {
       return {
         sig: `shadows:${covered.path}`,
         visibleAfter: true,
-        shadowPlain: `There is already ${broken && !visible ? "a broken copy" : plainSkillSource(source)} called ${shown}. Your new personal copy would cover it up: ${BRAND.proseName} would use yours instead, everywhere. The old copy is not deleted — remove yours later and it comes back.`,
+        shadowPlain: `There is already ${broken && !visible ? "a broken copy" : plainSkillSource(source, covered.compat)} called ${shown}. Your new personal copy would cover it up: ${BRAND.proseName} would use yours instead, everywhere. The old copy is not deleted — remove yours later and it comes back.`,
       };
     }
     return {

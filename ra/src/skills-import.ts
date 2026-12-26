@@ -416,8 +416,8 @@ export interface SkillCollisionProbe {
   name: string;
   targetDir: string;
   targetExists: boolean;
-  existing?: { source: string; path: string };
-  refused?: { source: string; path: string; problem: string };
+  existing?: { source: string; path: string; compat?: string };
+  refused?: { source: string; path: string; problem: string; compat?: string };
   /** True when importing needs explicit force (never silent shadow). */
   collision: boolean;
 }
@@ -441,9 +441,9 @@ export function probeSkillCollision(name: string, cwd: string, opts: SkillImport
     name: typeof name === "string" ? echoCap(name) : "",
     targetDir,
     targetExists,
-    ...(existing ? { existing: { source: existing.source, path: existing.path } } : {}),
+    ...(existing ? { existing: { source: existing.source, path: existing.path, ...(existing.compat ? { compat: existing.compat } : {}) } } : {}),
     ...(refusedExisting
-      ? { refused: { source: refusedExisting.source, path: refusedExisting.path, problem: refusedExisting.problem } }
+      ? { refused: { source: refusedExisting.source, path: refusedExisting.path, problem: refusedExisting.problem, ...(refusedExisting.compat ? { compat: refusedExisting.compat } : {}) } }
       : {}),
     collision: Boolean(!nameOk || existing || refusedExisting || targetExists),
   };

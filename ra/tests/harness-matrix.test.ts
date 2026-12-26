@@ -29,9 +29,9 @@ import { runHarnessSmoke, smokeProfile } from "../src/harness/smoke.ts";
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 describe("harness matrix registry", () => {
-  test("top-100 + P6.4 coverage fill: exactly 130 profiles, unique ids, all schema-valid", () => {
-    expect(HARNESS_PROFILES.length).toBe(130);
-    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(130);
+  test("top-100 + P6.4 coverage fill: exactly 132 profiles, unique ids, all schema-valid", () => {
+    expect(HARNESS_PROFILES.length).toBe(132);
+    expect(new Set(HARNESS_PROFILES.map((p) => p.id)).size).toBe(132);
     for (const p of HARNESS_PROFILES) expect(validateProfile(p)).toEqual([]);
   });
 
@@ -213,7 +213,10 @@ describe("harness resolution", () => {
     // Honest labels + vendor limitation list.
     expect(flash.notes).toContain("$0.30/$1.20");
     expect(flash.notes).toContain("[vendor via secondary, not run]");
-    expect(flash.notes).toContain("self-serve API access not yet live");
+    expect(flash.notes).toContain("OpenRouter + Vercel AI Gateway went live Dec 25");
+    expect(flash.notes).toContain("direct platform still contact-sales");
+    expect(flash.notes).toContain("open weights still pending");
+    expect(flash.notes).not.toContain("self-serve API access not yet live");
     expect(flash.notes).toContain("over-explains");
     expect(flash.notes).toContain("outside task scope");
     expect(flash.notes).toContain("does NOT transfer");
@@ -225,6 +228,48 @@ describe("harness resolution", () => {
     expect(glm.notes).toContain("$1B MaaS");
     expect(glm.notes).toContain("never a local lane");
     expect(glm.tier).not.toContain("local");
+  });
+
+  test("matrix-refresh 2026-12-26: ling-3.3-flash + hy4.1-flash dated profiles; kimi access refresh", () => {
+    const ling = resolveHarness("ling-3.3-flash");
+    expect(ling.id).toBe("ling-3.3-flash");
+    expect(ling.family).toBe("inclusionai");
+    expect(ling.tier).toBe("mid-cloud");
+    expect(ling.evalStatus).toBe("smoke-passed"); // smoke only, never "tuned"
+    expect(ling.contextWindow).toBe(1_000_000);
+    expect(resolveHarness("inclusionai/ling-3.3-flash").id).toBe("ling-3.3-flash");
+    expect(resolveHarnessDetailed("ling-3.3-flash").source).toBe("exact");
+    expect(unknownModelWarning("ling-3.3-flash")).toBeNull();
+    // Bare/lookalike names claim no checkpoint (negative control
+    // pre-fix: ling-3.3-flash inferred generic, no family hint).
+    for (const bare of ["ling", "ling-3.3", "streamling", "billing-3-flash", "ling-2-flash"]) {
+      expect(resolveHarnessDetailed(bare).profile.id).not.toBe("ling-3.3-flash");
+    }
+    expect(ling.notes).toContain("MIT open weights");
+    expect(ling.notes).toContain("never a local lane");
+    expect(ling.notes).toContain("[secondary, not run]");
+    expect(ling.notes).toContain("Smoke-passed only");
+    const hy = resolveHarness("hy4.1-flash");
+    expect(hy.id).toBe("hy4.1-flash");
+    expect(hy.family).toBe("tencent");
+    expect(hy.tier).toBe("mid-cloud");
+    expect(hy.evalStatus).toBe("smoke-passed");
+    expect(hy.contextWindow).toBe(1_000_000);
+    expect(resolveHarness("tencent/hy4.1-flash").id).toBe("hy4.1-flash");
+    expect(resolveHarnessDetailed("hy4.1-flash").source).toBe("exact");
+    expect(unknownModelWarning("hy4.1-flash")).toBeNull();
+    // Alias-collision pin (negative control pre-fix: hy4.1-flash
+    // resolved to hy4 via its "hy4" substring alias).
+    expect(hy.id).not.toBe("hy4");
+    expect(resolveHarness("hy4-flash").id).toBe("hy4-flash");
+    expect(resolveHarness("hy4").id).toBe("hy4");
+    for (const bare of ["hy4.1", "hunyuan", "hy4-flashx"]) {
+      expect(resolveHarnessDetailed(bare).profile.id).not.toBe("hy4.1-flash");
+    }
+    expect(hy.notes).toContain("Tencent Hy License");
+    expect(hy.notes).toContain("does NOT transfer");
+    expect(hy.notes).toContain("never a local lane");
+    expect(hy.notes).toContain("Smoke-passed only");
   });
 
   test("matrix-refresh 2026-12-07: mai-code/jev-router/nemotron-cascade + minimax-m4 evidence", () => {
@@ -481,9 +526,9 @@ describe("edit machinery", () => {
 });
 
 describe("smoke gate", () => {
-  test("all 130 profiles pass the offline gate", () => {
+  test("all 132 profiles pass the offline gate", () => {
     const report = runHarnessSmoke();
-    expect(report.totals.profiles).toBe(130);
+    expect(report.totals.profiles).toBe(132);
     expect(report.totals.failed).toBe(0);
     expect(report.ok).toBe(true);
     for (const p of report.profiles) expect(p.failures).toEqual([]);
@@ -500,12 +545,12 @@ describe("ra harness CLI", () => {
   const run = (...argv: string[]) =>
     spawnSync(process.execPath, [CLI, "harness", ...argv], { encoding: "utf-8" });
 
-  test("list prints 130 profiles; --json is parseable", () => {
+  test("list prints 132 profiles; --json is parseable", () => {
     const text = run("list");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain("130 profiles");
+    expect(text.stdout).toContain("132 profiles");
     const json = run("list", "--json");
-    expect(JSON.parse(json.stdout).profiles.length).toBe(130);
+    expect(JSON.parse(json.stdout).profiles.length).toBe(132);
   });
 
   test("resolve maps a model id to its profile; missing arg exits 2 (usage)", () => {

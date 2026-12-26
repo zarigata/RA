@@ -1233,9 +1233,33 @@ profile("inkling-2-mini", "Inkling 2 Mini (local)", "generic", "local-large", ["
     contextBudget: 320_000,
     costTier: "low",
     roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
-    notes: "Matrix-refresh 2026-12-25 (daily meta-watch, queued 2026-12-24): released Dec 22 in Kimi apps/Kimi Code, 1M ctx, native image/video input, low/high/max thinking effort [vendor via secondary, not run]. Announced $0.30/$1.20 per Mtok ($0.006 cached input); API docs Dec 23 confirm flat pricing across the 1M window but self-serve API access not yet live (contact sales) and open weights pending [secondary]. AA Index v5.1 43 (Max) and vendor Code Arena/SWE-sweep numbers are secondary/vendor, never bare-model proof. Vendor limitations [vendor via secondary]: over-explains, overthinks at Max effort (low/high recommended daily), may explore files/directories outside task scope in local environments — keep directory boundaries and approvals on. Positioned as cheap parallel executor under K3.1 Pro [vendor positioning]; K3.1 Pro evidence does NOT transfer to this checkpoint. Dated alias only: bare 'kimi'/'kimi-k3' claim no Flash checkpoint, and this profile never claims kimi-k3.1-pro. Smoke-passed only — not tuned until live evals land.",
+    notes: "Matrix-refresh 2026-12-25 (daily meta-watch, queued 2026-12-24): released Dec 22 in Kimi apps/Kimi Code, 1M ctx, native image/video input, low/high/max thinking effort [vendor via secondary, not run]. Announced $0.30/$1.20 per Mtok ($0.006 cached input); API docs Dec 23 confirm flat pricing across the 1M window; access refresh 2026-12-26 (meta-watch): OpenRouter + Vercel AI Gateway went live Dec 25 at the announced rates (served by Moonshot), Moonshot direct platform still contact-sales, open weights still pending (no HF weights, no Ollama tag) [secondary, primary repos checked by sources]. AA Index 44 [secondary; v5.1 43 Max at Dec 25] and vendor Code Arena/SWE-sweep numbers are secondary/vendor, never bare-model proof. Vendor limitations [vendor via secondary]: over-explains, overthinks at Max effort (low/high recommended daily), may explore files/directories outside task scope in local environments — keep directory boundaries and approvals on. Positioned as cheap parallel executor under K3.1 Pro [vendor positioning]; K3.1 Pro evidence does NOT transfer to this checkpoint. Dated alias only: bare 'kimi'/'kimi-k3' claim no Flash checkpoint, and this profile never claims kimi-k3.1-pro. Smoke-passed only — not tuned until live evals land.",
+  }),
+  // ---- Matrix-refresh candidates 2026-12-26 (daily meta-watch,
+  // queued same day). Ling-3.3-flash (Ant inclusionAI, Dec 25):
+  // MIT open weights, 560B/25B active, 1M ctx, no hosted free
+  // API, full-node self-deploy [secondary]. Hy4.1 Flash
+  // (Tencent): open weights 220B/~12B active, 1M ctx, INT4,
+  // Tencent Hy License [secondary]. Neither is a local lane.
+  // Dated ids MUST win: pre-fix probe hy4.1-flash resolved to
+  // hy4 via its "hy4" substring alias, ling-3.3-flash inferred
+  // generic (no family hint). Smoke-passed only — not tuned;
+  // hy4/hy4-flash evidence must never describe Hy4.1.
+  profile("ling-3.3-flash", "Ling 3.3 Flash", "inclusionai", "mid-cloud", ["ling-3.3-flash"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "Matrix-refresh 2026-12-26 (daily meta-watch): Ant inclusionAI Ling-3.3-flash, Dec 25, MIT open weights, 560B total / 25B active, 1M ctx, no hosted free API, self-deploy needs a full node [secondary, not run]. Datacentre-class: never a local lane, no Ollama pick. No independent coding score found Dec 26 — vendor/secondary numbers are never bare-model proof. Dated alias only: bare 'ling'/'ling-3.3' claim no checkpoint. Smoke-passed only — not tuned until live evals land.",
+  }),
+  profile("hy4.1-flash", "Hy4.1 Flash", "tencent", "mid-cloud", ["hy4.1-flash"], {
+    contextWindow: 1_000_000,
+    contextBudget: 320_000,
+    costTier: "low",
+    roles: { planner: 3, builder: 4, critic: 3, scout: 5 },
+    notes: "Matrix-refresh 2026-12-26 (daily meta-watch): Tencent Hy4.1 Flash open weights, 220B total / ~12B active, 1M ctx, INT4 available, Tencent Hy License [secondary, not run]. Datacentre-class: never a local lane. Existing hy4/hy4-flash evidence does NOT transfer to this checkpoint — dated alias only, bare 'hy4'/'hy4.1' claim no Flash checkpoint and this profile never claims hy4-flash. Smoke-passed only — not tuned until live evals land.",
   }),
 ];
+
 
 // W1-m matrix entry bounds (PROVISIONAL caps, 2026-12-25): the
 // registry was mutable through listHarnessProfiles()/resolveHarness
@@ -1297,6 +1321,7 @@ const FAMILY_HINTS: Array<{ family: string; needles: string[] }> = [
   { family: "nvidia", needles: ["nemotron"] },
   { family: "xiaomi", needles: ["mimo"] },
   { family: "tencent", needles: ["hy4", "hunyuan"] },
+  { family: "inclusionai", needles: ["inclusionai", "ling-3"] },
   { family: "baidu", needles: ["ernie"] },
   { family: "cohere", needles: ["command", "north"] },
   { family: "stepfun", needles: ["stepfun", "step-"] },

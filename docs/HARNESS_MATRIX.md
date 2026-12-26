@@ -7,6 +7,23 @@
 > automatically, eval-gated before it counts as tuned.
 > Evidence: [META_LOG.md](META_LOG.md) 2026-12-04.
 
+## Coverage (2026-12-26, daily meta-watch)
+
+132 profiles. +`ling-3.3-flash` (Ant inclusionAI Dec 25, MIT
+open weights 560B/25B active, 1M ctx, no hosted free API,
+full-node self-deploy [secondary, not run]; never a local
+lane; dated alias only, bare `ling` claims no checkpoint —
+pre-fix probe inferred generic with no family hint) and
++`hy4.1-flash` (Tencent open weights 220B/~12B active, 1M
+ctx, INT4, Tencent Hy License [secondary, not run]; never a
+local lane; dated alias only — pre-fix probe resolved it to
+`hy4` via the `hy4` substring alias, hy4/hy4-flash evidence
+never transfers). `kimi-k3.2-flash` access notes refreshed:
+OpenRouter + Vercel AI Gateway live Dec 25 at announced
+rates, Moonshot direct still contact-sales, weights pending.
+Smoke-passed only — not tuned. Smoke gate:
+**6357/6357 across 132 profiles**.
+
 ## Coverage (2026-12-25, daily meta-watch)
 
 130 profiles. +`kimi-k3.2-flash` (Dec 22, 1M ctx, announced

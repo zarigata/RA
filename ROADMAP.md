@@ -10645,11 +10645,8 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     Residual: legion/* runtime hostile audit complete;
     CONFIG_FILE_MAX_BYTES director-gated; contention fails owed
     quiet-tree solo re-runs.
-  - [ ] **Meta 2026-12-26 queue:** matrix-refresh audit
-    (`ling-3.3-flash` dated profile, `hy4.1-flash` vs existing
-    `hy4-flash` alias check, `kimi-k3.2-flash` access-notes
-    refresh — OpenRouter live Dec 25, direct contact-sales,
-    weights pending; smoke-passed only); MCP Inspector 2.21
+  - [ ] **Meta 2026-12-26 queue:** matrix-refresh audit DONE
+    2026-12-26 (loop 1416Z, below); MCP Inspector 2.21
     follow-up: IPv6 blocked-address completeness DONE
     2026-12-26 (loop 1316Z, below), Server-Cards
     catalog-import provenance still owed before any import
@@ -10658,6 +10655,28 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     (loop 1246Z, below); compat-dir provenance DONE
     2026-12-26 (loop 1346Z, below). See docs/META_LOG.md
     2026-12-26.
+  - [x] **Matrix-refresh audit DONE 2026-12-26 (loop
+    1416Z):** probe pre-fix: `hy4.1-flash` resolved to `hy4`
+    via its "hy4" substring alias (wrong checkpoint claim),
+    `ling-3.3-flash` inferred generic (no family hint), kimi
+    notes still said self-serve API not yet live. Now
+    PROVISIONAL dated profiles (132 total): `ling-3.3-flash`
+    (inclusionai, MIT 560B/25B, 1M ctx, no hosted free API,
+    full-node, never local; family hint needles
+    inclusionai/ling-3 only — bare ling/streamling/
+    billing-3-flash claim nothing) + `hy4.1-flash` (tencent,
+    220B/~12B, 1M ctx, INT4, Hy License, never local;
+    hy4/hy4-flash evidence does NOT transfer); kimi-k3.2-flash
+    access notes refreshed (OpenRouter+Vercel live Dec 25,
+    direct contact-sales, weights pending, AA 44). All
+    smoke-passed only, secondary-labelled, not run. Proof:
+    +1 test harness-matrix (40/0 file), neighbours
+    iterate/selector/smoke-bounds 77/0, smoke gate
+    6357/6357 across 132 profiles, count pins 130->132
+    (matrix/iterate/legion), HARNESS_MATRIX coverage entry.
+    Logic-only, no screenshots. Residual: Server-Cards
+    provenance + Board/TUI compat plain-words items;
+    CONFIG_FILE_MAX_BYTES director-gated.
   - [x] **MCP IPv6 blocked-address completeness DONE
     2026-12-26 (loop 1316Z):** audit vs MCP Inspector 2.21
     incomplete-IPv6 fix. Probe pre-fix: `classifyMcpHost`

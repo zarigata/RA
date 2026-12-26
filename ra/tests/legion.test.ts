@@ -358,8 +358,8 @@ describe("pilot dry shape", () => {
     const { source, inserted } = applyCandidatesToMatrix(matrix, CANDIDATES_51_75);
     // Before the pilot lands: 50 → 75. After it lands: idempotent no-op
     // (slice 3 took the registry to 100, so the no-op total is 100).
-    expect(before + inserted.length).toBe(130); // 129 + kimi-k3.2-flash 2026-12-25
-    expect(registryCount(source)).toBe(130);
+    expect(before + inserted.length).toBe(132); // 130 + ling-3.3-flash/hy4.1-flash 2026-12-26
+    expect(registryCount(source)).toBe(132);
     const testSrc = readFileSync(pjoin(root, "ra/tests/harness-matrix.test.ts"), "utf-8");
     expect(updateCountPins(testSrc, 100)).toContain("toBe(100)");
     // Every candidate id resolves to itself once applied (exact-id rule).

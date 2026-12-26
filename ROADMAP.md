@@ -10445,6 +10445,39 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegating); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory + the 7 contention fails owed quiet-tree
     solo re-runs.
+  - [x] **W1-m delegate beyond external/run:
+    ra/src/legion/recorded.ts + reuse-ladder.ts entry bounds DONE
+    2026-12-26 (loop 0616Z):** probe pre-fix recordedLlmLane
+    raw-threw TypeErrors on null opts/input and Symbol title/model,
+    echoed throwing getters, accepted a non-function handler (raw
+    throw at call time) and a handler returning a number
+    (text=42, tokensOut=NaN), and baseLatencyMs NaN/2^40 silently
+    collapsed to a 1ms timer so the stated latency model lied;
+    applyReuseLadder raw-threw on null opts/Symbol prompt and
+    treated truthy junk ("yes") as enabled. Now PROVISIONAL: opts
+    + handlers snapshotted and validated by name at construction
+    (latency finite 0..60s, handlers <=1024 function-valued,
+    caller mutation cannot rewire), runner input validated before
+    any handler runs (id/title/model/cwd bounded control-free,
+    prompt/result <=8M chars), simulated wait capped 60s, reuse
+    prompt <=4M chars and enabled a real boolean; hostile values
+    never stringified; sane pilot/proof/run-cli/lead shapes
+    unchanged. legion/types.ts is pure types (no runtime entry).
+    Proof: +9 tests legion-recorded-reuse-entry-bounds (616
+    offline entries), negative control 0 pass/1 fail pre-fix,
+    scoped legion neighbours 31/0, full sharded at 3fcba5d anubis
+    590/5skip/0 (60 files), ra 7,211 pass/2 skip/27 fail -- 26
+    timeout-class contention (6 parallel shards + other crews,
+    all >5s) + 1 brand-inventory drift (regen, solo 13/0), none
+    in the touched surface, no clean single-pass green claimed,
+    solo re-runs of the 26 owed a quiet tree. Logs: goal
+    hidden_files claims/verify-0616/. Logic-only, no screenshots.
+    Residual: W1-m delegate queue beyond legion recorded/reuse
+    (legion/types pure-types only; remaining legion/* runtime
+    files, tui/app.ts startTui raw-throws on null opts before
+    delegating); CONFIG_FILE_MAX_BYTES director-gated;
+    pack-inventory + contention fails owed quiet-tree solo
+    re-runs.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

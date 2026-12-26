@@ -10478,6 +10478,34 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     delegating); CONFIG_FILE_MAX_BYTES director-gated;
     pack-inventory + contention fails owed quiet-tree solo
     re-runs.
+  - [x] **W1-m delegate beyond legion recorded/reuse:
+    ra/src/tui/app.ts startTui entry bounds DONE 2026-12-26
+    (loop 0646Z):** probe pre-fix startTui ran side effects
+    (dirs/env/locale/active-session) and mutated the caller's
+    opts.cwd before delegating; with an active session present
+    null opts raw-threw TypeError reading remoteUrl, and the TTY
+    fullscreen path consumed junk effort/model/sessionId/
+    remoteUrl unbounded (legacy already snapshot). Now
+    PROVISIONAL: startTui snapshots through the legacy gate
+    (label "TUI") before any side effect, refuses an unusable
+    cwd by name, drops junk optional fields by name, never
+    mutates the caller's object, adopts only a bounded
+    active-session cwd; hostile values never stringified; sane
+    CLI shape unchanged. Proof: +1 test
+    tui-app-entry-bounds (617 offline entries), negative
+    control 0 pass/1 fail pre-fix, scoped neighbours 44/0,
+    full sharded at bc0679d anubis 589/5skip/1 (quota
+    shared-state flake, solo 22/0), ra 7,223 pass/2 skip/16
+    fail -- 15 timeout-class contention (6 parallel shards +
+    other crews) + 1 brand-inventory drift (regen, solo
+    13/0), none in the touched surface, no clean single-pass
+    green claimed, solo re-runs of the 15 owed a quiet tree.
+    Logs: goal hidden_files claims/verify-0646/. Logic-only,
+    no screenshots. Residual: W1-m delegate queue beyond
+    tui/app (remaining legion/* runtime files; fullscreen
+    session/config enum re-reads); CONFIG_FILE_MAX_BYTES
+    director-gated; pack-inventory + contention fails owed
+    quiet-tree solo re-runs.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

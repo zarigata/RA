@@ -616,3 +616,4 @@ ra/tests/bench-external-run-entry-bounds.test.ts
 ra/tests/legion-recorded-reuse-entry-bounds.test.ts
 ra/tests/tui-app-entry-bounds.test.ts
 ra/tests/legion-scheduler-hostile-entry-bounds.test.ts
+ra/tests/legion-lead-hostile-entry-bounds.test.ts

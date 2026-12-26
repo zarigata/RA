@@ -43,10 +43,52 @@ import { summarize, summarizeToolArgs, type HookRuntime } from "../hooks/index.t
  * Matrix role-fit lane choice — delegates to the shared P4.4 wiring scorer
  * (harness/wiring.ts) so Legion, MoA, and the runner score identically.
  */
+/** PROVISIONAL hostile-entry caps (W1-m 2026-12-26). */
+export const LEGION_PROJECT_CHARS_MAX = 512;
+export const LEGION_PATH_CHARS_MAX = 8_192;
+export const LEGION_PROFILES_MAX = 4_096;
+
+/** Read one field; a throwing getter/Proxy trap reads absent for
+ *  that field only, never raw-throws out of the entry point. */
+function readField(obj: object, key: string): unknown {
+  try {
+    return (obj as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function boundedString(v: unknown, max: number): string | undefined {
+  return typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined;
+}
+
+function isRecordLike(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
 export function pickModelForRole(role: SubagentRole, profiles: HarnessProfile[] = listHarnessProfiles()): HarnessProfile {
-  // Junk/empty profile list denies to the real matrix, never a raw throw.
-  const list = Array.isArray(profiles) && profiles.length ? profiles : listHarnessProfiles();
-  return pickProfileForRole(role, list);
+  // Junk/empty/hostile profile list denies to the real matrix,
+  // never a raw throw (W1-m 2026-12-26: a throwing profiles Proxy
+  // and hostile entry getters previously raw-threw here).
+  let list: HarnessProfile[] | undefined;
+  try {
+    if (Array.isArray(profiles) && profiles.length && profiles.length <= LEGION_PROFILES_MAX) {
+      const copy: HarnessProfile[] = [];
+      for (const entry of profiles) {
+        if (!isRecordLike(entry) || typeof readField(entry, "id") !== "string") throw new Error("junk profile entry");
+        copy.push(entry);
+      }
+      list = copy;
+    }
+  } catch {
+    list = undefined;
+  }
+  if (!list) return pickProfileForRole(role, listHarnessProfiles());
+  try {
+    return pickProfileForRole(role, list);
+  } catch {
+    return pickProfileForRole(role, listHarnessProfiles());
+  }
 }
 
 export interface LegionLeadOptions {
@@ -108,22 +150,91 @@ export class LegionLead {
    * so a spend re-reported by a second task counts once. */
   private seenUsageReportIds = new Set<string>();
 
-  constructor(private opts: LegionLeadOptions) {
+  private opts: LegionLeadOptions;
+
+  constructor(opts: LegionLeadOptions) {
     // PROVISIONAL entry bounds (W1-m 2026-12-23): junk options refuse
     // by name here instead of raw TypeErrors deep in a run.
+    // Snapshot (W1-m 2026-12-26): each field is read once through a
+    // guarded read — throwing getters/Proxies refuse or drop by
+    // name, oversize project/path strings refuse, junk optional
+    // fields drop, and the caller's object is never retained, so
+    // later mutation cannot rewire project/cwd/runLlm mid-run.
     if (!opts || typeof opts !== "object" || Array.isArray(opts)) throw new Error("legion lead: options must be an object");
-    if (typeof opts.project !== "string" || !opts.project) throw new Error("legion lead: project must be a non-empty string");
-    if (typeof opts.cwd !== "string" || !opts.cwd) throw new Error("legion lead: cwd must be a non-empty string");
-    if (typeof opts.runLlm !== "function") throw new Error("legion lead: runLlm must be a function");
-    const { config, errors } = validateLegionConfig(opts.config ?? {});
+    const project = boundedString(readField(opts, "project"), LEGION_PROJECT_CHARS_MAX);
+    if (!project) throw new Error("legion lead: project must be a non-empty string");
+    const cwd = boundedString(readField(opts, "cwd"), LEGION_PATH_CHARS_MAX);
+    if (!cwd) throw new Error("legion lead: cwd must be a non-empty string");
+    const runLlm = readField(opts, "runLlm");
+    if (typeof runLlm !== "function") throw new Error("legion lead: runLlm must be a function");
+    let validated: ReturnType<typeof validateLegionConfig>;
+    try {
+      validated = validateLegionConfig(readField(opts, "config") ?? {});
+    } catch {
+      validated = { config: validateLegionConfig(null).config, errors: ["legion config must be an object"] };
+    }
+    const { config, errors } = validated;
     if (errors.length) throw new Error(`legion config invalid: ${errors.join("; ")}`);
+    const emitTree = readField(opts, "emitTree");
+    const handoffDir = boundedString(readField(opts, "handoffDir"), LEGION_PATH_CHARS_MAX);
+    const reuseLadder = readField(opts, "reuseLadder");
+    const hooksRaw = readField(opts, "hooks");
+    const hooks = isRecordLike(hooksRaw)
+      && typeof readField(hooksRaw, "hasHooks") === "function"
+      && typeof readField(hooksRaw, "fire") === "function"
+      ? (hooksRaw as unknown as HookRuntime)
+      : undefined;
+    const laneRaw = readField(opts, "laneRouter");
+    let laneRouter: LegionLeadOptions["laneRouter"];
+    if (isRecordLike(laneRaw) && readField(laneRaw, "ledger")) {
+      const candRaw = readField(laneRaw, "candidates");
+      let candidates: string[] | undefined;
+      try {
+        if (Array.isArray(candRaw)) {
+          candidates = candRaw.slice(0, LEGION_PROFILES_MAX)
+            .filter((c): c is string => typeof c === "string" && c.length <= LEGION_PROJECT_CHARS_MAX);
+        }
+      } catch { candidates = undefined; }
+      const now = readField(laneRaw, "now");
+      const sleep = readField(laneRaw, "sleep");
+      const estimatedTokens = readField(laneRaw, "estimatedTokens");
+      laneRouter = {
+        ledger: readField(laneRaw, "ledger") as LaneLedger,
+        candidates,
+        now: typeof now === "function" ? (now as () => number) : undefined,
+        sleep: typeof sleep === "function" ? (sleep as (ms: number) => Promise<void>) : undefined,
+        estimatedTokens: typeof estimatedTokens === "boolean" ? estimatedTokens : undefined,
+      };
+    }
+    const intelRaw = readField(opts, "intelligence");
+    const intelligence = isRecordLike(intelRaw)
+      && readField(intelRaw, "resolved") && readField(intelRaw, "config")
+      && readField(intelRaw, "registry") && readField(intelRaw, "journal")
+      ? {
+          resolved: readField(intelRaw, "resolved") as ResolvedIntelligence,
+          config: readField(intelRaw, "config") as RaConfig,
+          registry: readField(intelRaw, "registry") as CapabilityRegistry,
+          journal: readField(intelRaw, "journal") as RoutingJournal,
+        }
+      : undefined;
+    this.opts = {
+      project,
+      cwd,
+      runLlm: runLlm as LlmRunner,
+      emitTree: typeof emitTree === "function" ? (emitTree as TreeEmitter) : undefined,
+      handoffDir,
+      reuseLadder: typeof reuseLadder === "boolean" ? reuseLadder : undefined,
+      hooks,
+      laneRouter,
+      intelligence,
+    };
     this.config = config;
     this.budgets = new BudgetLedger(config.projectBudgetTokens);
     this.scheduler = new Scheduler({
       llmConcurrency: config.llmConcurrency,
       toolConcurrency: config.toolConcurrency,
     });
-    this.leadId = `legion-${opts.project.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-lead`;
+    this.leadId = `legion-${project.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-lead`;
   }
 
   private async emit(event: Parameters<TreeEmitter>[0]): Promise<void> {

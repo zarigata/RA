@@ -264,7 +264,7 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
   const runId = typeof input?.runId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.runId)
     ? input.runId
     : "run";
-  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" || input?.command === "mcp-add" || input?.command === "mcp-remove" || input?.command === "benchmark-run" || input?.command === "session-fork" || input?.command === "session-rewind" || input?.command === "session-redo" || input?.command === "session-import" || input?.command === "session-delete" || input?.command === "harness-apply-proposal" || input?.command === "harness-revert-proposal" || input?.command === "harness-gate" || input?.command === "harness-iterate" || input?.command === "mcp-skills-approve" || input?.command === "mcp-skills-revoke" || input?.command === "mcp-auth" || input?.command === "mcp-tasks-start" || input?.command === "mcp-tasks-cancel" || input?.command === "mcp-tasks-collect" || input?.command === "mcp-tasks-forget" ? input.command : "run";
+  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" || input?.command === "mcp-add" || input?.command === "mcp-remove" || input?.command === "benchmark-run" || input?.command === "session-fork" || input?.command === "session-rewind" || input?.command === "session-redo" || input?.command === "session-import" || input?.command === "session-delete" || input?.command === "harness-apply-proposal" || input?.command === "harness-revert-proposal" || input?.command === "harness-gate" || input?.command === "harness-iterate" || input?.command === "mcp-skills-approve" || input?.command === "mcp-skills-revoke" || input?.command === "mcp-auth" || input?.command === "mcp-tasks-start" || input?.command === "mcp-tasks-cancel" || input?.command === "mcp-tasks-collect" || input?.command === "mcp-tasks-forget" || input?.command === "skills-new" || input?.command === "skills-export" || input?.command === "skills-remove" ? input.command : "run";
   const sessionId = cap(input?.sessionId, 200);
   const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
   const agentRole = cap(input?.agentRole, 64);
@@ -337,7 +337,13 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
  * server/ticket/operation/label/args/env-var names never sent,
  * usage/unknown-server/stdio-noop + tasks status/list read-only
  * unposted, forget-unknown / collect-not-ready = error terminal
- * PROVISIONAL mirroring exit 1, throw = error terminal).
+ * PROVISIONAL mirroring exit 1, throw = error terminal);
+ * loop 1746Z adds `ra skills new|export|remove` (scaffold /
+ * portable-export / removal mutating one-shots, skill name +
+ * dest/path never sent, usage errors unposted — poster created
+ * after argument validation, declined/non-TTY removal = error
+ * terminal PROVISIONAL mirroring exit 2, throw = error
+ * terminal; list/show/run read/print unposted PROVISIONAL).
  * Terminal post fires once
  * and is awaited by callers because every path process.exit()s right
  * after; the deadline-bounded poster keeps no-daemon silent. Task

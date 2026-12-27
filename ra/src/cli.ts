@@ -3000,6 +3000,10 @@ if (args[0] === "skills") {
       console.error("Usage: ra skills new <name> [--json]");
       process.exit(EXIT.USAGE);
     }
+    // P4.6 (loop 1746Z): skills new posts running->done/error;
+    // usage errors stay unposted, skill name/path never sent.
+    const postSkillsNew = cliTreePoster("skills-new", { runId: `skills-new-${Date.now().toString(36)}` });
+    void postSkillsNew("running");
     try {
       const shadowed = discoverSkills(skillCwd).skills.find((s) => s.name === name);
       const path = scaffoldSkill(name);
@@ -3008,9 +3012,11 @@ if (args[0] === "skills") {
           ? JSON.stringify({ name, path, shadows: shadowed ? { source: shadowed.source, path: shadowed.path } : null }, null, 2)
           : `skill '${name}' scaffolded: ${path}\nEdit the description, when-to-use, and method, then check it with: ra skills show ${name}${shadowed ? `\nNote: this user skill shadows the ${shadowed.source} skill '${name}' (${shadowed.path}).` : ""}`,
       );
+      await postSkillsNew("done");
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
+      await postSkillsNew("error");
       process.exit(EXIT.USAGE);
     }
   }
@@ -3081,12 +3087,18 @@ if (args[0] === "skills") {
       process.exit(EXIT.USAGE);
     }
     const { exportSkill, SkillExportError } = await import("./skills-export.ts");
+    // P4.6 (loop 1746Z): skills export posts running->done/error;
+    // usage errors stay unposted, skill name/dest never sent.
+    const postSkillsExport = cliTreePoster("skills-export", { runId: `skills-export-${Date.now().toString(36)}` });
+    void postSkillsExport("running");
     try {
       const result = exportSkill(name, dest, { cwd: skillCwd, force: args.includes("--force") });
       console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillExportResultCli(result));
+      await postSkillsExport("done");
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
+      await postSkillsExport("error");
       process.exit(e instanceof SkillExportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
     }
   }
@@ -3103,6 +3115,11 @@ if (args[0] === "skills") {
       process.exit(EXIT.USAGE);
     }
     const { planSkillRemoval, executeSkillRemoval } = await import("./skills-remove.ts");
+    // P4.6 (loop 1746Z): skills remove posts running->done/error;
+    // usage errors stay unposted, skill name/path never sent,
+    // declined/non-TTY = error terminal PROVISIONAL (exit 2 kept).
+    const postSkillsRemove = cliTreePoster("skills-remove", { runId: `skills-remove-${Date.now().toString(36)}` });
+    void postSkillsRemove("running");
     try {
       const removeOpts = { cwd: skillCwd, ...(args.includes("--project") ? { origin: "project" as const } : {}) };
       const plan = planSkillRemoval(name, removeOpts);
@@ -3113,6 +3130,7 @@ if (args[0] === "skills") {
       if (!args.includes("--yes")) {
         if (!process.stdin.isTTY) {
           console.error(`ra skills remove: not a terminal and no --yes — nothing removed. Re-run with --yes to confirm.`);
+          await postSkillsRemove("error");
           process.exit(EXIT.USAGE);
         }
         const { createInterface } = await import("node:readline/promises");
@@ -3125,14 +3143,17 @@ if (args[0] === "skills") {
         }
         if (!/^y(es)?$/i.test(answer.trim())) {
           console.error(`ra skills remove: declined — nothing removed.`);
+          await postSkillsRemove("error");
           process.exit(EXIT.USAGE);
         }
       }
       const result = executeSkillRemoval(plan, removeOpts);
       console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillRemoveResultCli(APP_NAME, result));
+      await postSkillsRemove("done");
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
+      await postSkillsRemove("error");
       process.exit(EXIT.USAGE);
     }
   }

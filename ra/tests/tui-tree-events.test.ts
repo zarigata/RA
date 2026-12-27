@@ -849,4 +849,43 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("mcp-tasks-status"');
     expect(cli).not.toContain('cliTreePoster("mcp-tasks-list"');
   });
+
+  test("skills new/export/remove labels allowlisted, names/paths never ride (loop 1746Z)", () => {
+    for (const verb of ["skills-new", "skills-export", "skills-remove"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-skill /secret/dest`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires skills new/export/remove posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["skills-new", "skills-export", "skills-remove"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      // Skill name/dest/path never passed to the poster.
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: name`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: dest`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+    }
+    expect(cli).toContain('void postSkillsNew("running");');
+    expect(cli).toContain('void postSkillsExport("running");');
+    expect(cli).toContain('void postSkillsRemove("running");');
+    expect(cli).toContain('await postSkillsNew("done");\n      process.exit(EXIT.OK);');
+    expect(cli).toContain('await postSkillsExport("done");\n      process.exit(EXIT.OK);');
+    expect(cli).toContain('await postSkillsRemove("done");\n      process.exit(EXIT.OK);');
+    // Declined/non-TTY removal = error terminal, exit 2 preserved.
+    expect(cli).toContain('await postSkillsRemove("error");\n          process.exit(EXIT.USAGE);');
+    expect(cli).toContain('await postSkillsRemove("error");\n      process.exit(EXIT.USAGE);');
+    // Usage validation precedes poster creation (usage unposted).
+    expect(cli.indexOf("Usage: ra skills new <name>")).toBeLessThan(cli.indexOf('cliTreePoster("skills-new"'));
+    expect(cli.indexOf("Usage: ra skills export <name>")).toBeLessThan(cli.indexOf('cliTreePoster("skills-export"'));
+    expect(cli.indexOf("Usage: ra skills remove <name>")).toBeLessThan(cli.indexOf('cliTreePoster("skills-remove"'));
+    // list/show/run read/print stay unposted residual.
+    expect(cli).not.toContain('cliTreePoster("skills-list"');
+    expect(cli).not.toContain('cliTreePoster("skills-show"');
+    expect(cli).not.toContain('cliTreePoster("skills-run"');
+  });
 });

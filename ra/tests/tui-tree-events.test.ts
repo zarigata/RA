@@ -462,4 +462,27 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage errors stay unposted: poster created after validateFlags.
     expect(cli.indexOf('usage: "ra undo [--cwd DIR]"')).toBeLessThan(cli.indexOf('cliTreePoster("undo"'));
   });
+
+  test("hybrid command label allowlisted, model ids never ride (loop 0946Z)", () => {
+    const hybrid = cliRunTreeEvent({ command: "hybrid", runId: "hybrid-abc", status: "running" });
+    expect(hybrid.id).toBe("cli-hybrid-hybrid-abc");
+    expect(hybrid.task).toBe("CLI hybrid");
+    expect(JSON.stringify(hybrid)).not.toContain("secret-local-model");
+    expect(JSON.stringify(hybrid)).not.toContain("secret-cloud-model");
+    const junk = cliRunTreeEvent({ command: "hybrid; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires hybrid poster after run validation, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("hybrid"');
+    expect(cli).toContain('void postHybrid("running")');
+    expect(cli).toContain('await postHybrid("done");\n        process.exit(EXIT.OK);');
+    expect(cli).toContain('if (postHybridTree) await postHybridTree("error");');
+    // Usage errors stay unposted: poster created after live-model validation;
+    // plan/summary branches precede it and never set the poster.
+    expect(cli.indexOf("ra bench hybrid run --live: --local-model and --cloud-model are required")).toBeLessThan(cli.indexOf('cliTreePoster("hybrid"'));
+    expect(cli.indexOf('if (hsub === "plan")')).toBeLessThan(cli.indexOf('cliTreePoster("hybrid"'));
+  });
 });

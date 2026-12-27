@@ -750,6 +750,10 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     const suiteFlag = flagValue("--suite") ?? "all";
     if (!["tb", "pro", "ownwork", "all"].includes(suiteFlag)) { console.error("ra bench hybrid: --suite must be tb, pro, ownwork or all"); process.exit(EXIT.USAGE); }
     const hybrid = await import("./bench/hybrid.ts");
+    // P4.6 (loop 0946Z): hybrid run posts running->done/error;
+    // plan/summary read-only + usage errors stay unposted, model
+    // ids/paths never sent. Poster set only after run validation.
+    let postHybridTree: ReturnType<typeof cliTreePoster> | undefined;
     try {
       if (hsub === "plan") {
         const plan = hybrid.buildHybridPlan(suiteFlag as "tb" | "pro" | "ownwork" | "all", benchCwd);
@@ -792,17 +796,22 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         if (resume && !resumeMeta) { console.error(`ra bench hybrid run: cannot resume '${boundCliText(resume, "runId", "bench hybrid run")}': no meta sidecar in benchmarks/runs/`); process.exit(EXIT.RUNTIME); }
         if (resumeMeta && live !== (resumeMeta.lane === "live")) { console.error(`ra bench hybrid run: --resume ${boundCliText(resume, "runId", "bench hybrid run")} is a ${boundCliText(resumeMeta.lane, "lane", "bench hybrid run")}-lane run; ${resumeMeta.lane === "live" ? "pass --live" : "drop --live"} to resume it`); process.exit(EXIT.USAGE); }
         const suiteForRun = (flagValue("--suite") ?? resumeMeta?.suite ?? suiteFlag) as "tb" | "pro" | "ownwork" | "all";
+        const postHybrid = cliTreePoster("hybrid", { runId: `hybrid-${Date.now().toString(36)}` });
+        postHybridTree = postHybrid;
+        void postHybrid("running");
         const { summary, rows } = live
           ? await hybrid.runHybridLive({ suite: suiteForRun, localModel: localModel ?? resumeMeta!.localModel, cloudModel: cloudModel ?? resumeMeta!.cloudModel, cwd: benchCwd, ...(localEndpointClass ? { localEndpointClass: localEndpointClass as "local" | "external" } : resumeMeta && resumeMeta.localEndpointClass !== "url-derived" ? { localEndpointClass: resumeMeta.localEndpointClass } : {}), ...(resume ? { resume } : {}) })
           : await hybrid.runHybridRecorded({ suite: suiteForRun, cwd: benchCwd, ...(localModel ? { localModel } : resumeMeta ? { localModel: resumeMeta.localModel } : {}), ...(cloudModel ? { cloudModel } : resumeMeta ? { cloudModel: resumeMeta.cloudModel } : {}), ...(resume ? { resume } : {}) });
         console.log(asJson ? JSON.stringify(summary, null, 2) : hybrid.formatHybridSummary(summary));
         console.log(`rows: benchmarks/runs/${boundCliText(summary.runId, "runId", "bench hybrid run")}.jsonl · summary: benchmarks/runs/${boundCliText(summary.runId, "runId", "bench hybrid run")}-summary.json (${rows.length} rows)`);
+        await postHybrid("done");
         process.exit(EXIT.OK);
       }
       console.error(`ra bench hybrid: unknown subcommand '${boundCliText(hsub, "subcommand", "bench hybrid")}'. Usage: ra bench hybrid plan|run|summary [--suite tb|pro|ownwork|all] [--live --local-model <id> --cloud-model <id>] [--json]`);
       process.exit(EXIT.USAGE);
     } catch (e) {
       console.error(`ra bench hybrid: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench hybrid", CLI_PROSE_MAX)}`);
+      if (postHybridTree) await postHybridTree("error");
       process.exit(EXIT.RUNTIME);
     }
   }

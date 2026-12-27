@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
+import { frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
 
 describe("tuiTurnTreeEvent builder", () => {
   test("running/done/error share one node id under the session root", () => {
@@ -158,5 +158,29 @@ describe("tuiTurnTreeEvent builder", () => {
     expect(legacy.match(/emitLegacyTurn\(/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
     const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
     expect(app).toContain("knownSlashCommandName(input, PALETTE_COMMANDS)");
+  });
+
+  // Loop 0316Z: instant UI/pref shortcuts stay unposted PROVISIONAL
+  // (noise), but front-door WORK commands (history-mutating) post.
+  test("frontDoorWorkCommandName: work set only, pref/UI never", () => {
+    for (const w of ["compact", "fork", "rewind", "redo"]) {
+      expect(frontDoorWorkCommandName(`/${w} secret-arg`)).toBe(w);
+    }
+    for (const pref of ["/mode auto", "/effort high", "/model x", "/review on", "/thinking", "/verbose", "/permissions", "/palette", "/exit", "/steer hi", "/doctor", "compact", "/", ""]) {
+      expect(frontDoorWorkCommandName(pref)).toBeUndefined();
+    }
+  });
+
+  test("frontDoorWorkCommandName: hostile input never throws or echoes", () => {
+    expect(frontDoorWorkCommandName("/" + "x".repeat(100_000))).toBeUndefined();
+    expect(frontDoorWorkCommandName(null as never)).toBeUndefined();
+    expect(frontDoorWorkCommandName(42 as never)).toBeUndefined();
+    expect(frontDoorWorkCommandName("/compact=tok")).toBeUndefined();
+    expect(frontDoorWorkCommandName("  /COMPACT now")).toBe("compact");
+  });
+
+  test("fullscreen wires front-door work posting, pref path untouched", () => {
+    const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
+    expect(app).toContain("frontDoorWorkCommandName(input)");
   });
 });

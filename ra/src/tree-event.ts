@@ -190,3 +190,19 @@ export function knownSlashCommandName(input: unknown, palette: unknown): string 
   }
   return undefined;
 }
+
+/**
+ * Front-door work commands (loop 0316Z): instant UI/pref shortcuts
+ * (/palette, /mode, /exit, /thinking…) stay unposted PROVISIONAL —
+ * noise nodes, no work to observe. The history-mutating front-door
+ * commands are real work, so they post like dispatch slash commands:
+ * name only, arguments never returned. Hostile input dropped, never
+ * thrown on; only a bounded head is read. Legacy TUI has no such
+ * commands (pref-only front door), so no legacy wiring is owed.
+ */
+const FRONT_DOOR_WORK_COMMANDS = new Set(["compact", "fork", "rewind", "redo"]);
+export function frontDoorWorkCommandName(input: unknown): string | undefined {
+  if (typeof input !== "string") return undefined;
+  const name = input.slice(0, 64).trimStart().slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
+  return FRONT_DOOR_WORK_COMMANDS.has(name) ? name : undefined;
+}

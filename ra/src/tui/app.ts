@@ -45,7 +45,7 @@ import { ApprovalBroker, brokerFromConfig, parseApprovalKey, renderApprovalPromp
 import { gatePlan, makePlan, parsePlanSteps, renderPlan as planArtifactRender } from "../plan-mode.ts";
 import { setElicitationSurface } from "../mcp.ts";
 import { drainSteer, sendSteer } from "../steer.ts";
-import { knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
+import { frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
 
 const approvalRender = { renderApprovalPrompt: approvalPromptRender };
 const planRender = { renderPlan: planArtifactRender };
@@ -1294,7 +1294,21 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (input === "/setup") { void openSetupWizard(input.includes("rescan")); return; }
     if (input === "/shortcuts" || input === "?") { modal = { kind: "shortcuts" }; scheduleRender(); return; }
     if (input === "/editor") { void composeInEditor(); return; }
-    if (await handleFrontDoorCommand(input)) return;
+    // Front-door WORK commands post to the Board tree (name only);
+    // instant UI/pref shortcuts stay unposted PROVISIONAL (noise).
+    const frontDoorWork = frontDoorWorkCommandName(input);
+    if (frontDoorWork) {
+      const turnSeq = ++tuiTurnSeq;
+      emitTuiTurn("running", turnSeq, { commandKind: "slash", commandName: frontDoorWork });
+      try {
+        const handled = await handleFrontDoorCommand(input);
+        emitTuiTurn(handled ? "done" : "error", turnSeq, { commandKind: "slash", commandName: frontDoorWork });
+        if (handled) return;
+      } catch (e) {
+        emitTuiTurn("error", turnSeq, { commandKind: "slash", commandName: frontDoorWork });
+        throw e;
+      }
+    } else if (await handleFrontDoorCommand(input)) return;
     // P8 W1-M9: !cmd runs a shell command and feeds its output in.
     if (input.startsWith("!") && input.length > 1) {
       const cmd = input.slice(1).trim();

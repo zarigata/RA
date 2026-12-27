@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4603 tracked text files (plus filename matches);
-53837 total RA / Relic / Anubis / Egyptian occurrences.
+53838 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,7 +19,7 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9724 |
+| brand-label | 9725 |
 | internal-id | 7772 |
 | historical | 36305 |
 | gated | 36 |
@@ -54,7 +54,7 @@ single count.
 | tests | 3879 | 1837 | 0 | 11 | 5727 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1214 | 1112 | 0 | 2 | 2328 |
+| other-source | 1215 | 1112 | 0 | 2 | 2329 |
 | other | 92 | 666 | 0 | 0 | 758 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34859 |
+| ra | 34860 |
 | anubis | 4927 |
 | legacyPath | 4511 |
 | raEnv | 4255 |

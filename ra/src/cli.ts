@@ -528,8 +528,30 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
       process.exit(0);
     }
     if (args[0] === "swarm") {
-      const result = await swarmCommand(args.slice(1), cwd, config, message => console.error(message));
+      // P4.6 (loop 0646Z): swarm run/apply post running->done/error,
+      // tasks path/id never sent. Read-only help/list/status and
+      // target-less usage stay unposted; deeper usage errors after a
+      // target become an error node (PROVISIONAL). Non-zero result
+      // code (failed/cancelled/not-applied) = error node.
+      const swarmPositional: string[] = [];
+      for (let i = 1; i < args.length; i++) {
+        if (args[i] === "--cwd" || args[i] === "--concurrency") { i++; continue; }
+        if (args[i].startsWith("--")) continue;
+        swarmPositional.push(args[i]);
+      }
+      const swarmWork = (swarmPositional[0] === "run" || swarmPositional[0] === "apply") && Boolean(swarmPositional[1]);
+      const postSwarmTree = swarmWork ? cliTreePoster("swarm", { runId: `swarm-${Date.now().toString(36)}` }) : undefined;
+      if (postSwarmTree) void postSwarmTree("running");
+      const result = await (async () => {
+        try {
+          return await swarmCommand(args.slice(1), cwd, config, message => console.error(message));
+        } catch (e) {
+          if (postSwarmTree) await postSwarmTree("error");
+          throw e;
+        }
+      })();
       console.log(asJson ? JSON.stringify(result.data, null, 2) : result.text);
+      if (postSwarmTree) await postSwarmTree(result.code === 0 ? "done" : "error");
       process.exit(result.code);
     }
     if (args[0] === "team") {

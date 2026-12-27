@@ -343,4 +343,23 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).toContain('await postMoaTree(status === "completed" ? "done" : "error")');
     expect(cli).toContain('await postMoaTree("error");\n        throw e;');
   });
+
+  test("swarm command label allowlisted, tasks path/id never rides (loop 0646Z)", () => {
+    const swarm = cliRunTreeEvent({ command: "swarm", runId: "swarm-abc", status: "running" });
+    expect(swarm.id).toBe("cli-swarm-swarm-abc");
+    expect(swarm.task).toBe("CLI swarm");
+    expect(JSON.stringify(swarm)).not.toContain("secret-tasks.json");
+    const junk = cliRunTreeEvent({ command: "swarm; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires swarm poster for run/apply only, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("swarm"');
+    expect(cli).toContain('swarmPositional[0] === "run" || swarmPositional[0] === "apply"');
+    expect(cli).toContain('void postSwarmTree("running")');
+    expect(cli).toContain('await postSwarmTree(result.code === 0 ? "done" : "error")');
+    expect(cli).toContain('await postSwarmTree("error");\n          throw e;');
+  });
 });

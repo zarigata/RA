@@ -2022,13 +2022,25 @@ if (args[0] === "trust") {
     console.log(formatTrustedWorkspaceCliList(APP_NAME, list));
     process.exit(0);
   }
-  if (args.includes("--remove")) {
-    trust.untrustWorkspace(dir);
-    console.log(`${APP_NAME} trust removed: ${boundCliText(dir, "dir", "trust", CLI_PROSE_MAX)} (project hooks/MCP gated again)`);
-    process.exit(0);
+  // P4.6 (loop 2046Z): trust/--remove post running->done/error,
+  // dir never sent; --list above + usage errors stay unposted.
+  const postTrust = args.includes("--remove")
+    ? cliTreePoster("trust-remove", { runId: `trust-remove-${Date.now().toString(36)}` })
+    : cliTreePoster("trust", { runId: `trust-${Date.now().toString(36)}` });
+  void postTrust("running");
+  try {
+    if (args.includes("--remove")) {
+      trust.untrustWorkspace(dir);
+      console.log(`${APP_NAME} trust removed: ${boundCliText(dir, "dir", "trust", CLI_PROSE_MAX)} (project hooks/MCP gated again)`);
+    } else {
+      trust.trustWorkspace(dir);
+      console.log(`${APP_NAME} workspace trusted: ${boundCliText(dir, "dir", "trust", CLI_PROSE_MAX)}\nProject hooks/MCP/plugin config in .ra/project.json may now load. Undo: ra trust --remove.`);
+    }
+  } catch (e) {
+    await postTrust("error");
+    throw e;
   }
-  trust.trustWorkspace(dir);
-  console.log(`${APP_NAME} workspace trusted: ${boundCliText(dir, "dir", "trust", CLI_PROSE_MAX)}\nProject hooks/MCP/plugin config in .ra/project.json may now load. Undo: ra trust --remove.`);
+  await postTrust("done");
   process.exit(0);
 }
 
@@ -2122,23 +2134,34 @@ if (args[0] === "auth") {
   }
   const provider = args[2];
   if (!provider || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(provider)) { console.error("ra auth login: needs a provider name (letters, digits, - and _). Usage: ra auth login <provider> [--env VAR] [--base-url URL]"); process.exit(EXIT.USAGE); }
+  // P4.6 (loop 2046Z): auth login posts running->done/error,
+  // provider/env-var/base-url never sent; list above + usage
+  // errors stay unposted.
+  const postAuthLogin = cliTreePoster("auth-login", { runId: `auth-login-${Date.now().toString(36)}` });
+  void postAuthLogin("running");
   const envVar = flagValue("--env") ?? `${provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
   const baseUrl = flagValue("--base-url");
-  const { writeFileSync, renameSync, existsSync } = await import("node:fs");
-  const path = resolveConfigPath(ANUBIS_HOME);
-  const cfg = existsSync(path) ? JSON.parse(cliReadText(path, CLI_CONFIG_MAX_BYTES, "ra auth login")) as Record<string, unknown> : {};
-  const prov = (typeof cfg.provider === "object" && cfg.provider !== null ? cfg.provider : {}) as Record<string, unknown>;
-  prov[provider] = { npm: "@ai-sdk/openai-compatible", options: { ...(baseUrl ? { baseURL: baseUrl } : {}), apiKey: `{env:${envVar}}` } };
-  cfg.provider = prov;
-  const tmp = `${path}.tmp.${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
-  renameSync(tmp, path);
+  try {
+    const { writeFileSync, renameSync, existsSync } = await import("node:fs");
+    const path = resolveConfigPath(ANUBIS_HOME);
+    const cfg = existsSync(path) ? JSON.parse(cliReadText(path, CLI_CONFIG_MAX_BYTES, "ra auth login")) as Record<string, unknown> : {};
+    const prov = (typeof cfg.provider === "object" && cfg.provider !== null ? cfg.provider : {}) as Record<string, unknown>;
+    prov[provider] = { npm: "@ai-sdk/openai-compatible", options: { ...(baseUrl ? { baseURL: baseUrl } : {}), apiKey: `{env:${envVar}}` } };
+    cfg.provider = prov;
+    const tmp = `${path}.tmp.${process.pid}`;
+    writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
+    renameSync(tmp, path);
+  } catch (e) {
+    await postAuthLogin("error");
+    throw e;
+  }
   console.log([
     `${APP_NAME} auth: provider '${provider}' configured with key template {env:${envVar}}${baseUrl ? ` at ${baseUrl}` : ""}.`,
     `Next: set the key — export ${envVar}=<your key> (or add it to anubis/.env). ${APP_NAME} never stores the literal key.`,
     `Then: ra provider probe ${provider} to verify, and pick a model with --model ${provider}/<model>.`,
     `Subscription/OAuth logins (ChatGPT/Claude plans) are not supported by ${APP_NAME} — use the provider's API key flow above.`,
   ].join("\n"));
+  await postAuthLogin("done");
   process.exit(0);
 }
 

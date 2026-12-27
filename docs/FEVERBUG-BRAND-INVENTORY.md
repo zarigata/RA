@@ -9,7 +9,7 @@ performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
 Scanned 4603 tracked text files (plus filename matches);
-53904 total RA / Relic / Anubis / Egyptian occurrences.
+53907 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,7 +19,7 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9786 |
+| brand-label | 9789 |
 | internal-id | 7772 |
 | historical | 36310 |
 | gated | 36 |
@@ -54,7 +54,7 @@ single count.
 | tests | 3898 | 1837 | 0 | 11 | 5746 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1249 | 1112 | 0 | 2 | 2363 |
+| other-source | 1252 | 1112 | 0 | 2 | 2366 |
 | other | 92 | 666 | 0 | 0 | 758 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
@@ -66,7 +66,7 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34925 |
+| ra | 34928 |
 | anubis | 4927 |
 | legacyPath | 4511 |
 | raEnv | 4255 |
@@ -157,7 +157,7 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/src/config-cli.ts` | 52 |
 | `ra/tests/command-formatters-feverbug.test.ts` | 49 |
 | `ra/tests/skills-native.test.ts` | 46 |
-| `ra/tests/long-horizon.test.ts` | 44 |
+| `ra/src/tree-event.ts` | 44 |
 
 ## Top internal-id files (do not mass-replace)
 

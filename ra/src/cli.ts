@@ -2717,20 +2717,32 @@ if (args[0] === "hooks") {
       process.exit(EXIT.CONFIG);
     }
     const toolName = flagValue("--tool") ?? "bash";
+    // P4.6 residual (daily 1209Z): hooks test executes configured
+    // hook commands — post running->done/error; event/tool/pack/cwd
+    // never sent, usage/config errors above stay unposted.
+    const postHooksTree = cliTreePoster("hooks-test", { runId: `hooks-test-${Date.now().toString(36)}` });
+    void postHooksTree("running");
     const { HookRuntime, newHookSessionId } = await import("./hooks/runtime.ts");
     const rt = new HookRuntime(allHooks, { sessionId: newHookSessionId(), projectRoot: hookCwd });
-    const outcome = await rt.fire(event as (typeof HOOK_EVENTS)[number], {
+    let outcome;
+    try {
+      outcome = await rt.fire(event as (typeof HOOK_EVENTS)[number], {
       tool: { name: toolName, inputSummary: `ra hooks test ${event}`, input: `${toolName.toUpperCase()} ra-hooks-test` },
       edit: event === "PreEdit" ? { path: "ra-hooks-test.txt", verb: toolName } : undefined,
       prompt: event === "UserPromptSubmit" ? { summary: "ra hooks test prompt" } : undefined,
       agent: { role: "hooks-test" },
       subagent: event.startsWith("Subagent") ? { role: "scout", kind: "llm", taskId: "hooks-test" } : undefined,
-    });
+      });
+    } catch (e) {
+      await postHooksTree("error");
+      throw e;
+    }
     console.log(
       asJson
         ? JSON.stringify({ event, tool: toolName, blocked: outcome.blocked, blockedBy: outcome.blockedBy, reason: outcome.reason, annotations: outcome.annotations, firings: outcome.firings }, null, 2)
         : formatHooksTestCli(outcome, event, toolName),
     );
+    await postHooksTree(outcome.blocked ? "error" : "done");
     process.exit(outcome.blocked ? EXIT.BUDGET : EXIT.OK);
   }
   console.error(`ra hooks: unknown subcommand '${boundCliText(sub, "subcommand", "hooks")}'. Usage: ra hooks list|validate|test <event> [--tool NAME] [--pack NAME] [--json]`);

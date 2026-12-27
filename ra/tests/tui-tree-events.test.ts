@@ -570,4 +570,23 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli.indexOf('usage: "ra setup')).toBeLessThan(cli.indexOf('cliTreePoster("setup"'));
     expect(cli.indexOf('usage: "ra init')).toBeLessThan(cli.indexOf('cliTreePoster("init"'));
   });
+
+  test("hooks-test command label allowlisted, event/tool never ride (daily 1209Z)", () => {
+    const ev = cliRunTreeEvent({ command: "hooks-test", runId: "hooks-test-abc", status: "running" });
+    expect(ev.id).toBe("cli-hooks-test-hooks-test-abc");
+    expect(ev.task).toBe("CLI hooks-test");
+    const junk = cliRunTreeEvent({ command: "hooks-test PreToolUse secret-tool", status: "error" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires hooks-test poster, usage/config unposted, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("hooks-test"');
+    expect(cli).toContain('void postHooksTree("running");');
+    expect(cli).toContain('await postHooksTree(outcome.blocked ? "error" : "done");');
+    expect(cli).toContain('await postHooksTree("error");\n      throw e;');
+    // Usage/config errors stay unposted: poster created after both gates.
+    expect(cli.indexOf("hooks config invalid")).toBeLessThan(cli.indexOf('cliTreePoster("hooks-test"'));
+  });
 });

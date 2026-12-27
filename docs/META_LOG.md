@@ -6,6 +6,82 @@
 
 ---
 
+## 2026-12-27 — Quiet Sunday: Kimi Code 2.11.1 only harness move; DeepSeek 1214 usage crown extends; boards frozen
+
+Web sweep Dec 27 (sources linked; vendor/secondary labelled).
+Headline: **no new frontier checkpoint, no board move**.
+Only tracked harness release today: Kimi Code 2.11.1
+(Dec 27, 1 note) [secondary trackers]; Claude Code 2.1.358
+(Dec 24) / Codex 0.180.0 (Dec 23) / OpenCode 2.6.7
+(Dec 22) / Qwen Code 0.32.0 (Dec 26) stand — Dec 26
+"no new frontier" CONFIRMED, harness cadence EXTENDED.
+[tesseract coding agents](https://tesseract.dev/reports/coding-agents/) ·
+[agent changelog](https://agentvera.dev/en/agent-changelog/) ·
+[Kimi Code tracker](https://aimodeltracker.com/tools/kimi-code/)
+
+### 1. Usage — 1214 crown EXTENDED, Hy4.1 enters top-5
+
+- OpenRouter through Dec 26 [primary via rankings page]:
+  DeepSeek V4.1 Flash 1214 110T tokens/week (+12%), 1017
+  29.6T (-49%), base Flash 10.7T, **Hy4.1 flash 9.64T
+  (new, #4)**, GPT-6 Luna 7.39T, GLM 5.3 Flash 6.54T,
+  Kimi K3.1 Pro 5.16T. BenchLeader Dec 27: 1214 41.0%
+  of OpenRouter week (Dec 26: 40.2%) — crown CONFIRMED,
+  share EXTENDED upward; Hy4.1 hosted volume validates
+  yesterday's dated-profile queue item. Volume != quality.
+  [OpenRouter rankings](https://openrouter.ai/rankings?view=programming) ·
+  [BenchLeader most-used](https://www.benchleader.com/leaderboards/best/most-used)
+
+### 2. Boards — frozen CONFIRMED
+
+- No Dec 27 move found on SWE-bench Verified/Pro,
+  Terminal-Bench 4.1, Aider Polyglot, or LiveCodeBench;
+  December leaders stand (TB 4.1 Copilot Fusion 71.2%
+  overall [secondary], Opus 5.6 70.3% top single-model).
+  SWE-bench Verified remains contamination-frozen since
+  Feb 2026; Aider Polyglot stale since Nov 2025
+  [secondary]. Dec 26 frozen-board stance CONFIRMED.
+  [benchmark comparison](https://orkio.si/blog/ai-coding-benchmarks) ·
+  [December leaderboard](https://iotdigitaltwinplm.com/ai-coding-model-leaderboard-december-2026-gpt-6-3-astra-claude-fable-5-2-gemini-4-terminal-bench-swe-bench-compared/)
+
+### 3. Harness/MCP/skills — import/migration is the meta
+
+- Dec 25 migration test [secondary, one sample project]:
+  Codex `/import` carries 5/7 Claude Code parts
+  (instructions/skills/subagents/hooks/MCP), OpenCode
+  reads CLAUDE.md + .claude/skills natively; **neither
+  carried the denied-secret-file rule** — both read the
+  secret after migration. EXTENDED: cross-harness import
+  is now a headline feature and its safety gap is
+  permission rules. RA queue: denied-path rules must
+  survive RA import paths (audit + pin).
+- Kimi Code 2.11.x line: experimental separate-model
+  tool-approval review for Bash/MCP calls (Dec 23)
+  [vendor changelog] — approval-review is converging
+  across harnesses; RA shadow hooks + approval matrix
+  already cover the deterministic half.
+  [migration test](https://www.antheia.win/en/posts/aifromu-claude-code-to-codex-opencode/) ·
+  [Kimi Code changelog](https://www.kimi.com/code/docs/en/kimi-code-cli/changelog.html)
+
+### 4. Local scene — CONFIRMED unchanged
+
+- Ollama v0.40.26 (Dec 24), LM Studio 0.4.32 (Dec 19),
+  llama.cpp v1.2.0 (Dec 16) + nightlies stand Dec 27
+  [secondary, checked against project pages]. No new
+  local pick; LLM-jp-4.2-8b watch stands.
+  [local runners Dec 27](https://www.simplico.net/2026/12/27/ollama-vs-lm-studio-vs-llama-cpp/)
+
+### Queue added today
+
+- Import-safety audit: denied-path/secret rules survive
+  every RA import path (session/config/skills/MCP) —
+  pin with a secret-file fixture, never silently drop.
+- Watch: Kimi K3.2 Flash weights/self-serve; Hy4.1
+  hosted-volume trend vs profile; Qwen Swarm shape;
+  Omega harness-lift replication.
+
+---
+
 ## 2026-12-26 — Qwen Code 0.32 breaks Skills loading; Kimi Flash API live via OpenRouter; MCP Inspector security release; Ling-3.3/Hy4.1 open weights
 
 Web sweep Dec 25-26 (sources linked; vendor/secondary labelled).

@@ -76,4 +76,56 @@ describe("tuiTurnTreeEvent builder", () => {
     // running + terminal emissions exist for orchestrator and agent paths
     expect(app.match(/emitTuiTurn\(/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
   });
+
+  // Loop 0216Z residual: slash/!cmd paths post like normal turns.
+  test("slash node carries known-shape name only, never args", () => {
+    const ev = tuiTurnTreeEvent({ sessionId: "s", model: "m1", seq: 4, status: "done", commandKind: "slash", commandName: "doctor" });
+    expect(ev.task).toBe("TUI slash command · /doctor");
+    expect(ev.kind).toBe("llm");
+    expect(ev.model).toBe("m1");
+    expect(JSON.stringify(ev)).not.toContain("secret-arg");
+  });
+
+  test("slash name outside strict shape stays generic (hostile names dropped)", () => {
+    for (const bad of ["Doctor", "a b", "../etc", "x".repeat(100), "a_b", "", "-lead", "9lives", "a/b", "tok=abc"]) {
+      const ev = tuiTurnTreeEvent({ sessionId: "s", seq: 5, status: "running", commandKind: "slash", commandName: bad });
+      expect(ev.task).toBe("TUI slash command");
+      if (bad) expect(JSON.stringify(ev)).not.toContain(bad);
+    }
+    const noName = tuiTurnTreeEvent({ sessionId: "s", seq: 5, status: "error", commandKind: "slash" });
+    expect(noName.task).toBe("TUI slash command");
+    expect(noName.status).toBe("error");
+  });
+
+  test("shell node is never named and carries no model, even if caller passes both", () => {
+    const ev = tuiTurnTreeEvent({ sessionId: "s", model: "m1", seq: 6, status: "running", commandKind: "shell", commandName: "rm" });
+    expect(ev.task).toBe("TUI shell command");
+    expect(ev.kind).toBe("tool");
+    expect(ev.model).toBeUndefined();
+    expect(JSON.stringify(ev)).not.toContain("rm");
+  });
+
+  test("bogus commandKind falls back to a plain turn node", () => {
+    const ev = tuiTurnTreeEvent({ sessionId: "s", seq: 7, status: "done", commandKind: "bogus" as never, commandName: "doctor" });
+    expect(ev.task).toBe("TUI turn");
+    expect(ev.kind).toBe("llm");
+    expect(JSON.stringify(ev)).not.toContain("doctor");
+  });
+
+  test("slash/shell running→terminal share the turn node id", () => {
+    const run = tuiTurnTreeEvent({ sessionId: "s", seq: 8, status: "running", commandKind: "shell" });
+    const err = tuiTurnTreeEvent({ sessionId: "s", seq: 8, status: "error", commandKind: "shell" });
+    expect(run.id).toBe(err.id);
+    expect(run.parentId).toBe("s");
+  });
+
+  test("TUI app wires slash dispatch and !cmd paths, name allowlisted", () => {
+    const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
+    expect(app).toContain('commandKind: "shell"');
+    expect(app).toContain('commandKind: "slash"');
+    expect(app).toContain("knownSlashName");
+    expect(app).toContain("PALETTE_COMMANDS.some");
+    // shell exit status drives done vs error, not mere return
+    expect(app).toContain("shellOk");
+  });
 });

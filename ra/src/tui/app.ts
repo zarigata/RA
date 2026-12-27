@@ -451,9 +451,20 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   // P4.6: post the interactive turn to the Board tree (best-effort,
   // deadline-bounded poster; no daemon = silent, prompt never sent).
   let tuiTurnSeq = 0;
-  const emitTuiTurn = (status: "running" | "done" | "error", seq: number, agentRole?: string) => {
+  const emitTuiTurn = (
+    status: "running" | "done" | "error",
+    seq: number,
+    opts?: { agentRole?: string; commandKind?: "slash" | "shell"; commandName?: string },
+  ) => {
     const port = Number(process.env.RA_DAEMON_PORT ?? 8080);
-    void postTreeEvent(port, tuiTurnTreeEvent({ sessionId: session.id, model: config.model, seq, status, agentRole }));
+    void postTreeEvent(port, tuiTurnTreeEvent({ sessionId: session.id, model: config.model, seq, status, ...opts }));
+  };
+  // Slash name for the tree label: known-palette names only
+  // (PROVISIONAL privacy — unknown/custom command names and all
+  // arguments stay off the Board; builder re-validates the shape).
+  const knownSlashName = (input: string): string | undefined => {
+    const name = input.slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
+    return PALETTE_COMMANDS.some((c) => c.slice(1).split(/\s+/)[0] === name) ? name : undefined;
   };
   /** OSC 9 + BEL desktop notification (iTerm2/WezTerm/kitty), pref-gated. */
   const notify = (title: string) => {
@@ -1294,14 +1305,22 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       busy = true;
       statusText = t("running !{0}…", cmd.slice(0, 40));
       scheduleRender();
+      // Board tree: shell node, command text never sent (PROVISIONAL
+      // privacy in tree-event.ts). Non-zero exit / timeout = error.
+      const turnSeq = ++tuiTurnSeq;
+      emitTuiTurn("running", turnSeq, { commandKind: "shell" });
+      let shellOk = false;
       try {
         const { toolBash } = await import("../tools/index.ts");
         const out = await toolBash(ctx, cmd, 30_000);
+        const exitM = /\n\[[^\]\n]*\]\nexit (\d+|signal)( \(timeout\))?/.exec(out);
+        shellOk = exitM !== null && exitM[1] === "0" && !exitM[2];
         push("activity", out.slice(0, 4000));
         appendMessage(session, "user", `[shell output of: ${cmd}]\n${out.slice(0, 4000)}`);
       } catch (e) {
         push("activity", `Error: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
+        emitTuiTurn(shellOk ? "done" : "error", turnSeq, { commandKind: "shell" });
         busy = false;
         statusText = "";
         scheduleRender();
@@ -1344,20 +1363,35 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         scheduleRender();
         const turnToolCalls: CollectedToolCall[] = [];
         const turnSeq = ++tuiTurnSeq;
-        emitTuiTurn("running", turnSeq, role);
+        emitTuiTurn("running", turnSeq, { agentRole: role });
         let result;
         try {
           result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), { ...runOpts, onEvent: (e) => collectToolCallEvent(turnToolCalls, e) });
         } catch (e) {
-          emitTuiTurn("error", turnSeq, role);
+          emitTuiTurn("error", turnSeq, { agentRole: role });
           throw e;
         }
-        emitTuiTurn("done", turnSeq, role);
+        emitTuiTurn("done", turnSeq, { agentRole: role });
         streamedThisTurn = "";
         noteContextStats(result.context);
         reply(result.output, turnToolCalls);
       } else if (input.startsWith("/")) {
-        const handled = await dispatchCommand(input, { config, session, plugins, ctx, reply, runOpts, planSurface });
+        // Board tree: slash node, known name only, args never sent.
+        // Unknown command = error node; a throw re-raises to the
+        // outer reply path after posting error. Instant UI/pref
+        // shortcuts above (/palette, /mode, /exit…) stay unposted
+        // PROVISIONAL — noise nodes, no work to observe.
+        const turnSeq = ++tuiTurnSeq;
+        const commandName = knownSlashName(input);
+        emitTuiTurn("running", turnSeq, { commandKind: "slash", commandName });
+        let handled: boolean;
+        try {
+          handled = await dispatchCommand(input, { config, session, plugins, ctx, reply, runOpts, planSurface });
+        } catch (e) {
+          emitTuiTurn("error", turnSeq, { commandKind: "slash", commandName });
+          throw e;
+        }
+        emitTuiTurn(handled ? "done" : "error", turnSeq, { commandKind: "slash", commandName });
         if (handled) saveSession(session);
         else push("activity", t("unknown command {0} — press / to search", input));
       } else {

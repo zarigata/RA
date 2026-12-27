@@ -133,6 +133,17 @@ export interface TuiTurnTreeEventInput {
   seq: number;
   status: "running" | "done" | "error";
   agentRole?: string;
+  /**
+   * Slash-command / !cmd paths (loop 0216Z residual). Privacy
+   * PROVISIONAL: a slash NAME may ride the label only in strict
+   * lowercase command shape (caller additionally allowlists against
+   * the known palette, so unknown/custom names stay generic);
+   * arguments NEVER ride. A shell command is never named at all —
+   * its first token can be an env assignment or a private path —
+   * and carries no model (kind "tool", zero tokens).
+   */
+  commandKind?: "slash" | "shell";
+  commandName?: string;
 }
 
 export function tuiTurnTreeEvent(input: TuiTurnTreeEventInput): Record<string, unknown> {
@@ -142,13 +153,23 @@ export function tuiTurnTreeEvent(input: TuiTurnTreeEventInput): Record<string, u
   const seq = Number.isInteger(input?.seq) && input.seq >= 0 ? input.seq : 0;
   const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
   const agentRole = cap(input?.agentRole, 64);
+  const commandKind = input?.commandKind === "slash" || input?.commandKind === "shell" ? input.commandKind : undefined;
+  const commandName =
+    commandKind === "slash" && typeof input?.commandName === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(input.commandName)
+      ? input.commandName
+      : undefined;
+  const task = commandKind === "shell"
+    ? "TUI shell command"
+    : commandKind === "slash"
+      ? commandName ? `TUI slash command · /${commandName}` : "TUI slash command"
+      : agentRole ? `TUI turn · agent ${agentRole}` : "TUI turn";
   return {
     id: `tui-${sessionId ?? "session"}-${seq}`.slice(0, 200),
     ...(sessionId ? { sessionId, parentId: sessionId } : {}),
     role: "tui",
-    task: (agentRole ? `TUI turn · agent ${agentRole}` : "TUI turn").slice(0, 500),
+    task: task.slice(0, 500),
     status,
-    kind: "llm",
-    ...(cap(input?.model, 200) ? { model: cap(input.model, 200) } : {}),
+    kind: commandKind === "shell" ? "tool" : "llm",
+    ...(commandKind !== "shell" && cap(input?.model, 200) ? { model: cap(input.model, 200) } : {}),
   };
 }

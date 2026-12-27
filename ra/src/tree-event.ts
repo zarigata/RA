@@ -264,7 +264,7 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
   const runId = typeof input?.runId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.runId)
     ? input.runId
     : "run";
-  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" || input?.command === "mcp-add" || input?.command === "mcp-remove" || input?.command === "benchmark-run" || input?.command === "session-fork" || input?.command === "session-rewind" || input?.command === "session-redo" || input?.command === "session-import" || input?.command === "session-delete" || input?.command === "harness-apply-proposal" || input?.command === "harness-revert-proposal" ? input.command : "run";
+  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" || input?.command === "mcp-add" || input?.command === "mcp-remove" || input?.command === "benchmark-run" || input?.command === "session-fork" || input?.command === "session-rewind" || input?.command === "session-redo" || input?.command === "session-import" || input?.command === "session-delete" || input?.command === "harness-apply-proposal" || input?.command === "harness-revert-proposal" || input?.command === "harness-gate" || input?.command === "harness-iterate" ? input.command : "run";
   const sessionId = cap(input?.sessionId, 200);
   const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
   const agentRole = cap(input?.agentRole, 64);
@@ -318,7 +318,14 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
  * loop 1546Z adds `ra harness apply-proposal|revert-proposal`
  * (matrix-mutating one-shots, proposal id + --cwd path never
  * sent, usage errors unposted, IterateError / throw = error
- * terminal PROVISIONAL; gate/iterate/deltas unposted residual).
+ * terminal PROVISIONAL);
+ * loop 1616Z adds `ra harness gate|iterate` (gate-state /
+ * proposal-writing one-shots, profile id + --from run id +
+ * --cwd path never sent, usage/validation errors unposted —
+ * poster created after flag/profile validation, gate verdict
+ * non-zero = error terminal PROVISIONAL mirroring exit code,
+ * IterateError / throw = error terminal; deltas read-only
+ * unposted residual).
  * Terminal post fires once
  * and is awaited by callers because every path process.exit()s right
  * after; the deadline-bounded poster keeps no-daemon silent. Task

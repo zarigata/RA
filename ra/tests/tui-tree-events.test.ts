@@ -743,12 +743,41 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     }
     expect(cli).toContain('void postHarnessProposalTree("running");');
     expect(cli).toContain('await postHarnessProposalTree("done");\n        process.exit(EXIT.OK);');
-    expect(cli).toContain('if (postHarnessProposalTree) await postHarnessProposalTree("error"); process.exit(e.exitCode);');
+    expect(cli).toContain('if (postHarnessProposalTree) await postHarnessProposalTree("error"); if (postHarnessWorkTree) await postHarnessWorkTree("error"); process.exit(e.exitCode);');
     // Usage gate (missing target) precedes poster creation.
     expect(cli.indexOf('sub === "apply-proposal" || sub === "revert-proposal" ? "proposal-id"')).toBeLessThan(cli.indexOf('cliTreePoster("harness-apply-proposal"'));
-    // gate/iterate/deltas stay unposted residual.
-    expect(cli).not.toContain('cliTreePoster("harness-gate"');
-    expect(cli).not.toContain('cliTreePoster("harness-iterate"');
+    // deltas stays unposted residual (read-only).
+    expect(cli).not.toContain('cliTreePoster("harness-deltas"');
+  });
+
+  test("harness gate/iterate labels allowlisted, ids/paths never ride (loop 1616Z)", () => {
+    for (const verb of ["harness-gate", "harness-iterate"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "error" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-profile /secret/cwd`, status: "error" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires harness gate/iterate posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["harness-gate", "harness-iterate"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      // Profile id / --from run id / cwd never passed to the poster.
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: target`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: fromFlag`);
+    }
+    expect(cli).toContain('void postHarnessWorkTree("running");');
+    // Gate verdict non-zero = error terminal, exit code preserved.
+    expect(cli).toContain('await postHarnessWorkTree(verdict.exitCode === 0 ? "done" : "error");\n        process.exit(verdict.exitCode);');
+    expect(cli).toContain('await postHarnessWorkTree("done");\n        process.exit(EXIT.OK);');
+    // Flag/profile validation precedes poster creation (usage unposted).
+    expect(cli.indexOf('"ra harness gate: --tolerance needs a number in 0..1"')).toBeLessThan(cli.indexOf('cliTreePoster("harness-gate"'));
+    expect(cli.indexOf("unknown profile")).toBeLessThan(cli.indexOf('cliTreePoster("harness-iterate"'));
+    // deltas stays unposted residual (read-only).
     expect(cli).not.toContain('cliTreePoster("harness-deltas"');
   });
 });

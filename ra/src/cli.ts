@@ -2385,8 +2385,13 @@ if (args[0] === "harness") {
     // running->done/error; proposal id / --cwd never sent, usage
     // errors unposted (poster created after the target gate),
     // IterateError / throw = error terminal PROVISIONAL.
-    // gate/iterate/deltas stay unposted residual.
+    // Loop 1616Z: gate/iterate post too (profile id / --from run
+    // id / --cwd never sent, poster created after flag/profile
+    // validation so usage errors stay unposted, gate verdict
+    // non-zero = error terminal PROVISIONAL mirroring exit code).
+    // deltas stays unposted residual (read-only).
     let postHarnessProposalTree: ReturnType<typeof cliTreePoster> | null = null;
+    let postHarnessWorkTree: ReturnType<typeof cliTreePoster> | null = null;
     try {
       if (sub === "deltas") {
         const { summaries } = it.loadBenchSummaries(runsDir);
@@ -2409,6 +2414,8 @@ if (args[0] === "harness") {
         } else {
           try { tolerance = loadRaConfig().harness?.gate_tolerance ?? 0; } catch { tolerance = 0; }
         }
+        postHarnessWorkTree = cliTreePoster("harness-gate", { runId: `harness-gate-${Date.now().toString(36)}` });
+        void postHarnessWorkTree("running");
         const { summaries } = it.loadBenchSummaries(runsDir);
         const verdict = it.evaluateGate(target, summaries, { suite: suiteFlag as "tb" | "pro" | undefined, tolerance });
         if (!args.includes("--dry-run")) {
@@ -2416,6 +2423,7 @@ if (args[0] === "harness") {
           it.saveGateState(it.recordGateVerdict(it.loadGateState(statePath), verdict, new Date().toISOString().slice(0, 10)), statePath);
         }
         console.log(asJson ? JSON.stringify(verdict, null, 2) : it.formatGateVerdict(verdict));
+        await postHarnessWorkTree(verdict.exitCode === 0 ? "done" : "error");
         process.exit(verdict.exitCode);
       }
       if (sub === "iterate") {
@@ -2430,9 +2438,12 @@ if (args[0] === "harness") {
         if (!summary) { console.error(`ra harness iterate: no bench summary contains profile '${boundCliText(target, "profile", "harness iterate")}' — run \`ra bench run --profile ${boundCliText(target, "profile", "harness iterate")} --live\` first`); process.exit(EXIT.USAGE); }
         const profile = listHarnessProfiles().find((p) => p.id === target);
         if (!profile) { console.error(`ra harness iterate: unknown profile '${boundCliText(target, "profile", "harness iterate")}' (see \`ra harness list\`)`); process.exit(EXIT.USAGE); }
+        postHarnessWorkTree = cliTreePoster("harness-iterate", { runId: `harness-iterate-${Date.now().toString(36)}` });
+        void postHarnessWorkTree("running");
         const rows = it.loadSummaryRows(runsDir, summary.runId);
         const proposal = it.buildProposal(profile, summary, rows, { proposalsDir: it.defaultProposalsDir(root) });
         console.log(asJson ? JSON.stringify(proposal, null, 2) : it.formatProposal(proposal));
+        await postHarnessWorkTree("done");
         process.exit(EXIT.OK);
       }
       if (sub === "apply-proposal") {
@@ -2461,8 +2472,9 @@ if (args[0] === "harness") {
         process.exit(EXIT.OK);
       }
     } catch (e) {
-      if (e instanceof it.IterateError) { console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: ${boundCliText(e.message, "error", "harness", CLI_PROSE_MAX)}`); if (postHarnessProposalTree) await postHarnessProposalTree("error"); process.exit(e.exitCode); }
+      if (e instanceof it.IterateError) { console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: ${boundCliText(e.message, "error", "harness", CLI_PROSE_MAX)}`); if (postHarnessProposalTree) await postHarnessProposalTree("error"); if (postHarnessWorkTree) await postHarnessWorkTree("error"); process.exit(e.exitCode); }
       if (postHarnessProposalTree) await postHarnessProposalTree("error");
+      if (postHarnessWorkTree) await postHarnessWorkTree("error");
       throw e;
     }
   }

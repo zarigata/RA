@@ -1185,4 +1185,25 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("verify"');
     expect(cli).not.toContain('cliTreePoster("intelligence"');
   });
+
+  test("experience-export label allowlisted, out path never rides (loop 2316Z)", () => {
+    const run = cliRunTreeEvent({ command: "experience-export", runId: "experience-export-abc", status: "done" });
+    expect(run.id).toBe("cli-experience-export-experience-export-abc");
+    expect(run.task).toBe("CLI experience-export");
+    const junk = cliRunTreeEvent({ command: "experience-export /secret/out.jsonl", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires experience-export poster on strict shape only (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("experience-export"');
+    expect(cli).not.toContain('cliTreePoster("experience-export", { model:');
+    // Shape gate precedes poster creation; terminal mirrors exit code, awaited.
+    expect(cli.indexOf("exportOutShape = ok && training && out")).toBeLessThan(cli.indexOf('cliTreePoster("experience-export"'));
+    expect(cli).toContain('await postExperienceExport(result.code === EXIT.OK ? "done" : "error");');
+    // Read-only forms stay unposted.
+    expect(cli).not.toContain('cliTreePoster("experience-list"');
+    expect(cli).not.toContain('cliTreePoster("experience-search"');
+  });
 });

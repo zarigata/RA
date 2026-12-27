@@ -3904,7 +3904,29 @@ if (args[0] === "intelligence") {
 
 if (args[0] === "experience") {
   const { runExperienceCommand } = await import("./experience-cli.ts");
-  const result = runExperienceCommand(args.slice(1), { root: ANUBIS_HOME });
+  // P4.6 loop 2316Z: only the file-writing export form posts to the
+  // Board tree; strict shape check first so usage errors stay
+  // unposted and the --out path never rides.
+  const rest = args.slice(1);
+  let exportOutShape = false;
+  {
+    const positional: string[] = [];
+    let training = false, out = false, ok = true;
+    for (let i = 0; i < rest.length && ok; i++) {
+      const a = rest[i]!;
+      if (a === "--training") training = true;
+      else if (a === "--json") { /* bool, ok */ }
+      else if (a === "--out") { const v = rest[i + 1]; if (!v || v.startsWith("--")) ok = false; else { out = true; i++; } }
+      else if (a.startsWith("--out=")) { if (a.length > 6) out = true; else ok = false; }
+      else if (a.startsWith("--")) ok = false;
+      else positional.push(a);
+    }
+    exportOutShape = ok && training && out && positional.length === 1 && positional[0] === "export";
+  }
+  const postExperienceExport = exportOutShape ? cliTreePoster("experience-export", { runId: `experience-export-${Date.now().toString(36)}` }) : null;
+  if (postExperienceExport) void postExperienceExport("running");
+  const result = runExperienceCommand(rest, { root: ANUBIS_HOME });
+  if (postExperienceExport) await postExperienceExport(result.code === EXIT.OK ? "done" : "error");
   if (args.includes("--json")) console.log(JSON.stringify(result.data ?? { error: result.text }, null, 2));
   else if (result.code === EXIT.OK) console.log(result.text);
   else console.error(result.text);

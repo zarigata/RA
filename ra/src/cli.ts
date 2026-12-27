@@ -1284,6 +1284,12 @@ if (args.includes("--roles") || args[0] === "roles") {
 
 if (args[0] === "warm") {
   validateFlags({ value: ["--model"], maxPositional: 0, usage: "ra warm [--model ID]" });
+  // P4.6 (loop 0816Z): warm posts running->done/error, --model
+  // value never sent. Usage errors above stay unposted; a throw
+  // becomes an error node, then the EXIT.PROVIDER contract is
+  // preserved. Return = done (exit 0, PROVISIONAL mirrors it).
+  const postWarmTree = cliTreePoster("warm", { runId: `warm-${Date.now().toString(36)}` });
+  void postWarmTree("running");
   // Phase 0.2 — load the small model on the LAN box so the next turn is warm.
   const cfg = loadRaConfig(ANUBIS_HOME);
   const env = loadEnv(ANUBIS_HOME);
@@ -1294,8 +1300,10 @@ if (args[0] === "warm") {
     console.log(`${APP_NAME} warm\n✓ ${boundCliText(r.model, "model", "warm")} loaded in ${(r.ms / 1000).toFixed(1)}s (keep_alive ${boundCliText(keepAlive, "keep_alive", "warm")})`);
   } catch (e) {
     console.error(`${APP_NAME} warm failed: ${boundCliText(e instanceof Error ? e.message : e, "error", "warm", CLI_PROSE_MAX)}`);
+    await postWarmTree("error");
     process.exit(EXIT.PROVIDER);
   }
+  await postWarmTree("done");
   process.exit(0);
 }
 

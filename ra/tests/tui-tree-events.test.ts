@@ -401,4 +401,24 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage errors stay unposted: poster created after validateFlags.
     expect(cli.indexOf('usage: "ra eval [--model id]"')).toBeLessThan(cli.indexOf('cliTreePoster("eval"'));
   });
+
+  test("warm command label allowlisted, model value never rides (loop 0816Z)", () => {
+    const warm = cliRunTreeEvent({ command: "warm", runId: "warm-abc", status: "running" });
+    expect(warm.id).toBe("cli-warm-warm-abc");
+    expect(warm.task).toBe("CLI warm");
+    expect(JSON.stringify(warm)).not.toContain("secret-model-id");
+    const junk = cliRunTreeEvent({ command: "warm; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires warm poster after validateFlags, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("warm"');
+    expect(cli).toContain('void postWarmTree("running")');
+    expect(cli).toContain('await postWarmTree("done")');
+    expect(cli).toContain('await postWarmTree("error");\n    process.exit(EXIT.PROVIDER);');
+    // Usage errors stay unposted: poster created after validateFlags.
+    expect(cli.indexOf('usage: "ra warm [--model ID]"')).toBeLessThan(cli.indexOf('cliTreePoster("warm"'));
+  });
 });

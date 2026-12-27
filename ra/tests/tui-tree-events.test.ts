@@ -1126,4 +1126,34 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("plugins-list"');
     expect(cli).not.toContain('cliTreePoster("plugins-verify"');
   });
+
+  test("catalog/sessions-kill/sessions-switch labels allowlisted, ids never ride (loop 2216Z)", () => {
+    for (const verb of ["catalog", "sessions-kill", "sessions-switch"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-session-id`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires catalog/sessions posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["catalog", "sessions-kill", "sessions-switch"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: killId`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: switchId`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { model:`);
+    }
+    expect(cli.indexOf('usage: "ra catalog [--json]"')).toBeLessThan(cli.indexOf('cliTreePoster("catalog"'));
+    expect(cli.indexOf("SESSIONS_USAGE")).toBeLessThan(cli.indexOf('cliTreePoster("sessions-kill"'));
+    expect(cli).toContain('await postCatalog("done");');
+    expect(cli).toContain('await postCatalog("error");');
+    expect(cli).toContain('await postKill(ok ? "done" : "error");');
+    expect(cli).toContain('await postSwitch(session ? "done" : "error");');
+    // Read-only forms stay unposted.
+    expect(cli).not.toContain('cliTreePoster("sessions-list"');
+    expect(cli).not.toContain('cliTreePoster("external-bar"');
+  });
 });

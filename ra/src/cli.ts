@@ -1552,7 +1552,11 @@ if (args[0] === "sessions") {
     usageFail(`ra sessions: --limit/--offset only page the list; drop them with --kill/--switch. Usage: ${SESSIONS_USAGE}`);
   }
   if (killId) {
+    // P4.6 (loop 2216Z): session kill posts; id never sent.
+    const postKill = cliTreePoster("sessions-kill", { runId: `sessions-kill-${Date.now().toString(36)}` });
+    void postKill("running");
     const ok = deleteSession(killId);
+    await postKill(ok ? "done" : "error");
     console.log(asJson
       ? JSON.stringify({ ok, action: "kill", id: killId }, null, 2)
       : ok ? `${APP_NAME} session killed: ${killId}` : `${APP_NAME} session not found: ${killId}`);
@@ -1560,7 +1564,10 @@ if (args[0] === "sessions") {
   }
   const switchId = flagValue("--switch");
   if (switchId) {
+    const postSwitch = cliTreePoster("sessions-switch", { runId: `sessions-switch-${Date.now().toString(36)}` });
+    void postSwitch("running");
     const session = switchSession(switchId);
+    await postSwitch(session ? "done" : "error");
     if (session) {
       if (asJson) {
         console.log(JSON.stringify({ ok: true, action: "switch", id: switchId, cwd: session.cwd, messages: session.messages.length }, null, 2));
@@ -2219,6 +2226,9 @@ if (args[0] === "plugin") {
 
 if (args[0] === "catalog") {
   validateFlags({ bool: ["--json"], maxPositional: 0, usage: "ra catalog [--json]" });
+  // P4.6 (loop 2216Z): catalog network fetch posts; no args ride.
+  const postCatalog = cliTreePoster("catalog", { runId: `catalog-${Date.now().toString(36)}` });
+  void postCatalog("running");
   const { fetchCatalog, countUsableProviders, buildProviderConfig } = await import("../../anubis/src/catalog.ts");
   try {
     const catalog = await fetchCatalog();
@@ -2227,8 +2237,10 @@ if (args[0] === "catalog") {
     if (args.includes("--json")) {
       console.log(JSON.stringify(buildProviderConfig(catalog), null, 2));
     }
+    await postCatalog("done");
     process.exit(0);
   } catch (e) {
+    await postCatalog("error");
     console.error(`${APP_NAME} catalog: ${boundCliText(e instanceof Error ? e.message : e, "error", "catalog", CLI_PROSE_MAX)}`);
     process.exit(EXIT.PROVIDER);
   }

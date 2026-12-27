@@ -686,4 +686,39 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage failure stays unposted: poster created after the bench gate.
     expect(cli.indexOf("--suite is required")).toBeLessThan(cli.indexOf('cliTreePoster("benchmark-run"'));
   });
+
+  test("session mutator labels allowlisted, ids/paths never ride (loop 1516Z)", () => {
+    for (const verb of ["session-fork", "session-rewind", "session-redo", "session-import", "session-delete"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "error" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-session-id /secret/import.json`, status: "error" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires session mutator posters, usage unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const [verb, name] of [["session-fork", "postSessionForkTree"], ["session-rewind", "postSessionRewindTree"], ["session-redo", "postSessionRedoTree"], ["session-import", "postSessionImportTree"], ["session-delete", "postSessionDeleteTree"]] as const) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).toContain(`void ${name}("running");`);
+      // Session id / import path never passed to the poster.
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: target`);
+    }
+    expect(cli).toContain('await postSessionForkTree("done");\n    process.exit(0);');
+    expect(cli).toContain('await postSessionRewindTree("error");\n      process.exit(EXIT.RUNTIME);');
+    expect(cli).toContain('await postSessionRedoTree("error"); process.exit(EXIT.RUNTIME);');
+    expect(cli).toContain('await postSessionImportTree("done");\n      process.exit(0);');
+    expect(cli).toContain('await postSessionDeleteTree(ok ? "done" : "error");\n    process.exit(ok ? 0 : 1);');
+    // Usage gates precede poster creation.
+    expect(cli.indexOf("--at needs a message index")).toBeLessThan(cli.indexOf('cliTreePoster("session-fork"'));
+    expect(cli.indexOf("--to needs a message index")).toBeLessThan(cli.indexOf('cliTreePoster("session-rewind"'));
+    expect(cli.indexOf("--from needs claude-code|codex")).toBeLessThan(cli.indexOf('cliTreePoster("session-import"'));
+    // Read-only verbs stay unposted.
+    expect(cli).not.toContain('cliTreePoster("session-list"');
+    expect(cli).not.toContain('cliTreePoster("session-show"');
+    expect(cli).not.toContain('cliTreePoster("session-export"');
+  });
 });

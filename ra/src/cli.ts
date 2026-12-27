@@ -1560,6 +1560,17 @@ if (args[0] === "session") {
     if (!found) { console.error(`ra session ${boundCliText(sub, "subcommand", "session")}: session '${boundCliText(target, "id", "session")}' not found. Next: list sessions with ra session list.`); process.exit(EXIT.RUNTIME); }
     return found;
   };
+  // P4.6 residual (loop 1516Z): history-mutating session verbs post
+  // running->done/error; session ids / import path / cwd never
+  // sent, usage errors unposted (poster created after usage gates),
+  // unknown id = error terminal PROVISIONAL. list/show/export
+  // read-only stay unposted.
+  const needTargetPosted = async (post: ReturnType<typeof cliTreePoster>) => {
+    if (!target) { console.error(`ra session ${boundCliText(sub, "subcommand", "session")}: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const found = sess.findSession(target!);
+    if (!found) { console.error(`ra session ${boundCliText(sub, "subcommand", "session")}: session '${boundCliText(target, "id", "session")}' not found. Next: list sessions with ra session list.`); await post("error"); process.exit(EXIT.RUNTIME); }
+    return found;
+  };
   if (sub === "list") {
     // positionals[0] is the subcommand itself; list takes no id.
     if (sessionPositionals.length > 1) {
@@ -1586,33 +1597,48 @@ if (args[0] === "session") {
     process.exit(0);
   }
   if (sub === "fork") {
-    const s = needTarget();
     const atRaw = flagValue("--at");
     const at = atRaw === undefined ? undefined : Number(atRaw);
     if (at !== undefined && (!Number.isInteger(at) || at < 0)) { console.error(`ra session fork: --at needs a message index >= 0 (got '${boundCliText(atRaw, "--at", "session")}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
-    const fork = sess.forkSession(s, at);
+    if (!target) { console.error(`ra session fork: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const postSessionForkTree = cliTreePoster("session-fork", { runId: `session-fork-${Date.now().toString(36)}` });
+    void postSessionForkTree("running");
+    const s = await needTargetPosted(postSessionForkTree);
+    let fork: ReturnType<typeof sess.forkSession>;
+    try { fork = sess.forkSession(s, at); } catch (e) { await postSessionForkTree("error"); throw e; }
     console.log(asJson ? JSON.stringify({ ok: true, action: "fork", id: fork.id, parentId: s.id, messages: fork.messages.length }, null, 2) : `${APP_NAME} session forked: ${boundCliText(fork.id, "id", "session")} (from ${boundCliText(s.id, "id", "session")}, ${fork.messages.length} messages)\nNext: ra --session ${boundCliText(fork.id, "id", "session")}`);
+    await postSessionForkTree("done");
     process.exit(0);
   }
   if (sub === "rewind") {
-    const s = needTarget();
     const toRaw = flagValue("--to");
     const to = toRaw === undefined ? NaN : Number(toRaw);
     if (!Number.isInteger(to) || to < 0) { console.error(`ra session rewind: --to needs a message index >= 0 (got '${boundCliText(toRaw ?? "", "--to", "session")}'). Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    if (!target) { console.error(`ra session rewind: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const postSessionRewindTree = cliTreePoster("session-rewind", { runId: `session-rewind-${Date.now().toString(36)}` });
+    void postSessionRewindTree("running");
+    const s = await needTargetPosted(postSessionRewindTree);
     try {
       const r = await sess.rewindSession(s, to);
       console.log(asJson ? JSON.stringify({ ok: true, action: "rewind", id: s.id, ...r }, null, 2) : `${APP_NAME} session rewound to message ${to}: ${r.messagesRemoved} messages moved to redo, ${r.restored.length} files restored${r.deleted.length ? `, ${r.deleted.length} created files removed` : ""}. Next: ra session redo ${boundCliText(s.id, "id", "session")} to undo the rewind.`);
+      await postSessionRewindTree("done");
       process.exit(0);
     } catch (e) {
       console.error(`ra session rewind: ${boundCliText(e instanceof Error ? e.message : e, "error", "session rewind", CLI_PROSE_MAX)}`);
+      await postSessionRewindTree("error");
       process.exit(EXIT.RUNTIME);
     }
   }
   if (sub === "redo") {
-    const s = needTarget();
-    const r = await sess.redoSession(s);
-    if (!r) { console.error(`ra session redo: nothing to redo in session ${boundCliText(s.id, "id", "session")}. Next: rewind first (ra session rewind ${boundCliText(s.id, "id", "session")} --to N).`); process.exit(EXIT.RUNTIME); }
+    if (!target) { console.error(`ra session redo: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const postSessionRedoTree = cliTreePoster("session-redo", { runId: `session-redo-${Date.now().toString(36)}` });
+    void postSessionRedoTree("running");
+    const s = await needTargetPosted(postSessionRedoTree);
+    let r: Awaited<ReturnType<typeof sess.redoSession>>;
+    try { r = await sess.redoSession(s); } catch (e) { await postSessionRedoTree("error"); throw e; }
+    if (!r) { console.error(`ra session redo: nothing to redo in session ${boundCliText(s.id, "id", "session")}. Next: rewind first (ra session rewind ${boundCliText(s.id, "id", "session")} --to N).`); await postSessionRedoTree("error"); process.exit(EXIT.RUNTIME); }
     console.log(asJson ? JSON.stringify({ ok: true, action: "redo", id: s.id, ...r }, null, 2) : `${APP_NAME} session redo: ${r.messagesRestored} messages restored, ${r.restored.length} files restored.`);
+    await postSessionRedoTree("done");
     process.exit(0);
   }
   if (sub === "import") {
@@ -1622,6 +1648,8 @@ if (args[0] === "session") {
       console.error(`ra session import: --from needs claude-code|codex (got '${boundCliText(fromRaw, "--from", "session")}'). Usage: ${SESSION_USAGE}`);
       process.exit(EXIT.USAGE);
     }
+    const postSessionImportTree = cliTreePoster("session-import", { runId: `session-import-${Date.now().toString(36)}` });
+    void postSessionImportTree("running");
     try {
       // Read-only: the source file is only read, never written —
       // foreign transcripts stay byte-identical after import.
@@ -1638,9 +1666,11 @@ if (args[0] === "session") {
       } else {
         console.log(formatSessionImportCli(APP_NAME, imported, foreign));
       }
+      await postSessionImportTree("done");
       process.exit(0);
     } catch (e) {
       console.error(`ra session import: ${boundCliText(e instanceof Error ? e.message : e, "error", "session import", CLI_PROSE_MAX)}`);
+      await postSessionImportTree("error");
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -1650,9 +1680,13 @@ if (args[0] === "session") {
     process.exit(0);
   }
   if (sub === "delete") {
-    const s = needTarget();
+    if (!target) { console.error(`ra session delete: missing session id. Usage: ${SESSION_USAGE}`); process.exit(EXIT.USAGE); }
+    const postSessionDeleteTree = cliTreePoster("session-delete", { runId: `session-delete-${Date.now().toString(36)}` });
+    void postSessionDeleteTree("running");
+    const s = await needTargetPosted(postSessionDeleteTree);
     const ok = sess.deleteSession(s.id);
     console.log(asJson ? JSON.stringify({ ok, action: "delete", id: s.id }, null, 2) : ok ? `${APP_NAME} session deleted: ${boundCliText(s.id, "id", "session")}` : `${APP_NAME} session not found: ${boundCliText(s.id, "id", "session")}`);
+    await postSessionDeleteTree(ok ? "done" : "error");
     process.exit(ok ? 0 : 1);
   }
 }

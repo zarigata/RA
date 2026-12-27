@@ -7,7 +7,7 @@ import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
 import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli, formatBenchCoderFirstCli, formatBenchRunCli, formatInitDoctorCli, formatVerifyLinesCli, formatHybridSkippedCli, formatManifestDryRunCli, formatProtocolPlanHeaderCli, formatProtocolRowsFileCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
-import { cliRunTreeEvent, postTreeEvent, treeEventEmitter } from "./tree-event.ts";
+import { cliRunTreeEvent, cliTreePoster, postTreeEvent, treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
 import { readFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
 import { readTextCappedStrict } from "./proc-output.ts";
@@ -3557,6 +3557,9 @@ if (args[0] === "again") {
   console.log(`task: ${last.task.length <= 120 ? last.task : `${last.task.slice(0, 120)}… [task truncated in again render: ${last.task.length} chars total]`}`);
   if (last.timings?.length) console.log(formatLaneLine(last));
   console.log(formatIntentLine(last));
+  // P4.6 (loop 0516Z): again posts running->done/error, task never sent.
+  const postAgainTree = cliTreePoster("again", { runId: `again-${Date.now().toString(36)}` });
+  void postAgainTree("running");
   try {
     const { runFullDevTask } = await import("../../anubis/src/runner.ts");
     const result = await runFullDevTask(last.task, {
@@ -3564,17 +3567,20 @@ if (args[0] === "again") {
       stages: againQuick ? ["thoth", "ptah"] : undefined,
       cwd,
     });
-    if (!result.filesWritten.length && !result.summary) process.exit(1);
+    if (!result.filesWritten.length && !result.summary) { await postAgainTree("error"); process.exit(1); }
     if (againVerify) {
       const { verifyLastRun } = await import("../../anubis/src/verify.ts");
       const { ok, lines } = await verifyLastRun(loadLastRun());
       console.log(APP_NAME + " again verify");
       console.log(formatVerifyLinesCli(lines));
+      await postAgainTree(ok ? "done" : "error");
       process.exit(ok ? 0 : 1);
     }
+    await postAgainTree("done");
     process.exit(0);
   } catch (e) {
     console.error(boundCliText(e instanceof Error ? e.message : e, "error", "again", CLI_PROSE_MAX));
+    await postAgainTree("error");
     process.exit(classifyError(e));
   }
 }
@@ -4020,6 +4026,12 @@ const quick = args.includes("--quick");
 const verify = args.includes("--verify");
 const asJson = args.includes("--json");
 if (task) {
+  // P4.6 (loop 0516Z): task/--task posts running->done/error, task never sent.
+  const postTaskTree = cliTreePoster("task", {
+    runId: `task-${Date.now().toString(36)}`,
+    ...(flagValue("--model") ? { model: flagValue("--model") } : {}),
+  });
+  void postTaskTree("running");
   try {
     const stages = quick ? ["thoth", "ptah"] : undefined;
     const { runFullDevTask } = await import("../../anubis/src/runner.ts");
@@ -4037,7 +4049,7 @@ if (task) {
       ...(flagValue("--effort") ? { effort: flagValue("--effort") as "low" | "standard" | "high" } : {}),
       ...(args.includes("--auto-approve") ? { permissionMode: "auto" as const } : flagValue("--permission-mode") ? { permissionMode: flagValue("--permission-mode") as "ask" | "auto" | "read-only" | "plan" } : {}),
     });
-    if (!result.summary) process.exit(1);
+    if (!result.summary) { await postTaskTree("error"); process.exit(1); }
     if (asJson) {
       const { loadLastRun } = await import("../../anubis/src/last-run.ts");
       console.log(JSON.stringify(loadLastRun(), null, 2));
@@ -4047,11 +4059,14 @@ if (task) {
       const { verifyLastRun } = await import("../../anubis/src/verify.ts");
       const { ok, lines } = await verifyLastRun(loadLastRun());
       (asJson ? console.error : console.log)(formatVerifyLinesCli(lines));
+      await postTaskTree(ok ? "done" : "error");
       process.exit(ok ? 0 : 1);
     }
+    await postTaskTree("done");
     process.exit(0);
   } catch (e) {
     console.error(boundCliText(e instanceof Error ? e.message : e, "error", "task", CLI_PROSE_MAX));
+    await postTaskTree("error");
     process.exit(classifyError(e));
   }
 }

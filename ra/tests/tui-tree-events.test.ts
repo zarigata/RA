@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cliRunTreeEvent, earlyReturnWorkCommandName, frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
+import { cliRunTreeEvent, cliTreePoster, earlyReturnWorkCommandName, frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
 
 describe("tuiTurnTreeEvent builder", () => {
   test("running/done/error share one node id under the session root", () => {
@@ -268,5 +268,43 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).toContain('void postCliRunTree("running")');
     expect(cli).toContain('await postCliRunTree(exit === 0 ? "done" : "error")');
     expect(cli).toContain("cliRunTreePosted");
+  });
+
+  test("again/task command labels allowlisted, junk falls back to run un-echoed (loop 0516Z)", () => {
+    const again = cliRunTreeEvent({ command: "again", runId: "again-abc", status: "running" });
+    expect(again.id).toBe("cli-again-again-abc");
+    expect(again.task).toBe("CLI again");
+    const task = cliRunTreeEvent({ command: "task", runId: "task-abc", model: "qwen4", status: "done" });
+    expect(task.id).toBe("cli-task-task-abc");
+    expect(task.task).toBe("CLI task");
+    const junk = cliRunTreeEvent({ command: "rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cliTreePoster: running + terminal once, second terminal dropped (fake fetch)", async () => {
+    const bodies: string[] = [];
+    const fetchImpl: TreeEventFetch = async (_url, init) => {
+      bodies.push(String(init.body));
+      return new Response("{}", { status: 200 });
+    };
+    const post = cliTreePoster("task", { runId: "task-xyz", port: 8791, fetchImpl });
+    await post("running");
+    await post("done");
+    await post("error");
+    expect(bodies.length).toBe(2);
+    expect(JSON.parse(bodies[0]!).status).toBe("running");
+    expect(JSON.parse(bodies[1]!).status).toBe("done");
+    expect(JSON.parse(bodies[1]!).id).toBe("cli-task-task-xyz");
+  });
+
+  test("cli.ts wires again + task posters with awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("again"');
+    expect(cli).toContain('void postAgainTree("running")');
+    expect(cli).toContain('await postAgainTree(ok ? "done" : "error")');
+    expect(cli).toContain('cliTreePoster("task"');
+    expect(cli).toContain('void postTaskTree("running")');
+    expect(cli).toContain('await postTaskTree("done")');
   });
 });

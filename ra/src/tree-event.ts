@@ -253,6 +253,8 @@ export interface CliRunTreeEventInput {
   sessionId?: string;
   model?: string;
   agentRole?: string;
+  /** Loop 0516Z: one-shot surface; allowlisted, junk never echoed. */
+  command?: string;
   status: "running" | "done" | "error";
 }
 
@@ -262,16 +264,42 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
   const runId = typeof input?.runId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.runId)
     ? input.runId
     : "run";
+  const command = input?.command === "again" || input?.command === "task" ? input.command : "run";
   const sessionId = cap(input?.sessionId, 200);
   const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
   const agentRole = cap(input?.agentRole, 64);
   return {
-    id: `cli-run-${runId}`.slice(0, 200),
+    id: `cli-${command}-${runId}`.slice(0, 200),
     ...(sessionId ? { sessionId, parentId: sessionId } : {}),
     role: "cli",
-    task: (agentRole ? `CLI run · agent ${agentRole}` : "CLI run").slice(0, 500),
+    task: (agentRole ? `CLI ${command} · agent ${agentRole}` : `CLI ${command}`).slice(0, 500),
     status,
     kind: "llm",
     ...(cap(input?.model, 200) ? { model: cap(input.model, 200) } : {}),
+  };
+}
+
+/**
+ * Loop 0516Z: running->terminal poster for the `ra again` / `ra task`
+ * one-shots (P4.6 residual after `ra run`). Terminal post fires once
+ * and is awaited by callers because every path process.exit()s right
+ * after; the deadline-bounded poster keeps no-daemon silent. Task
+ * text never rides — command name only.
+ */
+export function cliTreePoster(
+  command: string,
+  opts: { runId?: string; model?: string; port?: number; fetchImpl?: TreeEventFetch } = {},
+): (status: "running" | "done" | "error") => Promise<void> {
+  let terminalPosted = false;
+  return async (status) => {
+    if (status !== "running") {
+      if (terminalPosted) return;
+      terminalPosted = true;
+    }
+    await postTreeEvent(opts.port ?? Number(process.env.RA_DAEMON_PORT ?? 8080), cliRunTreeEvent({
+      command, status,
+      ...(opts.runId ? { runId: opts.runId } : {}),
+      ...(opts.model ? { model: opts.model } : {}),
+    }), opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {});
   };
 }

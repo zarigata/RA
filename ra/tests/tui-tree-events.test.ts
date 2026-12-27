@@ -990,4 +990,42 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("completions"');
     expect(cli).not.toContain('cliTreePoster("selfcheck"');
   });
+
+  test("bench-manifest-dry-run/bench-protocol-dry-run labels allowlisted, paths/model/arms never ride (loop 2016Z)", () => {
+    for (const verb of ["bench-manifest-dry-run", "bench-protocol-dry-run"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-model /secret/task.json generic,bare`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires bench dry-run posters, dry-run-gated, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["bench-manifest-dry-run", "bench-protocol-dry-run"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: taskFile`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: flagValue`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { model:`);
+    }
+    // Manifest poster only inside dry-run branch, after --live/subcommand/--task-file validation.
+    expect(cli.indexOf("live headless runs are not authorized")).toBeLessThan(cli.indexOf('cliTreePoster("bench-manifest-dry-run"'));
+    expect(cli.indexOf("--task-file <path> is required")).toBeLessThan(cli.indexOf('cliTreePoster("bench-manifest-dry-run"'));
+    expect(cli).toContain('await postManifestDryRun(result.manifestErrors.length ? "error" : "done");');
+    expect(cli).toContain('if (postManifestDryRun) await postManifestDryRun("error");');
+    // Protocol poster dry-run-gated, after --live/subcommand/arm validation; plan unposted.
+    expect(cli).toContain('if (psub === "dry-run") {\n        postProtocolDryRun = cliTreePoster("bench-protocol-dry-run"');
+    expect(cli.indexOf("live protocol runs are not authorized")).toBeLessThan(cli.indexOf('cliTreePoster("bench-protocol-dry-run"'));
+    expect(cli.indexOf("unknown arm")).toBeLessThan(cli.indexOf('cliTreePoster("bench-protocol-dry-run"'));
+    expect(cli).toContain('if (postProtocolDryRun) await postProtocolDryRun("done");');
+    expect(cli).toContain('if (postProtocolDryRun) await postProtocolDryRun("error");');
+    // Read-only forms stay unposted residual.
+    expect(cli).not.toContain('cliTreePoster("bench-manifest-show"');
+    expect(cli).not.toContain('cliTreePoster("bench-manifest-validate"');
+    expect(cli).not.toContain('cliTreePoster("bench-manifest-atif"');
+    expect(cli).not.toContain('cliTreePoster("bench-protocol-plan"');
+  });
 });

@@ -900,6 +900,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     const asJson = args.includes("--json");
     if (args.includes("--live")) { console.error("ra bench manifest: live headless runs are not authorized here (director budget + live runner queued, ROADMAP P11.2); dry-run only"); process.exit(EXIT.USAGE); }
     if (!["show", "validate", "dry-run", "atif"].includes(msub)) { console.error(`ra bench manifest: unknown subcommand '${boundCliText(msub, "subcommand", "bench manifest")}'. Usage: ra bench manifest [show|validate|dry-run|atif] [--artifact PATH] [--file PATH] [--task-file PATH] [--session-file PATH] [--json]`); process.exit(EXIT.USAGE); }
+    let postManifestDryRun: ReturnType<typeof cliTreePoster> | undefined;
     try {
       const manifestMod = await import("./bench/manifest.ts");
       const readCapped = (path: string, what: string): string => {
@@ -936,11 +937,14 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       if (msub === "dry-run") {
         const taskFile = flagValue("--task-file");
         if (!taskFile) { console.error("ra bench manifest dry-run: --task-file <path> is required"); process.exit(EXIT.USAGE); }
+        postManifestDryRun = cliTreePoster("bench-manifest-dry-run", { runId: `bench-manifest-dry-run-${Date.now().toString(36)}` });
+        void postManifestDryRun("running");
         const result = manifestMod.dryRunHeadless(readCapped(taskFile, "task file"), { version: RA_VERSION });
         if (asJson) console.log(JSON.stringify(result, null, 2));
         else {
           console.log(formatManifestDryRunCli(result, manifestMod.formatManifestSummary(result.manifest)));
         }
+        await postManifestDryRun(result.manifestErrors.length ? "error" : "done");
         process.exit(result.manifestErrors.length ? EXIT.RUNTIME : EXIT.OK);
       }
       // atif: export a recorded session file (JSON) as ATIF trajectory.
@@ -958,6 +962,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       console.log(JSON.stringify(atif, null, 2));
       process.exit(EXIT.OK);
     } catch (e) {
+      if (postManifestDryRun) await postManifestDryRun("error");
       console.error(`ra bench manifest: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench manifest", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }
@@ -1014,6 +1019,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     if (budgetFlag != null && !(Number.isFinite(Number(budgetFlag)) && Number(budgetFlag) >= 0)) { console.error("ra bench protocol: --budget needs a finite non-negative USD amount"); process.exit(EXIT.USAGE); }
     const deadlineFlag = flagValue("--deadline-ms");
     if (deadlineFlag != null && !/^\d+$/.test(deadlineFlag)) { console.error("ra bench protocol: --deadline-ms needs a positive integer"); process.exit(EXIT.USAGE); }
+    let postProtocolDryRun: ReturnType<typeof cliTreePoster> | undefined;
     try {
       const protocol = await import("./bench/protocol.ts");
       const tasksMod = await import("./bench/tasks.ts");
@@ -1024,6 +1030,10 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       const armIds = (flagValue("--arms") ?? "generic,bare,minimal").split(",").map((s) => s.trim()).filter(Boolean);
       for (const id of armIds) {
         if (!isArmId(id)) { console.error(`ra bench protocol: unknown arm '${boundCliText(id, "arm", "bench protocol")}' (expected generic, bare or minimal; external/hybrid arms need a live adapter, queued)`); process.exit(EXIT.USAGE); }
+      }
+      if (psub === "dry-run") {
+        postProtocolDryRun = cliTreePoster("bench-protocol-dry-run", { runId: `bench-protocol-dry-run-${Date.now().toString(36)}` });
+        void postProtocolDryRun("running");
       }
       const manifest = protocol.buildProtocolManifest({
         runId: `protocol-${psub}-${suiteFlag}-seed${seedFlag ?? "1"}`,
@@ -1045,7 +1055,7 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         })),
       });
       const drift = protocol.verifyManifestPins(manifest, suiteTasks.map((t) => protocol.pinTask(t)));
-      if (drift.length) { console.error(`ra bench protocol: pin drift: ${boundCliJoin(drift, "bench protocol", "; ", "drift entries", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
+      if (drift.length) { if (postProtocolDryRun) await postProtocolDryRun("error"); console.error(`ra bench protocol: pin drift: ${boundCliJoin(drift, "bench protocol", "; ", "drift entries", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
       const cells = protocol.planPairedOrder(manifest);
       if (psub === "plan") {
         if (asJson) { console.log(JSON.stringify({ manifest, cells }, null, 2)); process.exit(EXIT.OK); }
@@ -1068,8 +1078,10 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         console.log(protocol.formatProtocolReport(report));
         if (rowsFile) console.log(formatProtocolRowsFileCli(rowsFile));
       }
+      if (postProtocolDryRun) await postProtocolDryRun("done");
       process.exit(EXIT.OK);
     } catch (e) {
+      if (postProtocolDryRun) await postProtocolDryRun("error");
       console.error(`ra bench protocol: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench protocol", CLI_PROSE_MAX)}`);
       process.exit(EXIT.RUNTIME);
     }

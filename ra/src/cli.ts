@@ -748,11 +748,38 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     setBenchmarkRoot(resolve(dir));
   }
   if (sub === "init") {
-    const { benchmarkInit } = await import("./benchmark/runner.ts");
-    benchmarkInit();
+    // P4.6 residual (loop 1316Z): bench init scaffolds benchmark
+    // dirs — post running->done/error; --cwd path never sent,
+    // flag/usage errors above stay unposted.
+    const postBenchInitTree = cliTreePoster("bench-init", { runId: `bench-init-${Date.now().toString(36)}` });
+    void postBenchInitTree("running");
+    try {
+      const { benchmarkInit } = await import("./benchmark/runner.ts");
+      benchmarkInit();
+    } catch (e) {
+      await postBenchInitTree("error");
+      throw e;
+    }
+    await postBenchInitTree("done");
     process.exit(0);
   }
-  if (sub === "smoke") { const { benchmarkSmoke } = await import("./benchmark/runner.ts"); process.exit(await benchmarkSmoke()); }
+  if (sub === "smoke") {
+    // P4.6 residual (loop 1316Z): bench smoke runs the smoke
+    // scenario — post running->done/error mirroring its exit
+    // code; --cwd path never sent, usage errors unposted.
+    const postBenchSmokeTree = cliTreePoster("bench-smoke", { runId: `bench-smoke-${Date.now().toString(36)}` });
+    void postBenchSmokeTree("running");
+    let smokeCode: number;
+    try {
+      const { benchmarkSmoke } = await import("./benchmark/runner.ts");
+      smokeCode = await benchmarkSmoke();
+    } catch (e) {
+      await postBenchSmokeTree("error");
+      throw e;
+    }
+    await postBenchSmokeTree(smokeCode === 0 ? "done" : "error");
+    process.exit(smokeCode);
+  }
   // P7 M5 §18 hybrid bench: local-only vs cloud-only vs hybrid vs hybrid+experience.
   if (sub === "hybrid") {
     const hsub = args[2] ?? "plan";

@@ -613,4 +613,30 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("pack-validate"');
     expect(cli).not.toContain('cliTreePoster("pack-proof"');
   });
+
+  test("bench-init/bench-smoke labels allowlisted, cwd path never rides (loop 1316Z)", () => {
+    const init = cliRunTreeEvent({ command: "bench-init", runId: "bench-init-abc", status: "running" });
+    expect(init.id).toBe("cli-bench-init-bench-init-abc");
+    expect(init.task).toBe("CLI bench-init");
+    const smoke = cliRunTreeEvent({ command: "bench-smoke", runId: "bench-smoke-abc", status: "error" });
+    expect(smoke.id).toBe("cli-bench-smoke-bench-smoke-abc");
+    expect(smoke.task).toBe("CLI bench-smoke");
+    const junk = cliRunTreeEvent({ command: "bench-init /secret/cwd", status: "error" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires bench-init/bench-smoke posters, usage unposted, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("bench-init"');
+    expect(cli).toContain('void postBenchInitTree("running");');
+    expect(cli).toContain('await postBenchInitTree("done");\n    process.exit(0);');
+    expect(cli).toContain('await postBenchInitTree("error");\n      throw e;');
+    expect(cli).toContain('cliTreePoster("bench-smoke"');
+    expect(cli).toContain('void postBenchSmokeTree("running");');
+    expect(cli).toContain('await postBenchSmokeTree(smokeCode === 0 ? "done" : "error");\n    process.exit(smokeCode);');
+    expect(cli).toContain('await postBenchSmokeTree("error");\n      throw e;');
+    // Usage errors stay unposted: posters created after the --cwd gate.
+    expect(cli.indexOf("--cwd needs a directory")).toBeLessThan(cli.indexOf('cliTreePoster("bench-init"'));
+  });
 });

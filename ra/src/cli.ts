@@ -2353,9 +2353,19 @@ if (args[0] === "harness") {
     const root = flagValue("--cwd") ? resolve(flagValue("--cwd")!) : RA_ROOT;
     if (sub === "defaults-snapshot") {
       const rationale = flagValue("--rationale") ?? "manual snapshot";
-      const snap = d.writeDefaultsSnapshot(root, rationale);
-      const n = Object.keys(snap.profiles).length;
-      console.log(asJson ? JSON.stringify({ ok: true, takenAt: snap.takenAt, rationale: snap.rationale, profiles: n }, null, 2) : `defaults snapshot: ${n} profiles @ ${boundCliText(snap.takenAt, "takenAt", "harness defaults-snapshot")} (${boundCliText(snap.rationale, "rationale", "harness defaults-snapshot", CLI_PROSE_MAX)})`);
+      // P4.6 (loop 1816Z): defaults-snapshot posts running->done/error;
+      // --cwd path/rationale never sent, throw = error re-raised.
+      const postDefaultsSnapshot = cliTreePoster("harness-defaults-snapshot", { runId: `harness-defaults-snapshot-${Date.now().toString(36)}` });
+      void postDefaultsSnapshot("running");
+      try {
+        const snap = d.writeDefaultsSnapshot(root, rationale);
+        const n = Object.keys(snap.profiles).length;
+        console.log(asJson ? JSON.stringify({ ok: true, takenAt: snap.takenAt, rationale: snap.rationale, profiles: n }, null, 2) : `defaults snapshot: ${n} profiles @ ${boundCliText(snap.takenAt, "takenAt", "harness defaults-snapshot")} (${boundCliText(snap.rationale, "rationale", "harness defaults-snapshot", CLI_PROSE_MAX)})`);
+      } catch (e) {
+        await postDefaultsSnapshot("error");
+        throw e;
+      }
+      await postDefaultsSnapshot("done");
       process.exit(0);
     }
     const snap = d.readDefaultsSnapshot(root);
@@ -3281,8 +3291,18 @@ if (args[0] === "workflow") {
     if (sub === "new") {
       const name = positional(0);
       if (!name) throw new UsageError("Usage: ra workflow new <name>");
-      const file = wf.scaffoldWorkflow(name);
-      console.log(asJson ? JSON.stringify({ name, file }, null, 2) : `workflow '${boundCliText(name, "workflow", "workflow new")}' scaffolded at ${boundCliText(file, "file", "workflow new", CLI_PROSE_MAX)} — edit it, then \`ra workflow validate ${boundCliText(name, "workflow", "workflow new")}\``);
+      // P4.6 (loop 1816Z): workflow new posts running->done/error;
+      // usage errors stay unposted, workflow name/file never sent.
+      const postWorkflowNew = cliTreePoster("workflow-new", { runId: `workflow-new-${Date.now().toString(36)}` });
+      void postWorkflowNew("running");
+      try {
+        const file = wf.scaffoldWorkflow(name);
+        console.log(asJson ? JSON.stringify({ name, file }, null, 2) : `workflow '${boundCliText(name, "workflow", "workflow new")}' scaffolded at ${boundCliText(file, "file", "workflow new", CLI_PROSE_MAX)} — edit it, then \`ra workflow validate ${boundCliText(name, "workflow", "workflow new")}\``);
+      } catch (e) {
+        await postWorkflowNew("error");
+        throw e;
+      }
+      await postWorkflowNew("done");
       process.exit(EXIT.OK);
     }
     if (sub === "runs") {

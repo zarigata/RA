@@ -888,4 +888,39 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("skills-show"');
     expect(cli).not.toContain('cliTreePoster("skills-run"');
   });
+
+  test("workflow-new/harness-defaults-snapshot labels allowlisted, names/paths never ride (loop 1816Z)", () => {
+    for (const verb of ["workflow-new", "harness-defaults-snapshot"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-name /secret/path`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires workflow-new/defaults-snapshot posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["workflow-new", "harness-defaults-snapshot"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: name`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: rationale`);
+    }
+    expect(cli).toContain('void postWorkflowNew("running");');
+    expect(cli).toContain('void postDefaultsSnapshot("running");');
+    expect(cli).toContain('await postWorkflowNew("done");\n      process.exit(EXIT.OK);');
+    expect(cli).toContain('await postDefaultsSnapshot("done");\n      process.exit(0);');
+    expect(cli).toContain('await postWorkflowNew("error");\n        throw e;');
+    expect(cli).toContain('await postDefaultsSnapshot("error");\n        throw e;');
+    // Usage validation precedes poster creation (usage unposted).
+    expect(cli.indexOf("Usage: ra workflow new <name>")).toBeLessThan(cli.indexOf('cliTreePoster("workflow-new"'));
+    // Read/check paths stay unposted residual.
+    expect(cli).not.toContain('cliTreePoster("workflow-list"');
+    expect(cli).not.toContain('cliTreePoster("workflow-validate"');
+    expect(cli).not.toContain('cliTreePoster("harness-smoke"');
+    expect(cli).not.toContain('cliTreePoster("harness-audit"');
+    expect(cli).not.toContain('cliTreePoster("harness-defaults-diff"');
+  });
 });

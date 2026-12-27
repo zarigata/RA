@@ -1060,4 +1060,37 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("trust-list"');
     expect(cli).not.toContain('cliTreePoster("auth-list"');
   });
+
+  test("github-install/export labels allowlisted, paths/content never ride (loop 2116Z)", () => {
+    for (const verb of ["github-install", "export"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} /secret/dir secret-out`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires github-install/export posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["github-install", "export"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: dir`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: out`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { model:`);
+    }
+    // Posters after flag validation; export poster only when --out present.
+    expect(cli.indexOf('usage: "ra github install [--cwd DIR] [--force]"')).toBeLessThan(cli.indexOf('cliTreePoster("github-install"'));
+    expect(cli.indexOf('usage: "ra export [--cwd DIR] [--out FILE]"')).toBeLessThan(cli.indexOf('cliTreePoster("export"'));
+    expect(cli).toContain('const postExport = out ? cliTreePoster("export"');
+    expect(cli).toContain('await postGithubInstall("done");');
+    expect(cli).toContain('await postGithubInstall("error");');
+    expect(cli).toContain('await postExport("done");');
+    expect(cli).toContain('await postExport("error");');
+    // Legion run/pilot already emitTree — no duplicate one-shot poster.
+    expect(cli).not.toContain('cliTreePoster("legion-run"');
+    expect(cli).not.toContain('cliTreePoster("legion-pilot"');
+  });
 });

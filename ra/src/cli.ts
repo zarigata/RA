@@ -2075,12 +2075,18 @@ if (args[0] === "github") {
   const sub = args[1];
   if (sub !== "install") { console.error("ra github: usage: ra github install [--cwd DIR]"); process.exit(EXIT.USAGE); }
   validateFlags({ value: ["--cwd"], bool: ["--force"], maxPositional: 1, usage: "ra github install [--cwd DIR] [--force]" });
+  // P4.6 (loop 2116Z): github install posts running->done/error,
+  // cwd/target never sent; usage errors above stay unposted.
+  const postGithubInstall = cliTreePoster("github-install", { runId: `github-install-${Date.now().toString(36)}` });
+  void postGithubInstall("running");
+  try {
   const dir = flagValue("--cwd") ?? process.cwd();
   const { existsSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const target = join(dir, ".github", "workflows", "ra-agent.yml");
   if (existsSync(target) && !args.includes("--force")) {
     console.error(`ra github install: ${boundCliText(target, "target", "github install", CLI_PROSE_MAX)} already exists. Next: review it, or re-run with --force to overwrite.`);
+    await postGithubInstall("error");
     process.exit(EXIT.RUNTIME);
   }
   mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
@@ -2111,6 +2117,11 @@ if (args[0] === "github") {
     "",
   ].join("\n"), "utf-8");
   console.log(`${APP_NAME} GitHub Action installed: ${boundCliText(target, "target", "github install", CLI_PROSE_MAX)}\nNext: add a FEVERDREAM_TOKEN secret (or your provider key) in repo settings, commit the workflow, then comment /ra <task> on an issue or PR.`);
+  } catch (e) {
+    await postGithubInstall("error");
+    throw e;
+  }
+  await postGithubInstall("done");
   process.exit(0);
 }
 
@@ -3630,22 +3641,34 @@ if (args[0] === "checkpoints") {
 
 if (args[0] === "export") {
   validateFlags({ value: ["--cwd", "--out"], maxPositional: 0, usage: "ra export [--cwd DIR] [--out FILE]" });
-  const { loadSession, exportSession } = await import("./server/session.ts");
-  const cwd = flagValue("--cwd") ?? process.cwd();
-  const session = loadSession(cwd);
-  if (!session.messages.length) {
-    console.error(APP_NAME + " export: no messages in this session.");
-    process.exit(1);
-  }
+  // P4.6 (loop 2116Z): only `export --out` (file-writing) posts
+  // running->done/error, cwd/out/content never sent; plain stdout
+  // export is read-only unposted PROVISIONAL, usage unposted.
   const out = flagValue("--out");
-  const text = exportSession(session);
-  if (out) {
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync(out, text, "utf-8");
-    console.log(`${APP_NAME} export → ${boundCliText(out, "out", "export", CLI_PROSE_MAX)}`);
-  } else {
-    console.log(text);
+  const postExport = out ? cliTreePoster("export", { runId: `export-${Date.now().toString(36)}` }) : undefined;
+  if (postExport) void postExport("running");
+  try {
+    const { loadSession, exportSession } = await import("./server/session.ts");
+    const cwd = flagValue("--cwd") ?? process.cwd();
+    const session = loadSession(cwd);
+    if (!session.messages.length) {
+      console.error(APP_NAME + " export: no messages in this session.");
+      if (postExport) await postExport("error");
+      process.exit(1);
+    }
+    const text = exportSession(session);
+    if (out) {
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(out, text, "utf-8");
+      console.log(`${APP_NAME} export → ${boundCliText(out, "out", "export", CLI_PROSE_MAX)}`);
+    } else {
+      console.log(text);
+    }
+  } catch (e) {
+    if (postExport) await postExport("error");
+    throw e;
   }
+  if (postExport) await postExport("done");
   process.exit(0);
 }
 

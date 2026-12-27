@@ -3554,14 +3554,22 @@ if (args[0] === "provider") {
   const { probeProvider, formatProbeResult, ProbeError } = await import("./provider-probe.ts");
   const { sharedLaneLedger } = await import("./usage-lanes.ts");
   const cfg = loadRaConfig(ANUBIS_HOME);
+  // P4.6 (loop 0846Z): provider probe posts running->done/error,
+  // provider name never sent. Usage errors above stay unposted;
+  // ProbeError = error node then its exit code preserved, other
+  // throws = error node re-raised unchanged.
+  const postProbeTree = cliTreePoster("probe", { runId: `probe-${Date.now().toString(36)}` });
+  void postProbeTree("running");
   try {
     const result = await probeProvider(name, cfg, process.env as Record<string, string | undefined>, {
       writeMap: !args.includes("--no-write"),
       ledger: sharedLaneLedger(cfg),
     });
     console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : formatProbeResult(result));
+    await postProbeTree("done");
     process.exit(EXIT.OK);
   } catch (e) {
+    await postProbeTree("error");
     if (e instanceof ProbeError) { console.error(`ra provider probe: ${boundCliText(e.message, "error", "provider probe", CLI_PROSE_MAX)}`); process.exit(e.exitCode); }
     throw e;
   }

@@ -421,4 +421,24 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage errors stay unposted: poster created after validateFlags.
     expect(cli.indexOf('usage: "ra warm [--model ID]"')).toBeLessThan(cli.indexOf('cliTreePoster("warm"'));
   });
+
+  test("probe command label allowlisted, provider name never rides (loop 0846Z)", () => {
+    const probe = cliRunTreeEvent({ command: "probe", runId: "probe-abc", status: "running" });
+    expect(probe.id).toBe("cli-probe-probe-abc");
+    expect(probe.task).toBe("CLI probe");
+    expect(JSON.stringify(probe)).not.toContain("secret-provider-name");
+    const junk = cliRunTreeEvent({ command: "probe; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires probe poster after usage checks, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("probe"');
+    expect(cli).toContain('void postProbeTree("running")');
+    expect(cli).toContain('await postProbeTree("done")');
+    expect(cli).toContain('await postProbeTree("error");\n    if (e instanceof ProbeError)');
+    // Usage errors stay unposted: poster created after name validation.
+    expect(cli.indexOf('usage: "ra provider probe <name> [--json] [--no-write]"')).toBeLessThan(cli.indexOf('cliTreePoster("probe"'));
+  });
 });

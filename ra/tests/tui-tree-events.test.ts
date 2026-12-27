@@ -923,4 +923,37 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("harness-audit"');
     expect(cli).not.toContain('cliTreePoster("harness-defaults-diff"');
   });
+
+  test("agents-new/config-edit labels allowlisted, names/keys/values never ride (loop 1846Z)", () => {
+    for (const verb of ["agents-new", "config-edit"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-name secret-key=secret-value`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires agents-new/config-edit posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["agents-new", "config-edit"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: name`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: configPositional`);
+    }
+    expect(cli).toContain('void postAgentsNew("running");');
+    expect(cli).toContain('await postAgentsNew("done");\n        process.exit(0);');
+    expect(cli).toContain('await postAgentsNew("error");\n          throw e;');
+    // Usage validation precedes poster creation (usage unposted).
+    expect(cli.indexOf("Usage: ra agents new <name>")).toBeLessThan(cli.indexOf('cliTreePoster("agents-new"'));
+    // Config poster gated on edit shape; terminal mirrors exit code.
+    expect(cli).toContain('configPositional[0] === "edit"');
+    expect(cli).toContain('await postConfigEdit(result.code === EXIT.OK ? "done" : "error");');
+    // Read-only paths stay unposted residual.
+    expect(cli).not.toContain('cliTreePoster("agents-list"');
+    expect(cli).not.toContain('cliTreePoster("config-show"');
+    expect(cli).not.toContain('cliTreePoster("config-validate"');
+  });
 });

@@ -468,10 +468,25 @@ In TUI:
 if (args[0] === "config") {
   loadEnv(ANUBIS_HOME);
   const { runConfigCommand } = await import("./config-cli.ts");
+  // P4.6 (loop 1846Z): config edit posts running->done/error;
+  // key/value/file never sent, usage-shape errors unposted
+  // (poster created only for edit + key + value/--unset shape),
+  // deeper usage/runtime failure = error terminal PROVISIONAL
+  // mirroring exit code; show/path/validate/schema unposted.
+  const configPositional: string[] = [];
+  for (let i = 1; i < args.length; i++) {
+    if (args[i] === "--cwd" || args[i] === "--model" || args[i] === "--small-model") { i++; continue; }
+    if (args[i].startsWith("--")) continue;
+    configPositional.push(args[i]);
+  }
+  const configEditWork = configPositional[0] === "edit" && Boolean(configPositional[1]) && (Boolean(configPositional[2]) || args.includes("--unset"));
+  const postConfigEdit = configEditWork ? cliTreePoster("config-edit", { runId: `config-edit-${Date.now().toString(36)}` }) : undefined;
+  if (postConfigEdit) void postConfigEdit("running");
   const result = runConfigCommand(args.slice(1), { root: ANUBIS_HOME, cwd: process.cwd() });
   if (args.includes("--json")) console.log(JSON.stringify(result.data, null, 2));
   else if (result.code === EXIT.USAGE) console.error(result.text);
   else console.log(result.text);
+  if (postConfigEdit) await postConfigEdit(result.code === EXIT.OK ? "done" : "error");
   process.exit(result.code);
 }
 
@@ -532,9 +547,19 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
       if (rest[0] === "new") {
         const name = rest[1];
         if (!name || name.startsWith("--")) throw new Error("Usage: ra agents new <name> [--user]");
-        const user = args.includes("--user");
-        const { path } = scaffoldAgent(name, { cwd, user });
-        console.log(user ? `Created user agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}` : `Created project agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}`);
+        // P4.6 (loop 1846Z): agents new posts running->done/error;
+        // usage errors stay unposted, agent name/path never sent.
+        const postAgentsNew = cliTreePoster("agents-new", { runId: `agents-new-${Date.now().toString(36)}` });
+        void postAgentsNew("running");
+        try {
+          const user = args.includes("--user");
+          const { path } = scaffoldAgent(name, { cwd, user });
+          console.log(user ? `Created user agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}` : `Created project agent: ${boundCliText(path, "path", "agents new", CLI_PROSE_MAX)}`);
+        } catch (e) {
+          await postAgentsNew("error");
+          throw e;
+        }
+        await postAgentsNew("done");
         process.exit(0);
       }
       if (rest.length) throw new Error(`Unexpected agents argument: ${boundCliText(rest[0], "argument", "agents")} (try: ra agents new <name>)`);

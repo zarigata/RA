@@ -562,22 +562,35 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
     const moaFlags = parseMoaArgs(args.slice(2));
     const moaConfig = withMoaTimeout(config, moaFlags.timeout);
     if (moaFlags.timeout) console.error(`moa timeout: ${moaConfig.agent_limits?.timeout_ms! / 1000}s (default 180s)`);
-    const result = moaFlags.roles
-      ? await runMoaTeam(args[1], moaConfig, { cwd }, {
-        roles: moaFlags.roles.split(","),
-        concurrency: moaFlags.concurrency ? Number(moaFlags.concurrency) : undefined,
-        onProgress: message => console.error(message),
-      })
-      : await runLayeredMoa(args[1], moaConfig, { cwd }, {
-        layers: moaFlags.layers ? Number(moaFlags.layers) : undefined,
-        models: moaFlags.models?.split(",").map((s) => s.trim()).filter(Boolean),
-        budgetUsd: moaFlags.budget ? Number(moaFlags.budget) : undefined,
-        team: moaFlags.team,
-        boardName: moaFlags.team ?? "moa",
-        onProgress: message => console.error(message),
-      });
+    // P4.6 (loop 0616Z): moa posts running->done/error, task never sent.
+    // Usage errors above stay unposted; partial/cancelled/failed = error
+    // node (PROVISIONAL, mirrors exit-code contract below).
+    const postMoaTree = cliTreePoster("moa", { runId: `moa-${Date.now().toString(36)}` });
+    void postMoaTree("running");
+    const result = await (async () => {
+      try {
+        return moaFlags.roles
+          ? await runMoaTeam(args[1], moaConfig, { cwd }, {
+            roles: moaFlags.roles.split(","),
+            concurrency: moaFlags.concurrency ? Number(moaFlags.concurrency) : undefined,
+            onProgress: message => console.error(message),
+          })
+          : await runLayeredMoa(args[1], moaConfig, { cwd }, {
+            layers: moaFlags.layers ? Number(moaFlags.layers) : undefined,
+            models: moaFlags.models?.split(",").map((s) => s.trim()).filter(Boolean),
+            budgetUsd: moaFlags.budget ? Number(moaFlags.budget) : undefined,
+            team: moaFlags.team,
+            boardName: moaFlags.team ?? "moa",
+            onProgress: message => console.error(message),
+          });
+      } catch (e) {
+        await postMoaTree("error");
+        throw e;
+      }
+    })();
     const status = result.status;
     console.log(asJson ? JSON.stringify(result, null, 2) : "models" in result && "layers" in result ? formatLayered(result) : formatTeam(result));
+    await postMoaTree(status === "completed" ? "done" : "error");
     // Exit-code contract: partial is a runtime outcome (1), not usage;
     // failed classifies its error (budget → 5, provider → 4, config → 3).
     process.exit(

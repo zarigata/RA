@@ -325,4 +325,22 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).toContain('await postDemoTree(ok ? "done" : "error")');
     expect(cli).toContain('await postDemoTree("error"); process.exit(1)');
   });
+
+  test("moa command label allowlisted, task text never rides (loop 0616Z)", () => {
+    const moa = cliRunTreeEvent({ command: "moa", runId: "moa-abc", status: "running" });
+    expect(moa.id).toBe("cli-moa-moa-abc");
+    expect(moa.task).toBe("CLI moa");
+    expect(JSON.stringify(moa)).not.toContain("secret task");
+    const junk = cliRunTreeEvent({ command: "moa; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires moa poster, awaited terminal on every exit (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("moa"');
+    expect(cli).toContain('void postMoaTree("running")');
+    expect(cli).toContain('await postMoaTree(status === "completed" ? "done" : "error")');
+    expect(cli).toContain('await postMoaTree("error");\n        throw e;');
+  });
 });

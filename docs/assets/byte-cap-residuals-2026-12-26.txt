@@ -1,0 +1,15 @@
+Byte-cap residuals — provider-probe map writer + readMcpBodyCapped
+no-body fallback (RA loop 2026-12-27T00:16Z, mocked lanes only).
+
+Negative control (pre-fix 2943456, live scratch proof):
+  MCP no-body: chars 30008 bytes 90008 cap 65536 -> ACCEPTED
+  probe map bytes 19869000 models 4096
+Fix: no-body fallback checks UTF-8 bytes + deadline-races text();
+map write capped PROVIDER_PROBE_MAP_MAX_BYTES=4MiB PROVISIONAL
+(pretty->compact->refuse by name, prior map untouched, ProbeError
+exit 4, --no-write escape).
+Proof: byte-cap-residuals 6/0 registered offline; neighbours
+mcp-auth-bounds+mcp-http-offline+provider-probe-offline+
+provider-probe+mcp-store-byte-cap 43/0; brand-inventory regen +
+offline-list-drift + new 22/0. Full ra/anubis settled re-run still
+owed (clock), owner next run. Logic-only, no screenshots.

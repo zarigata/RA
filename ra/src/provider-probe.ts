@@ -96,6 +96,14 @@ export const PROVIDER_PROBE_ERROR_MAX_BYTES = 16_384;
 /** Model count / id sanity caps PROVISIONAL (metadata parity). */
 export const PROVIDER_PROBE_MAX_MODELS = 4_096;
 export const PROVIDER_PROBE_MAX_ID_CHARS = 256;
+/**
+ * Model-map write cap PROVISIONAL: input caps do not bound the map —
+ * a config-side assumed identity (512 chars) is stamped into every
+ * one of 4,096 entries (proven 19,869,000-byte map from a small
+ * /models body, 2026-12-26). Pretty->compact->refuse by name, prior
+ * map untouched; --no-write remains the escape hatch.
+ */
+export const PROVIDER_PROBE_MAP_MAX_BYTES = 4 * 1024 * 1024;
 
 function resolveProbeTimeoutMs(value: number | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return PROVIDER_PROBE_TIMEOUT_MS;
@@ -348,15 +356,22 @@ async function probeProviderInner(
   let mapPath: string | undefined;
   if (opts.writeMap ?? true) {
     mapPath = opts.mapPath ?? join(RA_ROOT, "benchmarks", "feverdream-model-map.json");
-    writeJsonAtomic(mapPath, {
-      generatedAt: new Date(opts.now?.() ?? Date.now()).toISOString(),
-      provider: name,
-      host,
-      note: "Served model → matrix profile mapping from `ra provider probe`. source: exact = registry id, alias = alias match, inferred = family+tier inference (provisional until a registry profile exists).",
-      models,
-      laneCounts,
-      rateLimit,
-    });
+    try {
+      writeJsonAtomic(mapPath, {
+        generatedAt: new Date(opts.now?.() ?? Date.now()).toISOString(),
+        provider: name,
+        host,
+        note: "Served model → matrix profile mapping from `ra provider probe`. source: exact = registry id, alias = alias match, inferred = family+tier inference (provisional until a registry profile exists).",
+        models,
+        laneCounts,
+        rateLimit,
+      }, PROVIDER_PROBE_MAP_MAX_BYTES);
+    } catch (e) {
+      throw new ProbeError(
+        `provider '${name}' model map ${mapPath} not written: ${e instanceof Error ? e.message : String(e)} (fix: trim identity.assume, or re-run with --no-write)`,
+        4,
+      );
+    }
   }
 
   return { provider: name, host, models, laneCounts, rateLimit, ...(mapPath ? { mapPath } : {}) };

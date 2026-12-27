@@ -263,8 +263,14 @@ export const MCP_HTTP_CAPS = {
  *  abort signal (racing alone would abandon the stream still open). */
 async function readMcpBodyCapped(res: Response, cap: number, what: string, deadlineMs?: number): Promise<string> {
   if (!res.body) {
-    const text = await res.text();
-    if (text.length > cap) throw new Error(`${what} exceeds ${cap} bytes — refused by name (nothing trusted)`);
+    // No stream to meter: text() buffers whole (impl-side), so bound
+    // the wait by the same deadline and check UTF-8 BYTES, not
+    // UTF-16 chars — a multibyte body under the char count can be
+    // 3x over the byte cap (proven: 30,008 chars / 90,008 bytes
+    // accepted against a 65,536 cap, 2026-12-26).
+    const textP = res.text();
+    const text = deadlineMs === undefined ? await textP : await raceMcpDeadline(textP, deadlineMs, what);
+    if (Buffer.byteLength(text, "utf-8") > cap) throw new Error(`${what} exceeds ${cap} bytes — refused by name (nothing trusted)`);
     return text;
   }
   const reader = res.body.getReader();

@@ -1273,6 +1273,22 @@ Director verdict 2026-12-04: "Board craft approved" — the anti-slop design is 
   screenshots. Residual candidates: approvals/board-ui-settings/
   config-cli writeJsonAtomic callers (config family director-gated),
   provider-probe map writer, readMcpBodyCapped no-body fallback.
+- [x] Byte-cap residuals: provider-probe map + MCP no-body fallback
+  (2026-12-27 loop 0016Z): both real. readMcpBodyCapped no-body
+  fallback char-checked against byte cap + ignored deadline (proven
+  pre-fix: 30,008 chars/90,008 bytes accepted vs 65,536 cap); now
+  UTF-8 byte check + deadline-raced text(). Probe map writer was
+  unbounded — config assumed identity stamped into 4,096 entries
+  wrote 19,869,000 bytes from a small /models body; now
+  PROVIDER_PROBE_MAP_MAX_BYTES 4MiB PROVISIONAL via writeJsonAtomic
+  (pretty->compact->refuse by name, prior map untouched, ProbeError
+  exit 4, --no-write escape). Proof: byte-cap-residuals 6/0
+  registered offline, neighbours 43/0, brand-inventory regen +
+  offline-list-drift + new 22/0,
+  docs/assets/byte-cap-residuals-2026-12-26.txt. Full ra/anubis
+  settled re-run still owed (clock), owner next run. Logic-only, no
+  screenshots. Residual: approvals/board-ui-settings/config-cli
+  writeJsonAtomic callers (config family director-gated).
 - [ ] Watch 2026-12-21 meta: GPT-6.3 Astra independent replication
   (TB 4.1 board 68.2% vs vendor 67.3%); Codex 0.180 stable; Cline
   direction under Replit (acquired Dec 16 [secondary]).

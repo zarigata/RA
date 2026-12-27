@@ -589,4 +589,28 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage/config errors stay unposted: poster created after both gates.
     expect(cli.indexOf("hooks config invalid")).toBeLessThan(cli.indexOf('cliTreePoster("hooks-test"'));
   });
+
+  test("pack-init command label allowlisted, dir/name never ride (loop 1246Z)", () => {
+    const ev = cliRunTreeEvent({ command: "pack-init", runId: "pack-init-abc", status: "running" });
+    expect(ev.id).toBe("cli-pack-init-pack-init-abc");
+    expect(ev.task).toBe("CLI pack-init");
+    const junk = cliRunTreeEvent({ command: "pack-init /secret/dir secret-name", status: "error" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires pack-init poster, usage/read-only unposted, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("pack-init"');
+    expect(cli).toContain('void postPackInitTree("running");');
+    expect(cli).toContain('await postPackInitTree("done");\n      process.exit(EXIT.OK);');
+    expect(cli).toContain('await postPackInitTree("error");');
+    // Usage error stays unposted: poster created after the dir gate.
+    expect(cli.indexOf("Usage: ra pack init")).toBeLessThan(cli.indexOf('cliTreePoster("pack-init"'));
+    // Read-only pack subcommands never post.
+    expect(cli).not.toContain('cliTreePoster("pack-list"');
+    expect(cli).not.toContain('cliTreePoster("pack-show"');
+    expect(cli).not.toContain('cliTreePoster("pack-validate"');
+    expect(cli).not.toContain('cliTreePoster("pack-proof"');
+  });
 });

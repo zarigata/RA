@@ -2532,6 +2532,11 @@ if (args[0] === "pack") {
       console.error("Usage: ra pack init <dir> [--name NAME] [--packs-dir DIR] [--json]");
       process.exit(EXIT.USAGE);
     }
+    // P4.6 residual (loop 1246Z): pack init scaffolds pack files —
+    // post running->done/error; dir/name/packs-dir never sent,
+    // usage error above + read-only list/show/validate/proof unposted.
+    const postPackInitTree = cliTreePoster("pack-init", { runId: `pack-init-${Date.now().toString(36)}` });
+    void postPackInitTree("running");
     try {
       const { initPack } = await import("./packs/init.ts");
       const result = initPack({ dir, name: flagValue("--name"), packsDir: flagValue("--packs-dir") });
@@ -2550,8 +2555,10 @@ if (args[0] === "pack") {
           ? JSON.stringify(summary, null, 2)
           : formatPackInitCli(summary),
       );
+      await postPackInitTree("done");
       process.exit(EXIT.OK);
     } catch (e) {
+      await postPackInitTree("error");
       console.error(boundCliText(e instanceof Error ? e.message : e, "error", "pack", CLI_PROSE_MAX));
       process.exit(classifyError(e));
     }

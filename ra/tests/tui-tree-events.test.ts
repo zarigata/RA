@@ -362,4 +362,23 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).toContain('await postSwarmTree(result.code === 0 ? "done" : "error")');
     expect(cli).toContain('await postSwarmTree("error");\n          throw e;');
   });
+
+  test("sandbox command label allowlisted, command/args never rides (loop 0716Z)", () => {
+    const sandbox = cliRunTreeEvent({ command: "sandbox", runId: "sandbox-abc", status: "running" });
+    expect(sandbox.id).toBe("cli-sandbox-sandbox-abc");
+    expect(sandbox.task).toBe("CLI sandbox");
+    expect(JSON.stringify(sandbox)).not.toContain("secret-cmd --token");
+    const junk = cliRunTreeEvent({ command: "sandbox; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires sandbox poster for exec-with-command only, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("sandbox"');
+    expect(cli).toContain('filtered[0] === "exec" && sandboxSeparator >= 0 && Boolean(filtered[sandboxSeparator + 1])');
+    expect(cli).toContain('void postSandboxTree("running")');
+    expect(cli).toContain('await postSandboxTree(result.code === 0 ? "done" : "error")');
+    expect(cli).toContain('await postSandboxTree("error");\n          throw e;');
+  });
 });

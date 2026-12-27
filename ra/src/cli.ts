@@ -497,8 +497,26 @@ if (["agents", "moa", "team", "swarm", "sandbox"].includes(args[0])) {
       const cwdIndex = filtered.indexOf("--cwd");
       const separator = filtered.indexOf("--");
       if (cwdIndex >= 0 && (separator < 0 || cwdIndex < separator)) filtered.splice(cwdIndex, 2);
-      const result = await withAgentRun({ limits: config.agent_limits }, () => sandboxCommand(filtered, cwd, config));
+      // P4.6 (loop 0716Z): sandbox exec posts running->done/error,
+      // command/args never sent. Read-only status/help and
+      // target-less usage (exec with no command after --) stay
+      // unposted; deeper usage errors after a command become an
+      // error node (PROVISIONAL, mirrors swarm). Non-zero result
+      // code (failed/cancelled command) = error node.
+      const sandboxSeparator = filtered.indexOf("--");
+      const sandboxWork = filtered[0] === "exec" && sandboxSeparator >= 0 && Boolean(filtered[sandboxSeparator + 1]);
+      const postSandboxTree = sandboxWork ? cliTreePoster("sandbox", { runId: `sandbox-${Date.now().toString(36)}` }) : undefined;
+      if (postSandboxTree) void postSandboxTree("running");
+      const result = await (async () => {
+        try {
+          return await withAgentRun({ limits: config.agent_limits }, () => sandboxCommand(filtered, cwd, config));
+        } catch (e) {
+          if (postSandboxTree) await postSandboxTree("error");
+          throw e;
+        }
+      })();
       console.log(asJson ? JSON.stringify(result.data, null, 2) : result.text);
+      if (postSandboxTree) await postSandboxTree(result.code === 0 ? "done" : "error");
       process.exit(result.code);
     }
 

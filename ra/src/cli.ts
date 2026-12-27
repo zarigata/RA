@@ -2381,6 +2381,12 @@ if (args[0] === "harness") {
     const it = await import("./harness/iterate.ts");
     const root = flagValue("--cwd") ? resolve(flagValue("--cwd")!) : RA_ROOT;
     const runsDir = it.defaultRunsDir(root);
+    // P4.6 residual (loop 1546Z): apply/revert-proposal post
+    // running->done/error; proposal id / --cwd never sent, usage
+    // errors unposted (poster created after the target gate),
+    // IterateError / throw = error terminal PROVISIONAL.
+    // gate/iterate/deltas stay unposted residual.
+    let postHarnessProposalTree: ReturnType<typeof cliTreePoster> | null = null;
     try {
       if (sub === "deltas") {
         const { summaries } = it.loadBenchSummaries(runsDir);
@@ -2430,6 +2436,8 @@ if (args[0] === "harness") {
         process.exit(EXIT.OK);
       }
       if (sub === "apply-proposal") {
+        postHarnessProposalTree = cliTreePoster("harness-apply-proposal", { runId: `harness-apply-proposal-${Date.now().toString(36)}` });
+        void postHarnessProposalTree("running");
         const proposal = it.applyProposal(target, {
           proposalsDir: it.defaultProposalsDir(root),
           matrixPath: it.defaultMatrixPath(root),
@@ -2437,19 +2445,24 @@ if (args[0] === "harness") {
           allowSynthetic: args.includes("--allow-synthetic"),
         });
         console.log(asJson ? JSON.stringify(proposal, null, 2) : formatHarnessApplyProposalCli(proposal));
+        await postHarnessProposalTree("done");
         process.exit(EXIT.OK);
       }
       if (sub === "revert-proposal") {
+        postHarnessProposalTree = cliTreePoster("harness-revert-proposal", { runId: `harness-revert-proposal-${Date.now().toString(36)}` });
+        void postHarnessProposalTree("running");
         const proposal = it.revertProposal(target, {
           proposalsDir: it.defaultProposalsDir(root),
           matrixPath: it.defaultMatrixPath(root),
           changelogPath: join(root, "docs", "HARNESS_MATRIX.md"),
         });
         console.log(asJson ? JSON.stringify(proposal, null, 2) : `reverted ${boundCliText(proposal.id, "id", "harness revert-proposal")} (${boundCliText(proposal.profileId, "profileId", "harness revert-proposal")}): prior profile restored byte-identical`);
+        await postHarnessProposalTree("done");
         process.exit(EXIT.OK);
       }
     } catch (e) {
-      if (e instanceof it.IterateError) { console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: ${boundCliText(e.message, "error", "harness", CLI_PROSE_MAX)}`); process.exit(e.exitCode); }
+      if (e instanceof it.IterateError) { console.error(`ra harness ${boundCliText(sub, "subcommand", "harness")}: ${boundCliText(e.message, "error", "harness", CLI_PROSE_MAX)}`); if (postHarnessProposalTree) await postHarnessProposalTree("error"); process.exit(e.exitCode); }
+      if (postHarnessProposalTree) await postHarnessProposalTree("error");
       throw e;
     }
   }

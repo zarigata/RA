@@ -3807,21 +3807,33 @@ if (args[0] === "env") {
 
 if (args[0] === "ping") {
   validateFlags({ maxPositional: 0, usage: "ra ping" });
-  const { pingAll, formatPings } = await import("../../anubis/src/ping.ts");
-  loadEnv(ANUBIS_HOME);
-  let pingCfg: import("../../anubis/src/config.ts").RaConfig | undefined;
-  try { pingCfg = loadRaConfig(ANUBIS_HOME); } catch { pingCfg = undefined; }
-  console.log(formatPings(await pingAll(process.env as Record<string, string | undefined>, pingCfg), pingCfg?.small_model));
+  // P4.6 (loop 2246Z): ping network probes post; hosts never sent.
+  const postPing = cliTreePoster("ping", { runId: `ping-${Date.now().toString(36)}` });
+  void postPing("running");
+  try {
+    const { pingAll, formatPings } = await import("../../anubis/src/ping.ts");
+    loadEnv(ANUBIS_HOME);
+    let pingCfg: import("../../anubis/src/config.ts").RaConfig | undefined;
+    try { pingCfg = loadRaConfig(ANUBIS_HOME); } catch { pingCfg = undefined; }
+    console.log(formatPings(await pingAll(process.env as Record<string, string | undefined>, pingCfg), pingCfg?.small_model));
+  } catch (e) { await postPing("error"); throw e; }
+  await postPing("done");
   process.exit(0);
 }
 
 if (args[0] === "which") {
   validateFlags({ maxPositional: 0, usage: "ra which" });
-  const { formatRaWhich } = await import("../../anubis/src/which.ts");
-  loadEnv(ANUBIS_HOME);
-  let whichCfg: import("../../anubis/src/config.ts").RaConfig | undefined;
-  try { whichCfg = loadRaConfig(ANUBIS_HOME); } catch { whichCfg = undefined; }
-  console.log(await formatRaWhich(process.env as Record<string, string | undefined>, whichCfg));
+  // P4.6 (loop 2246Z): which endpoint probe posts; host never sent.
+  const postWhich = cliTreePoster("which", { runId: `which-${Date.now().toString(36)}` });
+  void postWhich("running");
+  try {
+    const { formatRaWhich } = await import("../../anubis/src/which.ts");
+    loadEnv(ANUBIS_HOME);
+    let whichCfg: import("../../anubis/src/config.ts").RaConfig | undefined;
+    try { whichCfg = loadRaConfig(ANUBIS_HOME); } catch { whichCfg = undefined; }
+    console.log(await formatRaWhich(process.env as Record<string, string | undefined>, whichCfg));
+  } catch (e) { await postWhich("error"); throw e; }
+  await postWhich("done");
   process.exit(0);
 }
 
@@ -3845,10 +3857,16 @@ if (args[0] === "providers") {
 
 if (args[0] === "models") {
   validateFlags({ maxPositional: 0, usage: "ra models" });
-  const { formatRaModels } = await import("../../anubis/src/models-list.ts");
-  loadEnv(ANUBIS_HOME);
-  const cfg = loadRaConfig(ANUBIS_HOME);
-  console.log(await formatRaModels(cfg, process.env as Record<string, string | undefined>));
+  // P4.6 (loop 2246Z): models network probes post; models never sent.
+  const postModels = cliTreePoster("models", { runId: `models-${Date.now().toString(36)}` });
+  void postModels("running");
+  try {
+    const { formatRaModels } = await import("../../anubis/src/models-list.ts");
+    loadEnv(ANUBIS_HOME);
+    const cfg = loadRaConfig(ANUBIS_HOME);
+    console.log(await formatRaModels(cfg, process.env as Record<string, string | undefined>));
+  } catch (e) { await postModels("error"); throw e; }
+  await postModels("done");
   process.exit(0);
 }
 

@@ -280,9 +280,17 @@ if (args[0] === "lang") {
     console.error(`ra lang: unsupported language '${boundCliText(args[1], "language", "lang")}'. Supported: ${SUPPORTED.map((s) => s.code).join(", ")}`);
     process.exit(EXIT.USAGE);
   }
-  lockLocale(match.code);
-  setLocale(match.code);
+  const postLang = cliTreePoster("lang", { runId: `lang-${Date.now().toString(36)}` });
+  await postLang("running");
+  try {
+    lockLocale(match.code);
+    setLocale(match.code);
+  } catch (e) {
+    await postLang("error");
+    throw e;
+  }
   console.log(`${APP_NAME} language → ${match.code} (${match.name}), locked. /lang or ra lang to change it later.`);
+  await postLang("done");
   process.exit(0);
 }
 
@@ -328,11 +336,20 @@ if (args[0] === "plugins") {
     console.log(asJson ? JSON.stringify(entries, null, 2) : listStoresText(entries));
     process.exit(0);
   }
+  const pluginsWork = (rest[0] === "import" || rest[0] === "remove") && rest[1] && !rest[1].startsWith("--") ? rest[0] : undefined;
+  const postPlugins = pluginsWork === "import"
+    ? cliTreePoster("plugins-import", { runId: `plugins-import-${Date.now().toString(36)}` })
+    : pluginsWork === "remove"
+      ? cliTreePoster("plugins-remove", { runId: `plugins-remove-${Date.now().toString(36)}` })
+      : undefined;
   try {
+    if (postPlugins) await postPlugins("running");
     const result = pluginsCommand(rest, { json: asJson });
     console.log(asJson ? JSON.stringify(result.data, null, 2) : result.text);
+    if (postPlugins) await postPlugins(result.code === 0 ? "done" : "error");
     process.exit(result.code);
   } catch (e) {
+    if (postPlugins) await postPlugins("error");
     console.error(`ra plugins: ${boundCliText(e instanceof Error ? e.message : e, "error", "plugins", CLI_PROSE_MAX)}`);
     process.exit(classifyError(e));
   }

@@ -1093,4 +1093,37 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("legion-run"');
     expect(cli).not.toContain('cliTreePoster("legion-pilot"');
   });
+
+  test("plugins-import/plugins-remove/lang labels allowlisted, names/codes never ride (loop 2146Z)", () => {
+    for (const verb of ["plugins-import", "plugins-remove", "lang"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-plugin pt-BR`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires plugins/lang posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["plugins-import", "plugins-remove", "lang"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: rest`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { model:`);
+    }
+    // Posters after validation: lang after supported-code match,
+    // plugins only for import/remove with a name present.
+    expect(cli.indexOf("const match = SUPPORTED.find")).toBeLessThan(cli.indexOf('cliTreePoster("lang"'));
+    expect(cli).toContain('const pluginsWork = (rest[0] === "import" || rest[0] === "remove")');
+    expect(cli.indexOf('usage: "ra plugins [import <name>')).toBeLessThan(cli.indexOf('cliTreePoster("plugins-import"'));
+    expect(cli).toContain('await postLang("done");');
+    expect(cli).toContain('await postLang("error");');
+    expect(cli).toContain('await postPlugins(result.code === 0 ? "done" : "error");');
+    expect(cli).toContain('await postPlugins("error");');
+    // Read-only forms stay unposted.
+    expect(cli).not.toContain('cliTreePoster("plugins-list"');
+    expect(cli).not.toContain('cliTreePoster("plugins-verify"');
+  });
 });

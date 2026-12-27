@@ -1846,15 +1846,20 @@ if (args[0] === "update") {
   }
   console.log(formatUpdateCheck(check));
   if (!args.includes("--apply")) process.exit(check.error && !check.latest ? 1 : 0);
+  // P4.6 (loop 1116Z): update --apply posts running->done/error;
+  // check-only/--json/usage stay unposted, clone path never sent.
+  const postUpdate = cliTreePoster("update", { runId: `update-${Date.now().toString(36)}` });
+  void postUpdate("running");
   const { spawnSync } = await import("node:child_process");
   const status = spawnSync("git", ["-C", RA_ROOT, "status", "--porcelain"], { encoding: "utf-8", timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
-  if (status.error) { console.error(`ra update: git status could not run (${boundCliText(status.error.message, "error", "update", CLI_PROSE_MAX)}) — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
-  if (status.status !== 0) { console.error(`ra update: ${boundCliText(RA_ROOT, "dir", "update", CLI_PROSE_MAX)} is not a git clone — update manually (re-run install-ra.sh).`); process.exit(EXIT.RUNTIME); }
-  if (status.stdout.trim()) { console.error(`ra update: the ${APP_NAME} clone has uncommitted changes — commit or stash them, then re-run ra update --apply.`); process.exit(EXIT.RUNTIME); }
+  if (status.error) { console.error(`ra update: git status could not run (${boundCliText(status.error.message, "error", "update", CLI_PROSE_MAX)}) — update manually (re-run install-ra.sh).`); await postUpdate("error"); process.exit(EXIT.RUNTIME); }
+  if (status.status !== 0) { console.error(`ra update: ${boundCliText(RA_ROOT, "dir", "update", CLI_PROSE_MAX)} is not a git clone — update manually (re-run install-ra.sh).`); await postUpdate("error"); process.exit(EXIT.RUNTIME); }
+  if (status.stdout.trim()) { console.error(`ra update: the ${APP_NAME} clone has uncommitted changes — commit or stash them, then re-run ra update --apply.`); await postUpdate("error"); process.exit(EXIT.RUNTIME); }
   const pull = spawnSync("git", ["-C", RA_ROOT, "pull", "--ff-only"], { encoding: "utf-8", timeout: 600000, maxBuffer: 16 * 1024 * 1024 });
   console.log(boundCliText((pull.stdout ?? "").trim(), "output", "update", CLI_PROSE_MAX));
-  if (pull.status !== 0) { console.error(`ra update: git pull failed (${boundCliText(pull.error ? pull.error.message : (pull.stderr ?? "").trim().slice(0, 200), "error", "update", CLI_PROSE_MAX)}). Next: resolve in ${boundCliText(RA_ROOT, "dir", "update", CLI_PROSE_MAX)} with git status.`); process.exit(EXIT.RUNTIME); }
+  if (pull.status !== 0) { console.error(`ra update: git pull failed (${boundCliText(pull.error ? pull.error.message : (pull.stderr ?? "").trim().slice(0, 200), "error", "update", CLI_PROSE_MAX)}). Next: resolve in ${boundCliText(RA_ROOT, "dir", "update", CLI_PROSE_MAX)} with git status.`); await postUpdate("error"); process.exit(EXIT.RUNTIME); }
   console.log(APP_NAME + " updated. Next: ra doctor to verify the new build.");
+  await postUpdate("done");
   process.exit(0);
 }
 

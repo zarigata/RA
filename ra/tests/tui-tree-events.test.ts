@@ -525,4 +525,24 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage errors stay unposted: poster created after source validation.
     expect(cli.indexOf("Usage: ra skills import <path|https-url>")).toBeLessThan(cli.indexOf('cliTreePoster("skills-import"'));
   });
+
+  test("update command label allowlisted, clone path never rides (loop 1116Z)", () => {
+    const ev = cliRunTreeEvent({ command: "update", runId: "update-abc", status: "running" });
+    expect(ev.id).toBe("cli-update-update-abc");
+    expect(ev.task).toBe("CLI update");
+    expect(JSON.stringify(ev)).not.toContain("secret");
+    const junk = cliRunTreeEvent({ command: "update /secret/clone --apply", status: "error" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires update poster only on --apply, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("update"');
+    expect(cli).toContain('void postUpdate("running")');
+    expect(cli).toContain('await postUpdate("done");\n  process.exit(0);');
+    expect(cli.split('await postUpdate("error"); process.exit(EXIT.RUNTIME);').length - 1).toBe(4);
+    // Check-only/usage stay unposted: poster created after --apply gate.
+    expect(cli.indexOf('if (!args.includes("--apply")) process.exit')).toBeLessThan(cli.indexOf('cliTreePoster("update"'));
+  });
 });

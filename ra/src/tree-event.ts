@@ -264,7 +264,7 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
   const runId = typeof input?.runId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.runId)
     ? input.runId
     : "run";
-  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" ? input.command : "run";
+  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" ? input.command : "run";
   const sessionId = cap(input?.sessionId, 200);
   const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
   const agentRole = cap(input?.agentRole, 64);
@@ -291,7 +291,8 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
  * loop 0916Z adds `ra undo` (checkpoint restore one-shot);
  * loop 0946Z adds `ra bench hybrid run` (hybrid bench one-shot);
  * loop 1016Z adds `ra bench external` (external-suite bench one-shot);
- * loop 1046Z adds `ra skills import` (skill fetch/install one-shot).
+ * loop 1046Z adds `ra skills import` (skill fetch/install one-shot);
+ * loop 1116Z adds `ra update --apply` (git fast-forward one-shot).
  * Terminal post fires once
  * and is awaited by callers because every path process.exit()s right
  * after; the deadline-bounded poster keeps no-daemon silent. Task

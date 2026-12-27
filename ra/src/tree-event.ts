@@ -117,3 +117,38 @@ export function treeEventEmitter(
     await postTreeEvent(port, event, opts);
   };
 }
+
+/**
+ * P4.6 residual: TUI turn node for the Board tree. Pure builder —
+ * the TUI posts running, then done/error with the SAME id under the
+ * seeded session root, so the interactive turn is visible beside
+ * bench/legion/hook/compaction nodes. Prompt text is never included
+ * (secret hygiene; the Board payload is broadcast to every viewer):
+ * role/status/model/agent label only. Hostile inputs are bounded to
+ * the daemon store's caps (id/parent/model 200, task 500).
+ */
+export interface TuiTurnTreeEventInput {
+  sessionId?: string;
+  model?: string;
+  seq: number;
+  status: "running" | "done" | "error";
+  agentRole?: string;
+}
+
+export function tuiTurnTreeEvent(input: TuiTurnTreeEventInput): Record<string, unknown> {
+  const cap = (v: unknown, max: number): string | undefined =>
+    typeof v === "string" && v.length > 0 ? v.slice(0, max) : undefined;
+  const sessionId = cap(input?.sessionId, 200);
+  const seq = Number.isInteger(input?.seq) && input.seq >= 0 ? input.seq : 0;
+  const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
+  const agentRole = cap(input?.agentRole, 64);
+  return {
+    id: `tui-${sessionId ?? "session"}-${seq}`.slice(0, 200),
+    ...(sessionId ? { sessionId, parentId: sessionId } : {}),
+    role: "tui",
+    task: (agentRole ? `TUI turn · agent ${agentRole}` : "TUI turn").slice(0, 500),
+    status,
+    kind: "llm",
+    ...(cap(input?.model, 200) ? { model: cap(input.model, 200) } : {}),
+  };
+}

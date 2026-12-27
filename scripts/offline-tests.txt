@@ -612,6 +612,7 @@ ra/tests/checkpoint-manifest-save-cap.test.ts
 ra/tests/promptup-entry-bounds.test.ts
 ra/tests/tui-keys-mouse-entry-bounds.test.ts
 ra/tests/tui-tree-entry-bounds.test.ts
+ra/tests/tui-tree-events.test.ts
 ra/tests/tui-explorer-entry-bounds.test.ts
 ra/tests/tui-history-entry-bounds.test.ts
 ra/tests/tui-history-save-cap.test.ts

@@ -304,7 +304,7 @@ Reference: Ponytail v5.3's band + board (DietrichGebert/ponytail, MIT) — RA wr
 - [x] TREE: readable at 128 nodes (collapse finished branches, status colours, click → node detail: role/model/harness/budget/result); 128-node fixture test + screenshots
 - [x] Views: MoA proposals/critics/synthesis · swarm worktrees · checkpoint/diff viewer · provider health + cost/latency · harness matrix browser with smoke scores (live-eval scores join when P4.3 runs land)
 - [x] Anti-slop craft law: hand-crafted CSS, ink/stone/brass restraint, dense dev-tool layout, no AI-template look; screenshots at 1280×720 + narrow viewport in `docs/WEB_UI.md`; director's eyeball gate CLOSED — "Board craft approved" (director verdict, 2026-12-04); remaining Board items are P5.5 polish, not gates, and no Board rework is authorised
-- [ ] TUI/remote client posts live tree events to the daemon (slice 1 ships the API + seeded tree)
+- [x] TUI/remote client posts live tree events to the daemon (slice 1 ships the API + seeded tree) — DONE 2026-12-27 (loop 0146Z): TUI agent: + orchestrator turn paths post running→done/error via shared deadline-bounded poster (`tuiTurnTreeEvent` builder in tree-event.ts, node under seeded session root, prompt text never sent — role/status/model/agent label only, hostile inputs bounded to store caps; plan-blocked = error, slash/!cmd paths excluded PROVISIONAL). Proof: negative control pre-fix 0/1 (export absent); new `ra/tests/tui-tree-events.test.ts` 6 tests registered offline; scoped tree suites 27/0, neighbours tui-tree+board-tree+offline-drift 15/0 solo rerun (first run 14/1 contention timeout), daemon+board-live 17/0, app bundle builds; live temp-HOME daemon proof: running+done posts true, GET /api/tree shows tui node done. Also repaired a meta-watch sentence split by a prior entry insertion (Watch list restored at head, dangling tail removed). No screenshots (backend/TUI wiring, no visible surface change). Full settled verify owed next run at new HEAD.
 
 ### P4.7 — Mini agentic runtime for the fleet
 - [x] Pack format + loader/validator + `ra pack list|show|validate|proof` (`ra/src/packs/pack.ts`, `docs/PACKS.md`): read/write tool classes (test execution always write-class), arg-pattern allowlists, root confinement, loud named validation errors; lead lane prefs are provider-agnostic matrix role tiers
@@ -9442,6 +9442,9 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     run; next W1-m delegate
     beyond smoke; CONFIG_FILE_MAX_BYTES
     director-gated. Watch: 5.6 rows, GPT-6.3
+    replication, Omega harness-lift replication,
+    Kimi Flash API/weights dates, cross-project
+    messaging GA.
     Verification at 5cb72bc CLOSED
     effective 2026-12-25 loop 1346Z, NOT
     single-run clean: offline 584
@@ -11395,9 +11398,6 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     offline-drift 54/0 temp HOME; brand-inventory regen no
     drift. Logic-only, no screenshots. Residual:
     CONFIG_FILE_MAX_BYTES director-gated.
-    replication, Omega harness-lift replication,
-    Kimi Flash API/weights dates, cross-project
-    messaging GA.
 - [x] W3 HARNESS MAXIMISATION (LANDED 2026-12-09: 20/20 served ids exact/alias, 118 profiles, smoke 5672/5672, 14 dialect cases, fire list benchmarks/V1_FIRE_LIST.md; captain live cells pending): every gateway-served family (glm, bonsai, qwen, kimi, minimax, deepseek, nemotron, mistral...) has a tuned profile or a queued live cell; per-family repair dialects (tool-call wrappers, XML, JSON drift); context/compaction tuning per context size; effort defaults per role. Live fire list prepared for captain: profile vs generic TB+Pro, regression-gated.
 - [x] W4 CLI/TUI POLISH: **DONE 2026-12-09:** ink/stone/brass terminal language — aligned tables (`formatTable`), line-numbered diffs with context (stacked + side-by-side), spinner with elapsed on stderr, errors end with next-step hints (`hintForError`), `ra init` first-run, completions verified by test, unexecutable-rate wired into bench summary + Board trend (labelled proxy). Screenshot proof: `docs/assets/ra-w4-{approval,plan,diff-review,init,help,board}-2026-12-09.png`. Egyptian ink/stone/brass language in terminal — help formatting, tables, spinners/progress, diff rendering, error messages with next-step hints, `ra init`/doctor first-run, shell completions verified. Screenshot proof (TUI + Board).
 - [ ] W5 V1.0 GATE (IN PROGRESS 2026-12-11: fresh-clone proof 1635/0, CHANGELOG.md written; NVIDIA wave complete 8/8 with 0/5 tuned earned — iteration-2 repairs landed 2026-12-11 (TOOL:/bold-verb dialects, completion-repair bound, kimi retry raise, minimax search-replace pacing, laguna token discipline, nemotron aggressive repair; ra 1653/0, anubis 394/5skip/0, smoke 5672/5672); remaining = captain re-gates per benchmarks/ITERATION2_FIRE_LIST.md (≥4 tuned families) + hybrid 900s, then version 1.0.0): release criteria — all suites green; audit blockers zero; live tuned cells for ≥4 families; hybrid 900s re-fire evidence; docs complete; install path clean (`ra` runs from fresh clone); CHANGELOG. Version 1.0.0 only when the gate passes. Repairs landed ≠ tuned earned.

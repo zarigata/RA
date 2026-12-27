@@ -1,0 +1,79 @@
+// tests/tui-tree-events.test.ts — P4.6 residual: TUI/remote client
+// posts live tree events to the daemon. The TUI turn paths (agent:
+// and orchestrator) never posted, so Board tree showed bench/legion/
+// hook/compaction nodes but not the interactive turn itself. Builder
+// is pure; poster is the shared deadline-bounded postTreeEvent with
+// fake fetch only (mocked lane, labelled). Prompt text is NEVER in
+// the event (secret hygiene): the Board gets role/status/model only.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
+
+describe("tuiTurnTreeEvent builder", () => {
+  test("running/done/error share one node id under the session root", () => {
+    const base = { sessionId: "sess-1", model: "qwen4", seq: 3 };
+    const run = tuiTurnTreeEvent({ ...base, status: "running" });
+    const done = tuiTurnTreeEvent({ ...base, status: "done" });
+    const err = tuiTurnTreeEvent({ ...base, status: "error" });
+    expect(run.id).toBe(done.id);
+    expect(done.id).toBe(err.id);
+    expect(run.parentId).toBe("sess-1");
+    expect(run.sessionId).toBe("sess-1");
+    expect(run.role).toBe("tui");
+    expect(run.kind).toBe("llm");
+    expect(run.model).toBe("qwen4");
+    expect(run.status).toBe("running");
+    expect(done.status).toBe("done");
+    expect(err.status).toBe("error");
+  });
+
+  test("agent role rides the label, still no prompt text", () => {
+    const ev = tuiTurnTreeEvent({ sessionId: "s", seq: 1, status: "running", agentRole: "planner" });
+    expect(ev.task).toContain("planner");
+    expect(JSON.stringify(ev)).not.toContain("secret prompt");
+  });
+
+  test("hostile inputs are bounded, never echoed unbounded", () => {
+    const ev = tuiTurnTreeEvent({
+      sessionId: "x".repeat(10_000),
+      model: "m".repeat(10_000),
+      seq: Number.NaN,
+      status: "bogus" as never,
+      agentRole: "r".repeat(10_000),
+    });
+    expect(ev.id.length).toBeLessThanOrEqual(200);
+    expect((ev.parentId ?? "").length).toBeLessThanOrEqual(200);
+    expect((ev.model ?? "").length).toBeLessThanOrEqual(200);
+    expect(ev.task.length).toBeLessThanOrEqual(500);
+    expect(ev.status).toBe("running");
+  });
+
+  test("missing session/model still yields a postable event", () => {
+    const ev = tuiTurnTreeEvent({ seq: 0, status: "done" });
+    expect(ev.role).toBe("tui");
+    expect(ev.task.length).toBeGreaterThan(0);
+    expect(ev.parentId).toBeUndefined();
+    expect(ev.model).toBeUndefined();
+  });
+
+  test("posts through the shared poster (fake fetch, mocked lane)", async () => {
+    const seen: string[] = [];
+    const fake: TreeEventFetch = async (url, init) => {
+      seen.push(`${url} ${String(init.body)}`);
+      return new Response("{}", { status: 200 });
+    };
+    const ev = tuiTurnTreeEvent({ sessionId: "sess-9", model: "m1", seq: 2, status: "running" });
+    expect(await postTreeEvent(8791, ev, { fetchImpl: fake })).toBe(true);
+    expect(seen[0]).toContain("http://127.0.0.1:8791/api/tree/event");
+    expect(seen[0]).toContain('"role":"tui"');
+  });
+
+  test("TUI app wires both turn paths to the poster", () => {
+    const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
+    expect(app).toContain("tuiTurnTreeEvent");
+    expect(app).toContain("postTreeEvent");
+    // running + terminal emissions exist for orchestrator and agent paths
+    expect(app.match(/emitTuiTurn\(/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+  });
+});

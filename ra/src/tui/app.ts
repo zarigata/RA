@@ -45,6 +45,7 @@ import { ApprovalBroker, brokerFromConfig, parseApprovalKey, renderApprovalPromp
 import { gatePlan, makePlan, parsePlanSteps, renderPlan as planArtifactRender } from "../plan-mode.ts";
 import { setElicitationSurface } from "../mcp.ts";
 import { drainSteer, sendSteer } from "../steer.ts";
+import { postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
 
 const approvalRender = { renderApprovalPrompt: approvalPromptRender };
 const planRender = { renderPlan: planArtifactRender };
@@ -447,6 +448,13 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   let lastTokenTs = 0;
   let turnStreamChars = 0;
   const beginTurnTelemetry = () => { turnStartTs = Date.now(); firstTokenTs = 0; lastTokenTs = 0; turnStreamChars = 0; };
+  // P4.6: post the interactive turn to the Board tree (best-effort,
+  // deadline-bounded poster; no daemon = silent, prompt never sent).
+  let tuiTurnSeq = 0;
+  const emitTuiTurn = (status: "running" | "done" | "error", seq: number, agentRole?: string) => {
+    const port = Number(process.env.RA_DAEMON_PORT ?? 8080);
+    void postTreeEvent(port, tuiTurnTreeEvent({ sessionId: session.id, model: config.model, seq, status, agentRole }));
+  };
   /** OSC 9 + BEL desktop notification (iTerm2/WezTerm/kitty), pref-gated. */
   const notify = (title: string) => {
     if (!display.notify || process.env.RA_NO_NOTIFY) return;
@@ -1335,7 +1343,16 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         statusText = t("{0} working…", roleDisplayName(role));
         scheduleRender();
         const turnToolCalls: CollectedToolCall[] = [];
-        const result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), { ...runOpts, onEvent: (e) => collectToolCallEvent(turnToolCalls, e) });
+        const turnSeq = ++tuiTurnSeq;
+        emitTuiTurn("running", turnSeq, role);
+        let result;
+        try {
+          result = await runTaskAgent(role, agentM[2].trim() || t("Introduce yourself as the {0} agent in one short paragraph.", role), config, { cwd: opts.cwd, filesWritten: [] }, loadEnv(ANUBIS_HOME), { ...runOpts, onEvent: (e) => collectToolCallEvent(turnToolCalls, e) });
+        } catch (e) {
+          emitTuiTurn("error", turnSeq, role);
+          throw e;
+        }
+        emitTuiTurn("done", turnSeq, role);
         streamedThisTurn = "";
         noteContextStats(result.context);
         reply(result.output, turnToolCalls);
@@ -1390,6 +1407,9 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     statusText = t("orchestrating…");
     beginTurnTelemetry();
     scheduleRender();
+    const turnSeq = ++tuiTurnSeq;
+    emitTuiTurn("running", turnSeq);
+    let turnOk = false;
     const turnToolCalls: CollectedToolCall[] = [];
     const runOpts = {
       modelOverride: config.model,
@@ -1425,16 +1445,19 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         const out = await runOrchestratorTurn(`${withFiles}\n\n[approved plan — execute it]\n${gate.plan.body}`, config, ctx, { ...runOpts, permissionMode: "ask" });
         streamedThisTurn = "";
         reply(out, turnToolCalls);
+        turnOk = true;
         return;
       }
       const out = await runOrchestratorTurn(withFiles, config, ctx, runOpts);
       streamedThisTurn = "";
       reply(out, turnToolCalls);
+      turnOk = true;
     } catch (e) {
       streamedThisTurn = "";
       streaming = null;
       reply(`Error: ${String(e)}`, turnToolCalls.length ? turnToolCalls : toolCallsFromError(e));
     } finally {
+      emitTuiTurn(turnOk ? "done" : "error", turnSeq);
       busy = false;
       statusText = "";
       session.inProgress = undefined;

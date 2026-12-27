@@ -441,4 +441,25 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage errors stay unposted: poster created after name validation.
     expect(cli.indexOf('usage: "ra provider probe <name> [--json] [--no-write]"')).toBeLessThan(cli.indexOf('cliTreePoster("probe"'));
   });
+
+  test("undo command label allowlisted, cwd path never rides (loop 0916Z)", () => {
+    const undo = cliRunTreeEvent({ command: "undo", runId: "undo-abc", status: "running" });
+    expect(undo.id).toBe("cli-undo-undo-abc");
+    expect(undo.task).toBe("CLI undo");
+    expect(JSON.stringify(undo)).not.toContain("/secret/cwd/path");
+    const junk = cliRunTreeEvent({ command: "undo; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires undo poster after validateFlags, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("undo"');
+    expect(cli).toContain('void postUndoTree("running")');
+    expect(cli).toContain('await postUndoTree("done")');
+    expect(cli).toContain('await postUndoTree("error");\n    process.exit(1);');
+    expect(cli).toContain('await postUndoTree("error");\n    throw e;');
+    // Usage errors stay unposted: poster created after validateFlags.
+    expect(cli.indexOf('usage: "ra undo [--cwd DIR]"')).toBeLessThan(cli.indexOf('cliTreePoster("undo"'));
+  });
 });

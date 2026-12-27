@@ -3208,9 +3208,22 @@ if (args[0] === "undo") {
   validateFlags({ value: ["--cwd"], maxPositional: 0, usage: "ra undo [--cwd DIR]" });
   const { restoreLatestDetailed } = await import("./server/checkpoint.ts");
   const cwd = flagValue("--cwd") ?? process.cwd();
-  const report = restoreLatestDetailed(cwd);
+  // P4.6 (loop 0916Z): undo posts running->done/error, cwd/file
+  // paths never sent. Usage errors above stay unposted; no
+  // checkpoint = error node PROVISIONAL mirroring exit 1, throw =
+  // error node re-raised unchanged.
+  const postUndoTree = cliTreePoster("undo", { runId: `undo-${Date.now().toString(36)}` });
+  void postUndoTree("running");
+  let report;
+  try {
+    report = restoreLatestDetailed(cwd);
+  } catch (e) {
+    await postUndoTree("error");
+    throw e;
+  }
   if (!report.checkpointId) {
     console.log(APP_NAME + " undo: no checkpoint to restore.");
+    await postUndoTree("error");
     process.exit(1);
   }
   console.log(`${APP_NAME} undo → restored ${report.restored.length} file(s), removed ${report.deleted.length} created file(s):`);
@@ -3221,6 +3234,7 @@ if (args[0] === "undo") {
   for (const r of report.refused.slice(0, 100)) console.log(`  refused ${boundCliText(r.file, "file", "undo", CLI_PROSE_MAX)}: ${boundCliText(r.reason, "reason", "undo", CLI_PROSE_MAX)}`);
   if (report.refused.length > 100) console.log(`  (${report.refused.length - 100} more refused file(s) omitted in undo render: exceeds the 100-row cap)`);
   console.log(report.remaining ? `${report.remaining} older undo point(s) remain.` : "No older undo points remain.");
+  await postUndoTree("done");
   process.exit(0);
 }
 

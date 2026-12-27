@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
+import { earlyReturnWorkCommandName, frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
 
 describe("tuiTurnTreeEvent builder", () => {
   test("running/done/error share one node id under the session root", () => {
@@ -182,5 +182,34 @@ describe("tuiTurnTreeEvent builder", () => {
   test("fullscreen wires front-door work posting, pref path untouched", () => {
     const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
     expect(app).toContain("frontDoorWorkCommandName(input)");
+  });
+
+  // Loop 0346Z: early-return surfaces probed — only genuinely
+  // work-like forms post. /web <query> (network search) and
+  // /skills import <url> (network fetch + install on confirm) are
+  // work; bare /web (tab switch), /promptup (local instant draft
+  // transform), /skills list/show/new/paste/edit/remove/inject
+  // (UI forms / editor fill) stay unposted PROVISIONAL noise.
+  test("earlyReturnWorkCommandName: network-work forms only, UI forms never", () => {
+    expect(earlyReturnWorkCommandName("/web secret query")).toBe("web");
+    expect(earlyReturnWorkCommandName("/skills import https://example.com/s.md")).toBe("skills");
+    expect(earlyReturnWorkCommandName("/skills import https://example.com/s.md project")).toBe("skills");
+    for (const ui of ["/web", "/web   ", "/promptup", "/promptup improve this draft", "/skills", "/skills show x", "/skills new x", "/skills paste", "/skills edit x", "/skills remove x", "/skills some-skill", "/skills import", "/skills import https://x bogus-target", "/palette", "web query", "/", ""]) {
+      expect(earlyReturnWorkCommandName(ui)).toBeUndefined();
+    }
+  });
+
+  test("earlyReturnWorkCommandName: hostile input never throws or echoes args", () => {
+    expect(earlyReturnWorkCommandName("/web " + "x".repeat(100_000))).toBe("web");
+    expect(earlyReturnWorkCommandName("/" + "x".repeat(100_000))).toBeUndefined();
+    expect(earlyReturnWorkCommandName(null as never)).toBeUndefined();
+    expect(earlyReturnWorkCommandName(42 as never)).toBeUndefined();
+    expect(earlyReturnWorkCommandName("  /WEB query")).toBe("web");
+    expect(earlyReturnWorkCommandName("/web=tok query")).toBeUndefined();
+  });
+
+  test("fullscreen wires early-return work posting", () => {
+    const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
+    expect(app).toContain("earlyReturnWorkCommandName(input)");
   });
 });

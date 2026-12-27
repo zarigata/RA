@@ -45,7 +45,7 @@ import { ApprovalBroker, brokerFromConfig, parseApprovalKey, renderApprovalPromp
 import { gatePlan, makePlan, parsePlanSteps, renderPlan as planArtifactRender } from "../plan-mode.ts";
 import { setElicitationSurface } from "../mcp.ts";
 import { drainSteer, sendSteer } from "../steer.ts";
-import { frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
+import { earlyReturnWorkCommandName, frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
 
 const approvalRender = { renderApprovalPrompt: approvalPromptRender };
 const planRender = { renderPlan: planArtifactRender };
@@ -1239,7 +1239,17 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         return;
       }
       if (parts[0] === "import") {
-        if (parts[1] && (!parts[2] || parts[2] === "project" || parts[2] === "user")) void importSkill(parts[1], parts[2] === "project" ? "project" : "user");
+        if (parts[1] && (!parts[2] || parts[2] === "project" || parts[2] === "user")) {
+          // Board tree: network fetch + install is work (name only,
+          // URL never sent); other /skills forms stay unposted.
+          const workName = earlyReturnWorkCommandName(input);
+          const turnSeq = workName ? ++tuiTurnSeq : 0;
+          if (workName) emitTuiTurn("running", turnSeq, { commandKind: "slash", commandName: workName });
+          void importSkill(parts[1], parts[2] === "project" ? "project" : "user").then(
+            () => { if (workName) emitTuiTurn("done", turnSeq, { commandKind: "slash", commandName: workName }); },
+            () => { if (workName) emitTuiTurn("error", turnSeq, { commandKind: "slash", commandName: workName }); },
+          );
+        }
         else { push("activity", t("usage: /skills import <https-url> [project|user] — a preview asks first, nothing is added yet; i in /skills opens the link form")); scheduleRender(); }
         return;
       }
@@ -1274,7 +1284,19 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     if (input === "/exit" || input === "exit" || input === "/quit") { quit(); return; }
     if (input === "/palette") { openPalette(""); return; }
     if (input === "/files" || input === "/explorer") { openExplorer(); return; }
-    if (input.startsWith("/web ")) { openExplorer(); void runExplorerWebSearch(input.slice(5).trim()); return; }
+    if (input.startsWith("/web ")) {
+      openExplorer();
+      // Board tree: network search is work (name only, query never
+      // sent); bare /web tab switch below stays unposted.
+      const workName = earlyReturnWorkCommandName(input);
+      const turnSeq = workName ? ++tuiTurnSeq : 0;
+      if (workName) emitTuiTurn("running", turnSeq, { commandKind: "slash", commandName: workName });
+      void runExplorerWebSearch(input.slice(5).trim()).then(
+        () => { if (workName) emitTuiTurn("done", turnSeq, { commandKind: "slash", commandName: workName }); },
+        () => { if (workName) emitTuiTurn("error", turnSeq, { commandKind: "slash", commandName: workName }); },
+      );
+      return;
+    }
     if (input === "/web") { openExplorer(); switchExplorerTab("web"); return; }
     if (input === "/themes" || input === "/theme") { openPalette("theme:"); return; }
     if (input === "/lang" || input.startsWith("/lang ")) {

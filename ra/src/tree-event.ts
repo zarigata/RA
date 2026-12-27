@@ -206,3 +206,31 @@ export function frontDoorWorkCommandName(input: unknown): string | undefined {
   const name = input.slice(0, 64).trimStart().slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
   return FRONT_DOOR_WORK_COMMANDS.has(name) ? name : undefined;
 }
+
+/**
+ * Early-return work commands (loop 0346Z): the /skills, /promptup
+ * and /web surfaces return before the dispatch slash path, so they
+ * never posted. Only genuinely work-like forms post PROVISIONAL:
+ * /web <query> (network search, can hang/fail) and /skills import
+ * <url> [project|user] (network fetch + install on confirm).
+ * Bare /web (tab switch), /promptup (local instant draft
+ * transform), and /skills list/show/new/paste/edit/remove/inject
+ * (UI forms / editor fill) stay unposted — noise, same rule as
+ * instant UI/pref shortcuts. Name only, query/URL never returned;
+ * hostile input dropped, never thrown on; bounded head only.
+ * Terminal status is completion, not success PROVISIONAL: both
+ * surfaces report failure in-UI and resolve rather than throw.
+ */
+export function earlyReturnWorkCommandName(input: unknown): string | undefined {
+  if (typeof input !== "string") return undefined;
+  const parts = input.slice(0, 256).trimStart().slice(1).split(/\s+/).filter(Boolean);
+  const name = parts[0]?.toLowerCase() ?? "";
+  if (name === "web" && parts.length > 1) return "web";
+  if (
+    name === "skills" &&
+    parts[1]?.toLowerCase() === "import" &&
+    parts[2] &&
+    (!parts[3] || parts[3] === "project" || parts[3] === "user")
+  ) return "skills";
+  return undefined;
+}

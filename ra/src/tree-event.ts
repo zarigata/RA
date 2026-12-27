@@ -237,3 +237,41 @@ export function earlyReturnWorkCommandName(input: unknown): string | undefined {
   ) return "skills";
   return undefined;
 }
+
+/**
+ * P4.6 residual (loop 0446Z): one-shot CLI `ra run` node for the
+ * Board tree. Bench/legion/workflow/pilot/proof and both TUI paths
+ * post, but the headless run — the surface scripts and CI use —
+ * was invisible on the Board. Same privacy law as TUI turns: the
+ * task/prompt text NEVER rides (Board payload is broadcast); role/
+ * status/model/agent label only. Hostile inputs bounded to the
+ * daemon store's caps (id/parent/model 200, task 500); a junk
+ * runId falls back to a fixed id rather than echoing.
+ */
+export interface CliRunTreeEventInput {
+  runId?: string;
+  sessionId?: string;
+  model?: string;
+  agentRole?: string;
+  status: "running" | "done" | "error";
+}
+
+export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unknown> {
+  const cap = (v: unknown, max: number): string | undefined =>
+    typeof v === "string" && v.length > 0 ? v.slice(0, max) : undefined;
+  const runId = typeof input?.runId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.runId)
+    ? input.runId
+    : "run";
+  const sessionId = cap(input?.sessionId, 200);
+  const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
+  const agentRole = cap(input?.agentRole, 64);
+  return {
+    id: `cli-run-${runId}`.slice(0, 200),
+    ...(sessionId ? { sessionId, parentId: sessionId } : {}),
+    role: "cli",
+    task: (agentRole ? `CLI run · agent ${agentRole}` : "CLI run").slice(0, 500),
+    status,
+    kind: "llm",
+    ...(cap(input?.model, 200) ? { model: cap(input.model, 200) } : {}),
+  };
+}

@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { earlyReturnWorkCommandName, frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
+import { cliRunTreeEvent, earlyReturnWorkCommandName, frontDoorWorkCommandName, knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
 
 describe("tuiTurnTreeEvent builder", () => {
   test("running/done/error share one node id under the session root", () => {
@@ -223,5 +223,50 @@ describe("tuiTurnTreeEvent builder", () => {
     expect(app).toContain("void importSkill(parts[1]");
     expect(app).toContain("void importSkill(r.form.url, r.form.target, modal.back)");
     expect(app).not.toContain("pasteSkillInner");
+  });
+});
+
+describe("cliRunTreeEvent builder (loop 0446Z)", () => {
+  test("running/done/error share one node id, prompt never rides", () => {
+    const base = { runId: "run-abc_123", sessionId: "sess-1", model: "qwen4", agentRole: "planner" };
+    const run = cliRunTreeEvent({ ...base, status: "running" });
+    const done = cliRunTreeEvent({ ...base, status: "done" });
+    const err = cliRunTreeEvent({ ...base, status: "error" });
+    expect(run.id).toBe("cli-run-run-abc_123");
+    expect(done.id).toBe(run.id);
+    expect(err.id).toBe(run.id);
+    expect(run.parentId).toBe("sess-1");
+    expect(run.role).toBe("cli");
+    expect(run.kind).toBe("llm");
+    expect(run.model).toBe("qwen4");
+    expect(run.task).toContain("planner");
+    expect(JSON.stringify(run)).not.toContain("secret prompt");
+  });
+
+  test("hostile inputs bounded, junk runId never echoed", () => {
+    const ev = cliRunTreeEvent({
+      runId: "../../etc/passwd " + "x".repeat(10_000),
+      sessionId: "s".repeat(10_000),
+      model: "m".repeat(10_000),
+      agentRole: "r".repeat(10_000),
+      status: "bogus" as never,
+    });
+    expect(ev.id).toBe("cli-run-run");
+    expect((ev.parentId ?? "").length).toBeLessThanOrEqual(200);
+    expect((ev.model ?? "").length).toBeLessThanOrEqual(200);
+    expect(ev.task.length).toBeLessThanOrEqual(500);
+    expect(ev.status).toBe("running");
+    expect(JSON.stringify(ev)).not.toContain("etc/passwd");
+  });
+
+  test("bare run still postable; cli.ts wires running + awaited terminal (source pin)", () => {
+    const ev = cliRunTreeEvent({ status: "done" });
+    expect(ev.id).toBe("cli-run-run");
+    expect(ev.parentId).toBeUndefined();
+    expect(ev.model).toBeUndefined();
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('void postCliRunTree("running")');
+    expect(cli).toContain('await postCliRunTree(exit === 0 ? "done" : "error")');
+    expect(cli).toContain("cliRunTreePosted");
   });
 });

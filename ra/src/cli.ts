@@ -7,7 +7,7 @@ import { RA_VERSION } from "../../anubis/src/version.ts";
 import { EXIT, UsageError, classifyError, hintForError } from "./exit-codes.ts";
 import { forceNoColor, installNonTtyGuard, terminalWidth, wrapHelpText, formatTeamBoardCliList, formatTeamMailCliList, formatTrustedWorkspaceCliList, formatAuthProviderCliList, boundCliJoin, boundCliText, CLI_PROSE_MAX, formatBenchTaskCliList, formatBenchControlsCliList, formatBenchHarvestCli, formatBenchOwnworkPlanCli, formatBenchCoderPlanCli, formatBenchLivePlanCli, formatBenchSummaryCli, formatBenchTransitionsCli, formatPackListCli, formatPackInitCli, formatPackShowCli, formatPackValidateCli, formatPackProofInventoryCli, formatHooksListCli, formatHooksTestCli, formatSkillsListCli, formatSkillShowCli, formatSkillRemovePlanCli, formatSkillRemoveResultCli, formatSkillImportResultCli, formatSkillExportResultCli, formatSessionShowCli, formatSessionImportCli, formatMcpSkillsCliList, formatMcpSkillFilesCliList, formatMcpTaskTicketCli, formatMcpTaskTicketsCliList, formatHarnessResolveCli, formatHarnessArmProblemsCli, formatHarnessAblatePlanCli, formatHarnessDefaultsDiffCli, formatHarnessApplyProposalCli, formatLegionToolsCli, formatLegionRunResultsCli, formatWorkflowListCli, formatWorkflowValidateCli, formatWorkflowRunsCli, formatBenchCoderFirstCli, formatBenchRunCli, formatInitDoctorCli, formatVerifyLinesCli, formatHybridSkippedCli, formatManifestDryRunCli, formatProtocolPlanHeaderCli, formatProtocolRowsFileCli } from "./cli-output.ts";
 import { BRAND } from "./brand.ts";
-import { treeEventEmitter } from "./tree-event.ts";
+import { cliRunTreeEvent, postTreeEvent, treeEventEmitter } from "./tree-event.ts";
 import { probeLiveness } from "./liveness-probe.ts";
 import { readFileBounded, readTextFileBounded } from "./server/bounded-json.ts";
 import { readTextCappedStrict } from "./proc-output.ts";
@@ -3740,7 +3740,26 @@ if (args[0] === "run") {
   const { createRunEventSink, newRunId } = await import("./run-events.ts");
   const runId = newRunId();
   const sink = runNdjson ? createRunEventSink((line) => process.stdout.write(`${line}\n`)) : null;
-  const endRun = (exit: number, filesWritten: string[], error?: string) => {
+  // P4.6 (loop 0446Z): one-shot `ra run` posts running->done/error to
+  // the Board tree like the TUI turns (prompt text never sent).
+  // Terminal post is awaited (deadline-bounded poster) because every
+  // caller process.exit()s right after — void would race the exit.
+  let cliRunTreePosted = false;
+  const postCliRunTree = async (status: "running" | "done" | "error") => {
+    if (status !== "running") {
+      if (cliRunTreePosted) return;
+      cliRunTreePosted = true;
+    }
+    const port = Number(process.env.RA_DAEMON_PORT ?? 8080);
+    await postTreeEvent(port, cliRunTreeEvent({
+      runId, status,
+      ...(runModel ? { model: runModel } : {}),
+      ...(runAgent ? { agentRole: runAgent } : {}),
+      ...(runSession ? { sessionId: runSession.id } : {}),
+    }));
+  };
+  const endRun = async (exit: number, filesWritten: string[], error?: string) => {
+    await postCliRunTree(exit === 0 ? "done" : "error");
     if (!sink) return;
     const totals = sink.totals();
     sink.emit({
@@ -3807,6 +3826,7 @@ if (args[0] === "run") {
       process.stderr.write(`\r${APP_NAME} done in ${((Date.now() - runT0) / 1000).toFixed(1)}s\n`);
     }
   };
+  void postCliRunTree("running");
   try {
     const { runFullDevTask } = await import("../../anubis/src/runner.ts");
     const result = await runFullDevTask(runTask, {
@@ -3872,13 +3892,13 @@ if (args[0] === "run") {
       if (result.planStatus === "plan-only") {
         (runJson || runNdjson ? console.error : console.log)(planLines);
         if (runJson) console.log(JSON.stringify({ plan: result.plan, planStatus: result.planStatus }, null, 2));
-        endRun(0, result.filesWritten);
+        await endRun(0, result.filesWritten);
         process.exit(0);
       }
       if (result.planStatus === "rejected" || result.planStatus === "awaiting") {
         console.error(planLines);
         console.error(`${APP_NAME} run: ${boundCliText(result.planBlocked, "plan", "run", CLI_PROSE_MAX)}`);
-        endRun(EXIT.BUDGET, result.filesWritten, result.planBlocked);
+        await endRun(EXIT.BUDGET, result.filesWritten, result.planBlocked);
         process.exit(EXIT.BUDGET);
       }
     }
@@ -3889,15 +3909,15 @@ if (args[0] === "run") {
       if (!check.ok) {
         const detail = check.error ?? `output does not conform to --output-schema:\n${formatSchemaViolations(check.violations)}`;
         console.error(`${APP_NAME} run: ${boundCliText(detail, "detail", "run", CLI_PROSE_MAX)}\nNext: adjust the task to emit conforming JSON, or relax the schema.`);
-        endRun(EXIT.RUNTIME, result.filesWritten, detail.slice(0, 300));
+        await endRun(EXIT.RUNTIME, result.filesWritten, detail.slice(0, 300));
         process.exit(EXIT.RUNTIME);
       }
       if (!runNdjson) console.log(JSON.stringify(check.value, null, 2));
-      endRun(0, result.filesWritten);
+      await endRun(0, result.filesWritten);
       process.exit(0);
     }
     if (!result.summary) {
-      endRun(1, result.filesWritten, "run produced no summary");
+      await endRun(1, result.filesWritten, "run produced no summary");
       process.exit(1);
     }
     const { loadLastRun, saveLastRun, formatResultLine, formatLaneLine, formatIntentLine, formatPreferLine } = await import("../../anubis/src/last-run.ts");
@@ -3912,7 +3932,7 @@ if (args[0] === "run") {
         last = saveLastRun({ ...last, verification, ...(!verification.ok ? { status: "failed" as const, error: "Artifact verification failed" } : {}) });
       }
     }
-    if (runNdjson) endRun(exitCode, result.filesWritten, exitCode !== 0 ? "Artifact verification failed" : undefined);
+    if (runNdjson) await endRun(exitCode, result.filesWritten, exitCode !== 0 ? "Artifact verification failed" : undefined);
     else if (runJson) console.log(JSON.stringify(last, null, 2));
     else if (last) {
       console.log(formatResultLine(last));
@@ -3920,6 +3940,7 @@ if (args[0] === "run") {
       console.log(formatIntentLine(last));
       console.log(formatPreferLine(last));
     }
+    await postCliRunTree(exitCode === 0 ? "done" : "error");
     process.exit(exitCode);
   } catch (e) {
     stopSpinner();
@@ -3934,7 +3955,7 @@ if (args[0] === "run") {
     // when the loop's final error is downstream of it — name it and
     // exit 5 (denial), never bury it in a generic runtime failure.
     const denial = runBroker?.lastDenial;
-    endRun(denial ? EXIT.BUDGET : code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
+    await endRun(denial ? EXIT.BUDGET : code, failedFiles, String(e instanceof Error ? e.message : e).slice(0, 300));
     console.error(boundCliText(e instanceof Error ? e.message : e, "error", "run", CLI_PROSE_MAX));
     if (denial) {
       console.error(`${APP_NAME} run: approval denied — ${boundCliText(denial, "denial", "run", CLI_PROSE_MAX)}`);

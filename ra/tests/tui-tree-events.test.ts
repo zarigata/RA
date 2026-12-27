@@ -639,4 +639,30 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage errors stay unposted: posters created after the --cwd gate.
     expect(cli.indexOf("--cwd needs a directory")).toBeLessThan(cli.indexOf('cliTreePoster("bench-init"'));
   });
+
+  test("mcp-add/mcp-remove labels allowlisted, server name/url never rides (loop 1346Z)", () => {
+    const add = cliRunTreeEvent({ command: "mcp-add", runId: "mcp-add-abc", status: "running" });
+    expect(add.id).toBe("cli-mcp-add-mcp-add-abc");
+    expect(add.task).toBe("CLI mcp-add");
+    const rm = cliRunTreeEvent({ command: "mcp-remove", runId: "mcp-remove-abc", status: "error" });
+    expect(rm.id).toBe("cli-mcp-remove-mcp-remove-abc");
+    expect(rm.task).toBe("CLI mcp-remove");
+    const junk = cliRunTreeEvent({ command: "mcp-add secret-server https://secret.example", status: "error" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires mcp-add/mcp-remove posters, usage unposted, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("mcp-add"');
+    expect(cli).toContain('void postMcpAddTree("running");');
+    expect(cli).toContain('await postMcpAddTree("done");\n      process.exit(0);');
+    expect(cli).toContain('await postMcpAddTree("error");\n      process.exit(EXIT.USAGE);');
+    expect(cli).toContain('cliTreePoster("mcp-remove"');
+    expect(cli).toContain('void postMcpRemoveTree("running");');
+    expect(cli).toContain('await postMcpRemoveTree(ok ? "done" : "error");\n    process.exit(ok ? 0 : 1);');
+    // Usage errors stay unposted: add poster created after the
+    // exactly-one-of --command/--url gate.
+    expect(cli.indexOf("give exactly one of --command or --url")).toBeLessThan(cli.indexOf('cliTreePoster("mcp-add"'));
+  });
 });

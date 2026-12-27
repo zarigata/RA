@@ -264,7 +264,7 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
   const runId = typeof input?.runId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.runId)
     ? input.runId
     : "run";
-  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" ? input.command : "run";
+  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" || input?.command === "mcp-add" || input?.command === "mcp-remove" ? input.command : "run";
   const sessionId = cap(input?.sessionId, 200);
   const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
   const agentRole = cap(input?.agentRole, 64);
@@ -301,7 +301,11 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
  * list/show/validate/proof read-only unposted);
  * loop 1316Z adds `ra bench init` / `ra bench smoke` (legacy
  * benchmark scaffold + smoke-scenario one-shots, --cwd path
- * never sent, usage errors unposted).
+ * never sent, usage errors unposted);
+ * loop 1346Z adds `ra mcp add` / `ra mcp remove` (config-mutating
+ * one-shots, server name/command/url/args never sent, usage +
+ * config-load errors unposted, list/status/debug/skills/tasks/
+ * auth unposted PROVISIONAL).
  * Terminal post fires once
  * and is awaited by callers because every path process.exit()s right
  * after; the deadline-bounded poster keeps no-daemon silent. Task

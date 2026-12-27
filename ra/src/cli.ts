@@ -1798,21 +1798,34 @@ if (args[0] === "mcp") {
     const command = flagValue("--command");
     const url = flagValue("--url");
     if ((command && url) || (!command && !url)) { console.error(`ra mcp add: give exactly one of --command or --url. Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+    // P4.6 residual (loop 1346Z): mcp add mutates config — post
+    // running->done/error; name/command/url/args never sent,
+    // usage + config-load errors above stay unposted.
+    const postMcpAddTree = cliTreePoster("mcp-add", { runId: `mcp-add-${Date.now().toString(36)}` });
+    void postMcpAddTree("running");
     try {
       const entry = url
         ? { url }
         : { command: command!, args: flagValue("--args") ? flagValue("--args")!.split(",").map((a) => a.trim()).filter(Boolean) : [] };
       mcpCli.addMcpServer(name, entry);
       console.log(asJson ? JSON.stringify({ ok: true, action: "add", name }, null, 2) : `${APP_NAME} MCP server added: ${boundCliText(name, "server", "mcp")}\nNext: ra mcp status (probes it), then use MCP ${boundCliText(name, "server", "mcp")}.<tool> in a run.`);
+      await postMcpAddTree("done");
       process.exit(0);
     } catch (e) {
       console.error(boundCliText(e instanceof Error ? e.message : e, "error", "mcp add", CLI_PROSE_MAX));
+      await postMcpAddTree("error");
       process.exit(EXIT.USAGE);
     }
   }
   if (sub === "remove") {
+    // P4.6 residual (loop 1346Z): mcp remove mutates config —
+    // post running->done/error mirroring exit code; server name
+    // never sent, usage + config-load errors unposted.
+    const postMcpRemoveTree = cliTreePoster("mcp-remove", { runId: `mcp-remove-${Date.now().toString(36)}` });
+    void postMcpRemoveTree("running");
     const ok = mcpCli.removeMcpServer(name);
     console.log(asJson ? JSON.stringify({ ok, action: "remove", name }, null, 2) : ok ? `${APP_NAME} MCP server removed: ${boundCliText(name, "server", "mcp")}` : `ra mcp remove: server '${boundCliText(name, "server", "mcp")}' not found. Next: ra mcp list.`);
+    await postMcpRemoveTree(ok ? "done" : "error");
     process.exit(ok ? 0 : 1);
   }
   if (sub === "debug") {

@@ -780,4 +780,37 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // deltas stays unposted residual (read-only).
     expect(cli).not.toContain('cliTreePoster("harness-deltas"');
   });
+
+  test("mcp skills approve/revoke labels allowlisted, names/digest never ride (loop 1646Z)", () => {
+    for (const verb of ["mcp-skills-approve", "mcp-skills-revoke"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "error" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-server secret-skill`, status: "error" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires mcp skills posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["mcp-skills-approve", "mcp-skills-revoke"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      // Server/skill names never passed to the poster.
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: name`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: skillName`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+    }
+    expect(cli).toContain('if (postMcpSkillTree) void postMcpSkillTree("running");');
+    // Revoke no-pin = error terminal, exit code preserved.
+    expect(cli).toContain('if (postMcpSkillTree) await postMcpSkillTree(ok ? "done" : "error");\n        process.exit(ok ? 0 : 1);');
+    expect(cli).toContain('if (postMcpSkillTree) await postMcpSkillTree("done");\n        process.exit(0);');
+    expect(cli).toContain('if (postMcpSkillTree) await postMcpSkillTree("error");\n      process.exit(EXIT.RUNTIME);');
+    // Action validation precedes poster creation (usage unposted).
+    expect(cli.indexOf("ra mcp skills: usage:")).toBeLessThan(cli.indexOf('cliTreePoster("mcp-skills-approve"'));
+    // list/show/files + auth/tasks stay unposted residual.
+    expect(cli).not.toContain('cliTreePoster("mcp-skills-list"');
+    expect(cli).not.toContain('cliTreePoster("mcp-auth"');
+    expect(cli).not.toContain('cliTreePoster("mcp-tasks"');
+  });
 });

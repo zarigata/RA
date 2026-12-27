@@ -264,7 +264,7 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
   const runId = typeof input?.runId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(input.runId)
     ? input.runId
     : "run";
-  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" || input?.command === "mcp-add" || input?.command === "mcp-remove" || input?.command === "benchmark-run" || input?.command === "session-fork" || input?.command === "session-rewind" || input?.command === "session-redo" || input?.command === "session-import" || input?.command === "session-delete" || input?.command === "harness-apply-proposal" || input?.command === "harness-revert-proposal" || input?.command === "harness-gate" || input?.command === "harness-iterate" ? input.command : "run";
+  const command = input?.command === "again" || input?.command === "task" || input?.command === "demo" || input?.command === "moa" || input?.command === "swarm" || input?.command === "sandbox" || input?.command === "eval" || input?.command === "warm" || input?.command === "probe" || input?.command === "undo" || input?.command === "hybrid" || input?.command === "external" || input?.command === "skills-import" || input?.command === "update" || input?.command === "setup" || input?.command === "init" || input?.command === "hooks-test" || input?.command === "pack-init" || input?.command === "bench-init" || input?.command === "bench-smoke" || input?.command === "mcp-add" || input?.command === "mcp-remove" || input?.command === "benchmark-run" || input?.command === "session-fork" || input?.command === "session-rewind" || input?.command === "session-redo" || input?.command === "session-import" || input?.command === "session-delete" || input?.command === "harness-apply-proposal" || input?.command === "harness-revert-proposal" || input?.command === "harness-gate" || input?.command === "harness-iterate" || input?.command === "mcp-skills-approve" || input?.command === "mcp-skills-revoke" ? input.command : "run";
   const sessionId = cap(input?.sessionId, 200);
   const status = input?.status === "done" || input?.status === "error" ? input.status : "running";
   const agentRole = cap(input?.agentRole, 64);
@@ -325,7 +325,13 @@ export function cliRunTreeEvent(input: CliRunTreeEventInput): Record<string, unk
  * poster created after flag/profile validation, gate verdict
  * non-zero = error terminal PROVISIONAL mirroring exit code,
  * IterateError / throw = error terminal; deltas read-only
- * unposted residual).
+ * unposted residual);
+ * loop 1646Z adds `ra mcp skills approve|revoke` (approval-pin
+ * mutating one-shots, server/skill names + digest never sent,
+ * usage/unknown-server errors unposted — poster created after
+ * action validation, revoke no-pin = error terminal PROVISIONAL
+ * mirroring exit 1, throw = error terminal; list/show/files
+ * read-only unposted, auth/tasks residual).
  * Terminal post fires once
  * and is awaited by callers because every path process.exit()s right
  * after; the deadline-bounded poster keeps no-daemon silent. Task

@@ -1733,6 +1733,16 @@ if (args[0] === "mcp") {
       process.exit(EXIT.USAGE);
     }
     const ms = await import("./mcp-skills.ts");
+    // P4.6 residual (loop 1646Z): skills approve/revoke mutate the
+    // approval pin — post running->done/error; server/skill names
+    // + digest never sent, usage/unknown-server above unposted,
+    // list/show/files read-only unposted.
+    const postMcpSkillTree = action === "approve"
+      ? cliTreePoster("mcp-skills-approve", { runId: `mcp-skills-approve-${Date.now().toString(36)}` })
+      : action === "revoke"
+        ? cliTreePoster("mcp-skills-revoke", { runId: `mcp-skills-revoke-${Date.now().toString(36)}` })
+        : null;
+    if (postMcpSkillTree) void postMcpSkillTree("running");
     try {
       if (action === "list") {
         const list = await ms.listMcpSkills(name, entry);
@@ -1751,12 +1761,14 @@ if (args[0] === "mcp") {
         console.log(asJson ? JSON.stringify({ ok, action, server: name, skill: skillName }, null, 2)
           : ok ? `${APP_NAME} MCP skill approval revoked: ${name}/${skillName} (next load needs approval again).`
                : `ra mcp skills revoke: no approval pin for ${name}/${skillName}.`);
+        if (postMcpSkillTree) await postMcpSkillTree(ok ? "done" : "error");
         process.exit(ok ? 0 : 1);
       }
       if (action === "approve") {
         const skill = await ms.approveMcpSkill(name, entry, skillName!);
         console.log(asJson ? JSON.stringify({ ok: true, action, server: name, skill: skill.name, digest: skill.digest, bytes: skill.bytes }, null, 2)
           : `${APP_NAME} MCP skill approved: ${name}/${boundCliText(skill.name, "name", "mcp skills approve")} pinned at ${boundCliText(skill.digest, "digest", "mcp skills approve")} (${skill.bytes} bytes). Changed bytes will need re-approval.`);
+        if (postMcpSkillTree) await postMcpSkillTree("done");
         process.exit(0);
       }
       const load = await ms.loadMcpSkill(name, entry, skillName!);
@@ -1773,6 +1785,7 @@ if (args[0] === "mcp") {
       process.exit(1);
     } catch (e) {
       console.error(`ra mcp skills: ${boundCliText(e instanceof Error ? e.message : e, "error", "mcp skills", CLI_PROSE_MAX)}`);
+      if (postMcpSkillTree) await postMcpSkillTree("error");
       process.exit(EXIT.RUNTIME);
     }
   }

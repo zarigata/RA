@@ -1804,6 +1804,32 @@ if (args[0] === "mcp") {
     }
     const mt = await import("./mcp-tasks.ts");
     const fmtTicket = (t: import("./mcp-tasks.ts").McpTaskTicket) => formatMcpTaskTicketCli(name, t);
+    let opArgs: Record<string, unknown> = {};
+    if (action === "start") {
+      const rawArgs = flagValue("--args");
+      if (rawArgs !== undefined) {
+        try { opArgs = JSON.parse(rawArgs) as Record<string, unknown>; }
+        catch { console.error(`ra mcp tasks start: --args must be a JSON object, e.g. --args '{"width":800}'`); process.exit(EXIT.USAGE); }
+        if (!opArgs || typeof opArgs !== "object" || Array.isArray(opArgs)) {
+          console.error(`ra mcp tasks start: --args must be a JSON object, e.g. --args '{"width":800}'`);
+          process.exit(EXIT.USAGE);
+        }
+      }
+    }
+    // P4.6 residual (loop 1716Z): tasks start/cancel/collect/forget
+    // mutate server/local ticket state — post running->done/error;
+    // server/ticket/operation/label/args never sent, usage +
+    // unknown-server above unposted, status/list read-only unposted.
+    const postMcpTaskTree = action === "start"
+      ? cliTreePoster("mcp-tasks-start", { runId: `mcp-tasks-start-${Date.now().toString(36)}` })
+      : action === "cancel"
+        ? cliTreePoster("mcp-tasks-cancel", { runId: `mcp-tasks-cancel-${Date.now().toString(36)}` })
+        : action === "collect"
+          ? cliTreePoster("mcp-tasks-collect", { runId: `mcp-tasks-collect-${Date.now().toString(36)}` })
+          : action === "forget"
+            ? cliTreePoster("mcp-tasks-forget", { runId: `mcp-tasks-forget-${Date.now().toString(36)}` })
+            : null;
+    if (postMcpTaskTree) void postMcpTaskTree("running");
     try {
       if (action === "list") {
         const tickets = mt.listMcpTaskTickets(name, entry);
@@ -1816,22 +1842,14 @@ if (args[0] === "mcp") {
         console.log(asJson ? JSON.stringify({ ok, action, server: name, ticket: target }, null, 2)
           : ok ? `${APP_NAME} MCP task ticket forgotten: ${name}/${target} (server task untouched).`
                : `ra mcp tasks forget: unknown ticket '${target}' on ${name}.`);
+        if (postMcpTaskTree) await postMcpTaskTree(ok ? "done" : "error");
         process.exit(ok ? 0 : 1);
       }
       if (action === "start") {
-        let opArgs: Record<string, unknown> = {};
-        const rawArgs = flagValue("--args");
-        if (rawArgs !== undefined) {
-          try { opArgs = JSON.parse(rawArgs) as Record<string, unknown>; }
-          catch { console.error(`ra mcp tasks start: --args must be a JSON object, e.g. --args '{"width":800}'`); process.exit(EXIT.USAGE); }
-          if (!opArgs || typeof opArgs !== "object" || Array.isArray(opArgs)) {
-            console.error(`ra mcp tasks start: --args must be a JSON object, e.g. --args '{"width":800}'`);
-            process.exit(EXIT.USAGE);
-          }
-        }
         const ticket = await mt.startMcpTask(name, entry, target!, opArgs, label);
         console.log(asJson ? JSON.stringify({ ok: true, action, server: name, ticket }, null, 2)
           : `${APP_NAME} MCP task started: ${fmtTicket(ticket)}.\nNext: ra mcp tasks ${name} status ${ticket.name} (polls once, never blocks), then collect ${ticket.name}.`);
+        if (postMcpTaskTree) await postMcpTaskTree("done");
         process.exit(0);
       }
       if (action === "status" || action === "cancel") {
@@ -1840,19 +1858,23 @@ if (args[0] === "mcp") {
           : await mt.cancelMcpTask(name, entry, target!);
         console.log(asJson ? JSON.stringify({ ok: true, action, server: name, ticket }, null, 2)
           : `${APP_NAME} MCP task ${action === "status" ? "status" : "cancelled"}: ${fmtTicket(ticket)}${ticket.status === "completed" ? `\nNext: ra mcp tasks ${name} collect ${ticket.name}.` : ""}`);
+        if (postMcpTaskTree) await postMcpTaskTree("done");
         process.exit(0);
       }
       const collected = await mt.collectMcpTask(name, entry, target!);
       if (!collected.ready) {
         console.log(asJson ? JSON.stringify({ ready: false, server: name, ticket: collected.ticket }, null, 2)
           : `ra mcp tasks collect: ${fmtTicket(collected.ticket)} — not ready, result not fetched.\nNext: poll again later with ra mcp tasks ${name} status ${collected.ticket.name}.`);
+        if (postMcpTaskTree) await postMcpTaskTree("error");
         process.exit(1);
       }
       console.log(asJson ? JSON.stringify({ ready: true, server: name, ticket: collected.ticket, result: collected.result }, null, 2)
         : `${APP_NAME} MCP task collected: ${fmtTicket(collected.ticket)} (${collected.resultBytes} bytes)\n${JSON.stringify(collected.result, null, 2)}`);
+      if (postMcpTaskTree) await postMcpTaskTree("done");
       process.exit(0);
     } catch (e) {
       console.error(`ra mcp tasks: ${boundCliText(e instanceof Error ? e.message : e, "error", "mcp tasks", CLI_PROSE_MAX)}`);
+      if (postMcpTaskTree) await postMcpTaskTree("error");
       process.exit(EXIT.RUNTIME);
     }
   }
@@ -1902,6 +1924,12 @@ if (args[0] === "mcp") {
     if (!("url" in entry)) { console.log(`${APP_NAME} MCP auth: ${boundCliText(name, "server", "mcp")} is a stdio server — credentials ride its env block in ra.json (use {env:VAR} templates). No header auth applies.`); process.exit(0); }
     const envVar = flagValue("--env") ?? `${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_TOKEN`;
     if (!/^[A-Z][A-Z0-9_]*$/.test(envVar)) { console.error(`ra mcp auth: --env needs an env var name like MY_TOKEN (got '${boundCliText(envVar, "--env", "mcp")}'). Usage: ${MCP_USAGE}`); process.exit(EXIT.USAGE); }
+    // P4.6 residual (loop 1716Z): auth rewrites config headers —
+    // post running->done/error; server/env-var names never sent,
+    // unknown-server/stdio-noop/usage above unposted.
+    const postMcpAuthTree = cliTreePoster("mcp-auth", { runId: `mcp-auth-${Date.now().toString(36)}` });
+    void postMcpAuthTree("running");
+    try {
     const { resolveConfigPath } = await import("../../anubis/src/config.ts");
     const { writeFileSync, renameSync } = await import("node:fs");
     const path = resolveConfigPath(ANUBIS_HOME);
@@ -1912,7 +1940,12 @@ if (args[0] === "mcp") {
     writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf-8");
     renameSync(tmp, path);
     console.log(`${APP_NAME} MCP auth: ${boundCliText(name, "server", "mcp")} now sends Authorization from {env:${boundCliText(envVar, "env var", "mcp")}}.\nNext: export ${boundCliText(envVar, "env var", "mcp")}=<token> (or add it to anubis/.env), then ra mcp status. OAuth servers: ${APP_NAME}'s MCP client runs the OAuth 2.1 PKCE flow on first connect.`);
+    await postMcpAuthTree("done");
     process.exit(0);
+    } catch (e) {
+      await postMcpAuthTree("error");
+      throw e;
+    }
   }
 }
 

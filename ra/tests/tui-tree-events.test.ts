@@ -808,9 +808,45 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).toContain('if (postMcpSkillTree) await postMcpSkillTree("error");\n      process.exit(EXIT.RUNTIME);');
     // Action validation precedes poster creation (usage unposted).
     expect(cli.indexOf("ra mcp skills: usage:")).toBeLessThan(cli.indexOf('cliTreePoster("mcp-skills-approve"'));
-    // list/show/files + auth/tasks stay unposted residual.
+    // list/show/files stay unposted residual.
     expect(cli).not.toContain('cliTreePoster("mcp-skills-list"');
-    expect(cli).not.toContain('cliTreePoster("mcp-auth"');
-    expect(cli).not.toContain('cliTreePoster("mcp-tasks"');
+  });
+
+  test("mcp auth/tasks labels allowlisted, names/tickets/args never ride (loop 1716Z)", () => {
+    for (const verb of ["mcp-auth", "mcp-tasks-start", "mcp-tasks-cancel", "mcp-tasks-collect", "mcp-tasks-forget"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "error" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-server secret-ticket`, status: "error" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires mcp auth/tasks posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["mcp-auth", "mcp-tasks-start", "mcp-tasks-cancel", "mcp-tasks-collect", "mcp-tasks-forget"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      // Server/ticket/operation/env-var names never passed to poster.
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: name`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: target`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: envVar`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+    }
+    expect(cli).toContain('if (postMcpTaskTree) void postMcpTaskTree("running");');
+    expect(cli).toContain('void postMcpAuthTree("running");');
+    // Forget-unknown / collect-not-ready = error terminal, exit preserved.
+    expect(cli).toContain('if (postMcpTaskTree) await postMcpTaskTree(ok ? "done" : "error");\n        process.exit(ok ? 0 : 1);');
+    expect(cli).toContain('if (postMcpTaskTree) await postMcpTaskTree("error");\n        process.exit(1);');
+    expect(cli).toContain('if (postMcpTaskTree) await postMcpTaskTree("error");\n      process.exit(EXIT.RUNTIME);');
+    expect(cli).toContain('await postMcpAuthTree("done");\n    process.exit(0);');
+    expect(cli).toContain('await postMcpAuthTree("error");\n      throw e;');
+    // Usage validation precedes poster creation (usage unposted).
+    expect(cli.indexOf("ra mcp tasks: usage:")).toBeLessThan(cli.indexOf('cliTreePoster("mcp-tasks-start"'));
+    expect(cli.indexOf("--args must be a JSON object")).toBeLessThan(cli.indexOf('cliTreePoster("mcp-tasks-start"'));
+    expect(cli.indexOf("ra mcp auth: --env needs")).toBeLessThan(cli.indexOf('cliTreePoster("mcp-auth"'));
+    // status/list read-only stay unposted residual.
+    expect(cli).not.toContain('cliTreePoster("mcp-tasks-status"');
+    expect(cli).not.toContain('cliTreePoster("mcp-tasks-list"');
   });
 });

@@ -545,4 +545,29 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Check-only/usage stay unposted: poster created after --apply gate.
     expect(cli.indexOf('if (!args.includes("--apply")) process.exit')).toBeLessThan(cli.indexOf('cliTreePoster("update"'));
   });
+
+  test("setup/init command labels allowlisted, paths never ride (loop 1146Z)", () => {
+    for (const command of ["setup", "init"]) {
+      const ev = cliRunTreeEvent({ command, runId: `${command}-abc`, status: "running" });
+      expect(ev.id).toBe(`cli-${command}-${command}-abc`);
+      expect(ev.task).toBe(`CLI ${command}`);
+      expect(JSON.stringify(ev)).not.toContain("secret");
+      const junk = cliRunTreeEvent({ command: `${command} /secret/project --json`, status: "error" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires setup/init posters, --check/usage unposted, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('flags.check ? undefined : cliTreePoster("setup"');
+    expect(cli).toContain('await postSetupTree(code === 0 ? "done" : "error");\n    process.exit(code);');
+    expect(cli).toContain('cliTreePoster("init"');
+    expect(cli).toContain('void postInitTree("running");');
+    expect(cli).toContain('await postInitTree("done");\n    process.exit(0);');
+    expect(cli).toContain('await postInitTree("error");\n    throw e;');
+    // Usage errors stay unposted: posters created after validateFlags.
+    expect(cli.indexOf('usage: "ra setup')).toBeLessThan(cli.indexOf('cliTreePoster("setup"'));
+    expect(cli.indexOf('usage: "ra init')).toBeLessThan(cli.indexOf('cliTreePoster("init"'));
+  });
 });

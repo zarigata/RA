@@ -656,8 +656,19 @@ if (args[0] === "setup") {
     json: args.includes("--json"),
     check: args.includes("--check"),
   };
-  const { code } = await runSetup(flags);
-  process.exit(code);
+  // P4.6 (loop 1146Z): setup posts running->done/error; --check is a
+  // read-only probe and usage errors stay unposted PROVISIONAL;
+  // hosts/subnet/config path never sent, command name only.
+  const postSetupTree = flags.check ? undefined : cliTreePoster("setup", { runId: `setup-${Date.now().toString(36)}` });
+  if (postSetupTree) void postSetupTree("running");
+  try {
+    const { code } = await runSetup(flags);
+    if (postSetupTree) await postSetupTree(code === 0 ? "done" : "error");
+    process.exit(code);
+  } catch (e) {
+    if (postSetupTree) await postSetupTree("error");
+    throw e;
+  }
 }
 
 if (args[0] === "doctor") {
@@ -3617,31 +3628,41 @@ if (args[0] === "provider") {
 
 if (args[0] === "init") {
   validateFlags({ value: ["--project"], bool: ["--json", "--no-doctor"], maxPositional: 0, usage: "ra init [--project DIR] [--json] [--no-doctor]" });
-  const cwd = flagValue("--project") ?? process.cwd();
-  const { runInit, formatInitReport } = await import("./init.ts");
-  const { resolveConfigPath } = await import("../../anubis/src/config.ts");
-  const { scanLocalTargets } = await import("../../anubis/src/setup.ts");
-  let existingCfg: { model?: string; small_model?: string } = {};
-  try { existingCfg = loadRaConfig(ANUBIS_HOME); } catch { /* first run: no config yet */ }
-  const report = await runInit({
-    cwd,
-    configPath: resolveConfigPath(ANUBIS_HOME),
-    detectProviders: async () => (await scanLocalTargets(loadEnv(ANUBIS_HOME))).found.map((s) => `${s.name}@${s.host}:${s.port}`),
-    defaultModel: existingCfg.model,
-    defaultSmallModel: existingCfg.small_model,
-  });
-  if (args.includes("--json")) {
-    console.log(JSON.stringify(report, null, 2));
-  } else {
-    console.log(formatInitReport(report));
+  // P4.6 (loop 1146Z): init posts running->done/error; usage errors
+  // stay unposted, project/config paths never sent, name only.
+  const postInitTree = cliTreePoster("init", { runId: `init-${Date.now().toString(36)}` });
+  void postInitTree("running");
+  try {
+    const cwd = flagValue("--project") ?? process.cwd();
+    const { runInit, formatInitReport } = await import("./init.ts");
+    const { resolveConfigPath } = await import("../../anubis/src/config.ts");
+    const { scanLocalTargets } = await import("../../anubis/src/setup.ts");
+    let existingCfg: { model?: string; small_model?: string } = {};
+    try { existingCfg = loadRaConfig(ANUBIS_HOME); } catch { /* first run: no config yet */ }
+    const report = await runInit({
+      cwd,
+      configPath: resolveConfigPath(ANUBIS_HOME),
+      detectProviders: async () => (await scanLocalTargets(loadEnv(ANUBIS_HOME))).found.map((s) => `${s.name}@${s.host}:${s.port}`),
+      defaultModel: existingCfg.model,
+      defaultSmallModel: existingCfg.small_model,
+    });
+    if (args.includes("--json")) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatInitReport(report));
+    }
+    // Doctor pass closes the first run (skippable with --no-doctor).
+    if (!args.includes("--no-doctor")) {
+      const { doctorReport } = await import("./doctor.ts");
+      const doctor = await doctorReport();
+      console.log(formatInitDoctorCli(doctor.checks));
+    }
+    await postInitTree("done");
+    process.exit(0);
+  } catch (e) {
+    await postInitTree("error");
+    throw e;
   }
-  // Doctor pass closes the first run (skippable with --no-doctor).
-  if (!args.includes("--no-doctor")) {
-    const { doctorReport } = await import("./doctor.ts");
-    const doctor = await doctorReport();
-    console.log(formatInitDoctorCli(doctor.checks));
-  }
-  process.exit(0);
 }
 
 if (args[0] === "demo") {

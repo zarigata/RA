@@ -3526,19 +3526,28 @@ if (args[0] === "demo") {
   const { tmpdir } = await import("node:os");
   const cwd = mkdtempSync(join(tmpdir(), "ra-demo-"));
   console.log(`${APP_NAME} demo → ${boundCliText(cwd, "cwd", "demo", CLI_PROSE_MAX)}`);
-  const { runFullDevTask } = await import("../../anubis/src/runner.ts");
-  const result = await runFullDevTask("write a hello world function in one file", {
-    root: ANUBIS_HOME,
-    stages: ["thoth", "ptah"],
-    cwd,
-  });
-  if (!result.filesWritten.length) process.exit(1);
-  const { loadLastRun } = await import("../../anubis/src/last-run.ts");
-  const { verifyLastRun } = await import("../../anubis/src/verify.ts");
-  const { ok, lines } = await verifyLastRun(loadLastRun());
-  console.log(APP_NAME + " demo verify");
-  console.log(formatVerifyLinesCli(lines));
-  process.exit(ok ? 0 : 1);
+  // P4.6 (loop 0546Z): demo posts running->done/error, task never sent.
+  const postDemoTree = cliTreePoster("demo", { runId: `demo-${Date.now().toString(36)}` });
+  void postDemoTree("running");
+  try {
+    const { runFullDevTask } = await import("../../anubis/src/runner.ts");
+    const result = await runFullDevTask("write a hello world function in one file", {
+      root: ANUBIS_HOME,
+      stages: ["thoth", "ptah"],
+      cwd,
+    });
+    if (!result.filesWritten.length) { await postDemoTree("error"); process.exit(1); }
+    const { loadLastRun } = await import("../../anubis/src/last-run.ts");
+    const { verifyLastRun } = await import("../../anubis/src/verify.ts");
+    const { ok, lines } = await verifyLastRun(loadLastRun());
+    console.log(APP_NAME + " demo verify");
+    console.log(formatVerifyLinesCli(lines));
+    await postDemoTree(ok ? "done" : "error");
+    process.exit(ok ? 0 : 1);
+  } catch (e) {
+    await postDemoTree("error");
+    throw e;
+  }
 }
 
 if (args[0] === "again") {

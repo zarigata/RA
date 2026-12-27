@@ -307,4 +307,22 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).toContain('void postTaskTree("running")');
     expect(cli).toContain('await postTaskTree("done")');
   });
+
+  test("demo command label allowlisted, task text never rides (loop 0546Z)", () => {
+    const demo = cliRunTreeEvent({ command: "demo", runId: "demo-abc", status: "running" });
+    expect(demo.id).toBe("cli-demo-demo-abc");
+    expect(demo.task).toBe("CLI demo");
+    expect(JSON.stringify(demo)).not.toContain("hello world");
+    const junk = cliRunTreeEvent({ command: "demo; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires demo poster, awaited terminal on every exit (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("demo"');
+    expect(cli).toContain('void postDemoTree("running")');
+    expect(cli).toContain('await postDemoTree(ok ? "done" : "error")');
+    expect(cli).toContain('await postDemoTree("error"); process.exit(1)');
+  });
 });

@@ -1240,15 +1240,10 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
       }
       if (parts[0] === "import") {
         if (parts[1] && (!parts[2] || parts[2] === "project" || parts[2] === "user")) {
-          // Board tree: network fetch + install is work (name only,
-          // URL never sent); other /skills forms stay unposted.
-          const workName = earlyReturnWorkCommandName(input);
-          const turnSeq = workName ? ++tuiTurnSeq : 0;
-          if (workName) emitTuiTurn("running", turnSeq, { commandKind: "slash", commandName: workName });
-          void importSkill(parts[1], parts[2] === "project" ? "project" : "user").then(
-            () => { if (workName) emitTuiTurn("done", turnSeq, { commandKind: "slash", commandName: workName }); },
-            () => { if (workName) emitTuiTurn("error", turnSeq, { commandKind: "slash", commandName: workName }); },
-          );
+          // Board tree: importSkill posts running→done/error
+          // itself (name only, URL never sent), shared with the
+          // modal link form; other /skills forms stay unposted.
+          void importSkill(parts[1], parts[2] === "project" ? "project" : "user").catch(() => {});
         }
         else { push("activity", t("usage: /skills import <https-url> [project|user] — a preview asks first, nothing is added yet; i in /skills opens the link form")); scheduleRender(); }
         return;
@@ -1742,7 +1737,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     modal = { kind: "skillpaste", form: emptySkillPasteForm(target), back };
     scheduleRender();
   };
-  const importSkill = async (
+  const importSkillInner = async (
     url: string,
     target: "user" | "project",
     back?: SkillsBack,
@@ -1773,6 +1768,29 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
     }
     if (back) modal = { kind: "skills", ...back };
     scheduleRender();
+  };
+
+  /** Board-tree posting for skill import (loop 0416Z): slash
+   *  /skills import <url> and the modal link form are the same
+   *  network fetch + install work, so both post through this one
+   *  wrapper — name only, URL never sent. Terminal status is
+   *  completion, not success PROVISIONAL (failure is reported
+   *  in-UI and resolves). Paste import stays unposted: local
+   *  text, no network, same rule as the /skills paste UI form. */
+  const importSkill = async (
+    url: string,
+    target: "user" | "project",
+    back?: SkillsBack,
+  ): Promise<void> => {
+    const turnSeq = ++tuiTurnSeq;
+    emitTuiTurn("running", turnSeq, { commandKind: "slash", commandName: "skills" });
+    try {
+      await importSkillInner(url, target, back);
+      emitTuiTurn("done", turnSeq, { commandKind: "slash", commandName: "skills" });
+    } catch (e) {
+      emitTuiTurn("error", turnSeq, { commandKind: "slash", commandName: "skills" });
+      throw e;
+    }
   };
 
   /** Add a skill by pasting: paste capture (or /skills paste) →
@@ -1891,7 +1909,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
         scheduleRender();
         return;
       }
-      if (r.action === "done") { void importSkill(r.form.url, r.form.target, modal.back); return; }
+      if (r.action === "done") { void importSkill(r.form.url, r.form.target, modal.back).catch(() => {}); return; }
       modal.form = r.form;
       render();
       return;

@@ -212,4 +212,16 @@ describe("tuiTurnTreeEvent builder", () => {
     const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
     expect(app).toContain("earlyReturnWorkCommandName(input)");
   });
+
+  // Loop 0416Z: modal link-form import posts like slash import —
+  // one wrapper site (running/done/error, name only), both callers
+  // route through it, paste import stays unposted (local).
+  test("modal + slash skill import share one Board-tree posting site", () => {
+    const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
+    expect(app.split('commandName: "skills"').length - 1).toBe(3);
+    expect(app).toContain("await importSkillInner(url, target, back)");
+    expect(app).toContain("void importSkill(parts[1]");
+    expect(app).toContain("void importSkill(r.form.url, r.form.target, modal.back)");
+    expect(app).not.toContain("pasteSkillInner");
+  });
 });

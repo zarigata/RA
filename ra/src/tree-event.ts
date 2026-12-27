@@ -220,6 +220,9 @@ export function frontDoorWorkCommandName(input: unknown): string | undefined {
  * hostile input dropped, never thrown on; bounded head only.
  * Terminal status is completion, not success PROVISIONAL: both
  * surfaces report failure in-UI and resolve rather than throw.
+ * Loop 0416Z: the modal link form posts through the same
+ * importSkill wrapper as the slash form (one posting site, name
+ * "skills"); paste import stays unposted (local, no network).
  */
 export function earlyReturnWorkCommandName(input: unknown): string | undefined {
   if (typeof input !== "string") return undefined;

@@ -1258,9 +1258,13 @@ if (args[0] === "benchmark" || args[0] === "bench") {
       console.error("ra bench external: --budget needs a USD amount");
       process.exit(EXIT.USAGE);
     }
-    const { runExternalBench } = await import("./benchmark/external/run.ts");
+    // P4.6 (loop 1016Z): external bench posts running->done/error;
+    // usage errors stay unposted, model id/suite/paths never sent.
+    const postExternal = cliTreePoster("external", { runId: `external-${Date.now().toString(36)}` });
+    void postExternal("running");
     const benchCwd = flagValue("--cwd");
     try {
+      const { runExternalBench } = await import("./benchmark/external/run.ts");
       const report = await runExternalBench({
         suite,
         model,
@@ -1271,9 +1275,11 @@ if (args[0] === "benchmark" || args[0] === "bench") {
         keepScratch: args.includes("--keep-scratch"),
         budgetUsd: budget ? Number(budget) : undefined,
       });
+      await postExternal(report.passAt1 >= 0 ? "done" : "error");
       process.exit(report.passAt1 >= 0 ? 0 : 1);
     } catch (e) {
       console.error(`ra bench external: ${boundCliText(e instanceof Error ? e.message : e, "error", "bench external", CLI_PROSE_MAX)}`);
+      await postExternal("error");
       process.exit(classifyError(e));
     }
   }

@@ -485,4 +485,24 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli.indexOf("ra bench hybrid run --live: --local-model and --cloud-model are required")).toBeLessThan(cli.indexOf('cliTreePoster("hybrid"'));
     expect(cli.indexOf('if (hsub === "plan")')).toBeLessThan(cli.indexOf('cliTreePoster("hybrid"'));
   });
+
+  test("external command label allowlisted, model id never rides (loop 1016Z)", () => {
+    const external = cliRunTreeEvent({ command: "external", runId: "external-abc", status: "running" });
+    expect(external.id).toBe("cli-external-external-abc");
+    expect(external.task).toBe("CLI external");
+    expect(JSON.stringify(external)).not.toContain("secret-model");
+    const junk = cliRunTreeEvent({ command: "external; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires external poster after validation, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("external"');
+    expect(cli).toContain('void postExternal("running")');
+    expect(cli).toContain('await postExternal(report.passAt1 >= 0 ? "done" : "error");');
+    expect(cli).toContain('await postExternal("error");\n      process.exit(classifyError(e));');
+    // Usage errors stay unposted: poster created after --model/--budget validation.
+    expect(cli.indexOf("ra bench external: --budget needs a USD amount")).toBeLessThan(cli.indexOf('cliTreePoster("external"'));
+  });
 });

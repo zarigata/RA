@@ -2831,6 +2831,10 @@ if (args[0] === "skills") {
       process.exit(EXIT.USAGE);
     }
     const { importSkill, importSkillFromUrl, isSkillImportUrl, SkillImportError } = await import("./skills-import.ts");
+    // P4.6 (loop 1046Z): skills import posts running->done/error;
+    // usage errors stay unposted, source path/URL/name never sent.
+    const postSkillsImport = cliTreePoster("skills-import", { runId: `skills-import-${Date.now().toString(36)}` });
+    void postSkillsImport("running");
     try {
       const importOpts = {
         cwd: skillCwd,
@@ -2864,9 +2868,11 @@ if (args[0] === "skills") {
           })
         : importSkill(source, importOpts);
       console.log(asJson ? JSON.stringify(result, null, 2) : formatSkillImportResultCli(result));
+      await postSkillsImport("done");
       process.exit(EXIT.OK);
     } catch (e) {
       console.error(boundCliText(e instanceof Error ? e.message : e, "error", "skills", CLI_PROSE_MAX));
+      await postSkillsImport("error");
       process.exit(e instanceof SkillImportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);
     }
   }

@@ -505,4 +505,24 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // Usage errors stay unposted: poster created after --model/--budget validation.
     expect(cli.indexOf("ra bench external: --budget needs a USD amount")).toBeLessThan(cli.indexOf('cliTreePoster("external"'));
   });
+
+  test("skills-import command label allowlisted, source never rides (loop 1046Z)", () => {
+    const ev = cliRunTreeEvent({ command: "skills-import", runId: "skills-import-abc", status: "running" });
+    expect(ev.id).toBe("cli-skills-import-skills-import-abc");
+    expect(ev.task).toBe("CLI skills-import");
+    expect(JSON.stringify(ev)).not.toContain("secret");
+    const junk = cliRunTreeEvent({ command: "skills-import https://secret.example/SKILL.md", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires skills-import poster after usage check, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("skills-import"');
+    expect(cli).toContain('void postSkillsImport("running")');
+    expect(cli).toContain('await postSkillsImport("done");\n      process.exit(EXIT.OK);');
+    expect(cli).toContain('await postSkillsImport("error");\n      process.exit(e instanceof SkillImportError && e.kind === "invalid" ? EXIT.CONFIG : EXIT.USAGE);');
+    // Usage errors stay unposted: poster created after source validation.
+    expect(cli.indexOf("Usage: ra skills import <path|https-url>")).toBeLessThan(cli.indexOf('cliTreePoster("skills-import"'));
+  });
 });

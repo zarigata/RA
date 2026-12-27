@@ -665,4 +665,25 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     // exactly-one-of --command/--url gate.
     expect(cli.indexOf("give exactly one of --command or --url")).toBeLessThan(cli.indexOf('cliTreePoster("mcp-add"'));
   });
+
+  test("benchmark-run label allowlisted, scenario name/cwd never rides (loop 1446Z)", () => {
+    const run = cliRunTreeEvent({ command: "benchmark-run", runId: "benchmark-run-abc", status: "error" });
+    expect(run.id).toBe("cli-benchmark-run-benchmark-run-abc");
+    expect(run.task).toBe("CLI benchmark-run");
+    const junk = cliRunTreeEvent({ command: "benchmark-run secret-scenario /secret/cwd", status: "error" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires benchmark-run poster, bench usage unposted, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("benchmark-run"');
+    expect(cli).toContain('void postBenchmarkRunTree("running");');
+    expect(cli).toContain('await postBenchmarkRunTree(benchmarkCode === 0 ? "done" : "error");\n    process.exit(benchmarkCode);');
+    expect(cli).toContain('await postBenchmarkRunTree("error");\n      throw e;');
+    // Scenario name is passed to the runner only, never to the poster.
+    expect(cli).not.toContain('cliTreePoster("benchmark-run", { runId: args');
+    // Usage failure stays unposted: poster created after the bench gate.
+    expect(cli.indexOf("--suite is required")).toBeLessThan(cli.indexOf('cliTreePoster("benchmark-run"'));
+  });
 });

@@ -1271,7 +1271,22 @@ if (args[0] === "benchmark" || args[0] === "bench") {
     // `ra bench run` without --suite/--coder-first used to fall into
     // the legacy smoke benchmark silently (W2 sweep): name the fix.
     if (args[0] === "bench") usageFail("ra bench run: --suite is required (fix: ra bench run --suite tb|pro|ownwork --model <id>; legacy scenarios: ra benchmark run <name|all>)");
-    const { benchmarkRun } = await import("./benchmark/runner.ts"); process.exit(await benchmarkRun(args[2] ?? "smoke"));
+    // P4.6 residual (loop 1446Z): legacy benchmark run posts
+    // running->done/error mirroring its exit code (non-zero =
+    // error PROVISIONAL); scenario name + --cwd path never sent,
+    // the `ra bench run` usage failure above stays unposted.
+    const postBenchmarkRunTree = cliTreePoster("benchmark-run", { runId: `benchmark-run-${Date.now().toString(36)}` });
+    void postBenchmarkRunTree("running");
+    let benchmarkCode: number;
+    try {
+      const { benchmarkRun } = await import("./benchmark/runner.ts");
+      benchmarkCode = await benchmarkRun(args[2] ?? "smoke");
+    } catch (e) {
+      await postBenchmarkRunTree("error");
+      throw e;
+    }
+    await postBenchmarkRunTree(benchmarkCode === 0 ? "done" : "error");
+    process.exit(benchmarkCode);
   }
   if (sub === "external") {
     // ra bench external <suite> --model <m> [--limit N] [--cwd DIR] [--budget USD]

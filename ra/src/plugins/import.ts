@@ -177,7 +177,18 @@ export function claudeSettingsToImport(data: Record<string, unknown>): {
         // Namespaced key: bare verbs collapse onto claude:<verb>; specifier
         // rules keep their full text so two Bash rules never collide.
         const key = hasSpec ? `claude:${verb}:${raw}` : `claude:${verb}`;
-        permissionRules[key] = level;
+        // Import-safety (2026-12-27): same key at several levels
+        // (deny Read + allow Read) — most restrictive wins, never
+        // last-write. Processing order deny→ask→allow previously let
+        // an allow silently overwrite a deny for the same key.
+        const prev = permissionRules[key];
+        const rank = (l: string) => l === "deny" ? 2 : l === "ask" ? 1 : 0;
+        if (prev === undefined || rank(level) > rank(prev)) {
+          if (prev !== undefined) notes.push(`rule conflict on ${key}: ${prev} vs ${level} — kept ${level} (most restrictive)`);
+          permissionRules[key] = level;
+        } else if (prev !== level) {
+          notes.push(`rule conflict on ${key}: ${prev} vs ${level} — kept ${prev} (most restrictive)`);
+        }
         (settings.permissionRules ??= {})[level] ??= [];
         settings.permissionRules[level]!.push(raw);
       }

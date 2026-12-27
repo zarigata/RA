@@ -217,7 +217,36 @@ export function toolPermission(config: RaConfig, tool: string): Permission {
     const v = safeGet(rawRules, key);
     return v === undefined ? undefined : asPermission(v) ?? "ask" as Permission;
   };
-  return pick(tool) ?? (tool === "write" ? pick("edit") : tool === "code" ? pick("bash") : undefined) ?? pick("*") ?? "allow";
+  const own = pick(tool) ?? (tool === "write" ? pick("edit") : tool === "code" ? pick("bash") : undefined) ?? pick("*") ?? "allow";
+  // Import-safety (2026-12-27): Claude settings import stores rules
+  // namespaced (`claude:<verb>`, `claude:<verb>:Read(./.env)`) so an
+  // import can never overwrite the user's own keys — but enforcement
+  // never read them, so an imported deny (incl. secret-path rules)
+  // was recorded, reported, and silently inert: the exact drop the
+  // Codex/OpenCode migration audit flagged. Imported rules now
+  // NARROW only, never widen (same posture as env recorded-not-
+  // applied): bare deny → deny, bare ask → ask floor; a specifier
+  // deny/ask cannot be evaluated at verb level, so it floors at ask
+  // (broker decides, headless denies by name) instead of vanishing;
+  // imported allow grants nothing. Most restrictive wins over the
+  // user's own rule — deleting the claude: key lifts it. Unreadable
+  // imported values floor at ask, never allow.
+  const rank = (p: Permission) => p === "deny" ? 2 : p === "ask" ? 1 : 0;
+  let floor: Permission = "allow";
+  const verbs = tool === "write" ? [tool, "edit"] : tool === "code" ? [tool, "bash"] : [tool];
+  for (const verb of verbs) {
+    const bare = pick(`claude:${verb}`);
+    if (bare !== undefined && rank(bare) > rank(floor)) floor = bare;
+  }
+  let keys: string[] = [];
+  try { keys = Object.keys(rawRules).slice(0, MAX_SCAN); } catch { floor = rank(floor) < 1 ? "ask" : floor; }
+  for (const key of keys) {
+    if (floor === "deny") break;
+    if (!verbs.some((verb) => key.startsWith(`claude:${verb}:`))) continue;
+    const v = pick(key);
+    if (v !== undefined && v !== "allow" && floor === "allow") floor = "ask";
+  }
+  return rank(floor) > rank(own) ? floor : own;
 }
 
 /**

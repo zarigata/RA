@@ -646,3 +646,4 @@ ra/tests/append-store-compaction.test.ts
 ra/tests/swarm-manifest-save-cap.test.ts
 ra/tests/imports-manifest-save-cap.test.ts
 ra/tests/eval-status-save-cap.test.ts
+ra/tests/import-deny-survival.test.ts

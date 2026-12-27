@@ -45,7 +45,7 @@ import { ApprovalBroker, brokerFromConfig, parseApprovalKey, renderApprovalPromp
 import { gatePlan, makePlan, parsePlanSteps, renderPlan as planArtifactRender } from "../plan-mode.ts";
 import { setElicitationSurface } from "../mcp.ts";
 import { drainSteer, sendSteer } from "../steer.ts";
-import { postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
+import { knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
 
 const approvalRender = { renderApprovalPrompt: approvalPromptRender };
 const planRender = { renderPlan: planArtifactRender };
@@ -462,10 +462,7 @@ async function startFullscreen(opts: TuiOptions): Promise<void> {
   // Slash name for the tree label: known-palette names only
   // (PROVISIONAL privacy — unknown/custom command names and all
   // arguments stay off the Board; builder re-validates the shape).
-  const knownSlashName = (input: string): string | undefined => {
-    const name = input.slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
-    return PALETTE_COMMANDS.some((c) => c.slice(1).split(/\s+/)[0] === name) ? name : undefined;
-  };
+  const knownSlashName = (input: string): string | undefined => knownSlashCommandName(input, PALETTE_COMMANDS);
   /** OSC 9 + BEL desktop notification (iTerm2/WezTerm/kitty), pref-gated. */
   const notify = (title: string) => {
     if (!display.notify || process.env.RA_NO_NOTIFY) return;

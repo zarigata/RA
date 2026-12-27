@@ -14,6 +14,7 @@ import { runOrchestratorTurn, onGlobalHook, setActiveSubagentTracker, getActiveS
 import { expandMentionsWithImages } from "../tools/index.ts";
 import { loadUsage, buildReport, formatReport, formatCost } from "../../../anubis/src/cost.ts";
 import { readEditorTempFile } from "./read-bounds.ts";
+import { knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent } from "../tree-event.ts";
 
 export interface TuiOptions {
   cwd: string;
@@ -525,6 +526,22 @@ interface FrontDoor {
   state: () => { permissionMode: string; effort: string; editReview: string; model: string };
 }
 
+// P4.6 parity (loop 0246Z): legacy readline turns post to the Board
+// tree like fullscreen — running then done/error, prompt/args never
+// sent, slash name known-palette only. Instant front-door shortcuts
+// (/mode, /effort…) stay unposted PROVISIONAL, same as fullscreen.
+let legacyTurnSeq = 0;
+function emitLegacyTurn(
+  session: ReturnType<typeof loadSession>,
+  config: ReturnType<typeof loadRaConfig>,
+  status: "running" | "done" | "error",
+  seq: number,
+  opts?: { commandKind?: "slash"; commandName?: string },
+): void {
+  const port = Number(process.env.RA_DAEMON_PORT ?? 8080);
+  void postTreeEvent(port, tuiTurnTreeEvent({ sessionId: session.id, model: config.model, seq, status, ...opts }));
+}
+
 async function handleInput(
   input: string,
   config: ReturnType<typeof loadRaConfig>,
@@ -615,7 +632,19 @@ async function handleInput(
   }
 
   if (input.trim().startsWith("/")) {
-    const handled = await dispatchCommand(input.trim(), { config, session, plugins, ctx, reply, runOpts: frontDoor?.runOpts(), planSurface: frontDoor?.planSurface });
+    const turnSeq = ++legacyTurnSeq;
+    const commandName = knownSlashCommandName(input.trim(), PALETTE_COMMANDS);
+    emitLegacyTurn(session, config, "running", turnSeq, { commandKind: "slash", commandName });
+    let handled: boolean;
+    try {
+      handled = await dispatchCommand(input.trim(), { config, session, plugins, ctx, reply, runOpts: frontDoor?.runOpts(), planSurface: frontDoor?.planSurface });
+    } catch (e) {
+      emitLegacyTurn(session, config, "error", turnSeq, { commandKind: "slash", commandName });
+      throw e;
+    }
+    // Unhandled slash falls through to an orchestrator turn below;
+    // its node posts separately, this one honestly reads error.
+    emitLegacyTurn(session, config, handled ? "done" : "error", turnSeq, { commandKind: "slash", commandName });
     if (handled) {
       saveSession(session);
       return;
@@ -646,11 +675,20 @@ async function handleInput(
       saveSession(session);
     }
     const turnToolCalls: CollectedToolCall[] = [];
-    const out = await runOrchestratorTurn(withFiles, config, ctx, {
+    const turnSeq = ++legacyTurnSeq;
+    emitLegacyTurn(session, config, "running", turnSeq);
+    let out: string;
+    try {
+      out = await runOrchestratorTurn(withFiles, config, ctx, {
       ...frontDoor?.runOpts(),
       ...(expanded.images.length ? { images: expanded.images } : {}),
-      onEvent: (e) => collectToolCallEvent(turnToolCalls, e),
-    });
+        onEvent: (e) => collectToolCallEvent(turnToolCalls, e),
+      });
+    } catch (e) {
+      emitLegacyTurn(session, config, "error", turnSeq);
+      throw e;
+    }
+    emitLegacyTurn(session, config, "done", turnSeq);
     session.inProgress = undefined;
     reply(out, turnToolCalls);
   } catch (e) {

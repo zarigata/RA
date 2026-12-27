@@ -173,3 +173,20 @@ export function tuiTurnTreeEvent(input: TuiTurnTreeEventInput): Record<string, u
     ...(commandKind !== "shell" && cap(input?.model, 200) ? { model: cap(input.model, 200) } : {}),
   };
 }
+
+/**
+ * Slash name for a tree label (loop 0246Z, shared by fullscreen +
+ * legacy TUI): known-palette names only, strict shape, arguments
+ * never returned. Hostile input/palette entries are dropped, never
+ * thrown on or echoed; only a bounded head of the input is read.
+ */
+export function knownSlashCommandName(input: unknown, palette: unknown): string | undefined {
+  if (typeof input !== "string" || !Array.isArray(palette)) return undefined;
+  const name = input.slice(0, 64).trimStart().slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) return undefined;
+  for (const entry of palette.slice(0, 512)) {
+    if (typeof entry !== "string") continue;
+    if (entry.slice(0, 64).slice(1).split(/\s+/)[0]?.toLowerCase() === name) return name;
+  }
+  return undefined;
+}

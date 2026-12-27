@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
+import { knownSlashCommandName, postTreeEvent, tuiTurnTreeEvent, type TreeEventFetch } from "../src/tree-event.ts";
 
 describe("tuiTurnTreeEvent builder", () => {
   test("running/done/error share one node id under the session root", () => {
@@ -124,8 +124,39 @@ describe("tuiTurnTreeEvent builder", () => {
     expect(app).toContain('commandKind: "shell"');
     expect(app).toContain('commandKind: "slash"');
     expect(app).toContain("knownSlashName");
-    expect(app).toContain("PALETTE_COMMANDS.some");
+    expect(app).toContain("knownSlashCommandName(input, PALETTE_COMMANDS)"); // shared allowlist, loop 0246Z
     // shell exit status drives done vs error, not mere return
     expect(app).toContain("shellOk");
+  });
+
+  // Loop 0246Z residual: legacy TUI posts like fullscreen; the
+  // known-name allowlist is one shared hostile-safe helper.
+  test("knownSlashCommandName: known palette name only, args never", () => {
+    const palette = ["/doctor", "/mode ask|auto", "/plan <task>"];
+    expect(knownSlashCommandName("/doctor secret-arg", palette)).toBe("doctor");
+    expect(knownSlashCommandName("/MODE auto", palette)).toBe("mode");
+    expect(knownSlashCommandName("/custom-thing x", palette)).toBeUndefined();
+    expect(knownSlashCommandName("doctor", palette)).toBeUndefined();
+    expect(knownSlashCommandName("/", palette)).toBeUndefined();
+    expect(knownSlashCommandName("", palette)).toBeUndefined();
+  });
+
+  test("knownSlashCommandName: hostile input/palette never throws or echoes", () => {
+    expect(knownSlashCommandName("/" + "x".repeat(100_000), ["/doctor"])).toBeUndefined();
+    expect(knownSlashCommandName(null as never, ["/doctor"])).toBeUndefined();
+    expect(knownSlashCommandName("/doctor", null as never)).toBeUndefined();
+    expect(knownSlashCommandName("/doctor", [42, null, {}, "/doctor"] as never)).toBe("doctor");
+    expect(knownSlashCommandName("/tok=abc", ["/tok=abc"])).toBeUndefined();
+  });
+
+  test("legacy TUI wires orchestrator + slash paths, fullscreen shares helper", () => {
+    const legacy = readFileSync(join(import.meta.dir, "../src/tui/legacy.ts"), "utf8");
+    expect(legacy).toContain("tuiTurnTreeEvent");
+    expect(legacy).toContain("postTreeEvent");
+    expect(legacy).toContain("knownSlashCommandName");
+    expect(legacy).toContain('commandKind: "slash"');
+    expect(legacy.match(/emitLegacyTurn\(/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+    const app = readFileSync(join(import.meta.dir, "../src/tui/app.ts"), "utf8");
+    expect(app).toContain("knownSlashCommandName(input, PALETTE_COMMANDS)");
   });
 });

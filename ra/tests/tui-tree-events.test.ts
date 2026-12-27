@@ -956,4 +956,38 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).not.toContain('cliTreePoster("config-show"');
     expect(cli).not.toContain('cliTreePoster("config-validate"');
   });
+
+  test("doctor-fix/security-scan-history labels allowlisted, category/cwd never ride (loop 1916Z)", () => {
+    for (const verb of ["doctor-fix", "security-scan-history"]) {
+      const run = cliRunTreeEvent({ command: verb, runId: `${verb}-abc`, status: "done" });
+      expect(run.id).toBe(`cli-${verb}-${verb}-abc`);
+      expect(run.task).toBe(`CLI ${verb}`);
+      const junk = cliRunTreeEvent({ command: `${verb} secret-category /secret/cwd`, status: "done" });
+      expect(junk.id).toBe("cli-run-run");
+      expect(JSON.stringify(junk)).not.toContain("secret");
+    }
+  });
+
+  test("cli.ts wires doctor-fix/security-scan-history posters, validation unposted, awaited terminals (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    for (const verb of ["doctor-fix", "security-scan-history"]) {
+      expect(cli).toContain(`cliTreePoster("${verb}"`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: category`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: args`);
+      expect(cli).not.toContain(`cliTreePoster("${verb}", { runId: flagValue`);
+    }
+    // Doctor poster gated on --fix; plain doctor read-only unposted.
+    expect(cli).toContain('args.includes("--fix") ? cliTreePoster("doctor-fix"');
+    expect(cli).toContain('await postDoctorFix(doctorCode === EXIT.OK ? "done" : "error");');
+    expect(cli).toContain('await postDoctorFix("error");\n    throw e;');
+    // Usage validation precedes poster creation (usage unposted).
+    expect(cli.indexOf("unknown --category")).toBeLessThan(cli.indexOf('cliTreePoster("doctor-fix"'));
+    expect(cli.indexOf("unknown subcommand")).toBeLessThan(cli.indexOf('cliTreePoster("security-scan-history"'));
+    // Scan terminal mirrors suspected>0 exit contract.
+    expect(cli).toContain('await postSecurityScan(report.suspected > 0 ? "error" : "done");');
+    // Read-only paths stay unposted residual.
+    expect(cli).not.toContain('cliTreePoster("doctor"');
+    expect(cli).not.toContain('cliTreePoster("completions"');
+    expect(cli).not.toContain('cliTreePoster("selfcheck"');
+  });
 });

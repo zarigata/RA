@@ -705,10 +705,19 @@ if (args[0] === "doctor") {
     console.error(`ra doctor: unknown --category '${boundCliText(category, "--category", "doctor")}'. Usage: --category ${DOCTOR_CATEGORIES.join("|")}`);
     process.exit(EXIT.USAGE);
   }
-  process.exit(await runDoctor(args.includes("--fix"), args.includes("--json"), {
-    summary: args.includes("--summary"),
-    ...(category ? { category: category as (typeof DOCTOR_CATEGORIES)[number] } : {}),
-  }));
+  const postDoctorFix = args.includes("--fix") ? cliTreePoster("doctor-fix", { runId: `doctor-fix-${Date.now().toString(36)}` }) : undefined;
+  if (postDoctorFix) void postDoctorFix("running");
+  try {
+    const doctorCode = await runDoctor(args.includes("--fix"), args.includes("--json"), {
+      summary: args.includes("--summary"),
+      ...(category ? { category: category as (typeof DOCTOR_CATEGORIES)[number] } : {}),
+    });
+    if (postDoctorFix) await postDoctorFix(doctorCode === EXIT.OK ? "done" : "error");
+    process.exit(doctorCode);
+  } catch (e) {
+    if (postDoctorFix) await postDoctorFix("error");
+    throw e;
+  }
 }
 
 if (args[0] === "completions") {
@@ -745,13 +754,17 @@ if (args[0] === "security") {
     process.exit(EXIT.USAGE);
   }
   const { scanHistory, formatScanReport, SecretScanError } = await import("./security/secret-scan.ts");
+  const postSecurityScan = cliTreePoster("security-scan-history", { runId: `security-scan-history-${Date.now().toString(36)}` });
+  void postSecurityScan("running");
   try {
     const report = scanHistory(flagValue("--cwd") ? resolve(flagValue("--cwd")!) : process.cwd(), {
       ...(maxBlobFlag !== undefined ? { maxBlobBytes: Number(maxBlobFlag) } : {}),
     });
     console.log(args.includes("--json") ? JSON.stringify(report, null, 2) : formatScanReport(report));
+    await postSecurityScan(report.suspected > 0 ? "error" : "done");
     process.exit(report.suspected > 0 ? EXIT.RUNTIME : EXIT.OK);
   } catch (e) {
+    await postSecurityScan("error");
     if (e instanceof SecretScanError) { console.error(`ra security scan-history: ${boundCliText(e.message, "error", "security scan-history", CLI_PROSE_MAX)}`); process.exit(EXIT.RUNTIME); }
     throw e;
   }

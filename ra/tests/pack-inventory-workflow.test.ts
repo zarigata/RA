@@ -4,7 +4,7 @@
 // P4.7 pack proof (85 suites / 7,776 check() sites / 478 gd files).
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineWorkflow, expandPackInventory, runWorkflow, validateWorkflow, listWorkflowRuns, type WorkflowDef } from "../src/workflows/index.ts";
@@ -75,8 +75,41 @@ describe("pack-inventory expansion", () => {
   });
 });
 
+// The recorded runs below inventory the LIVE fleet trees: pack roots are
+// "~/workspace/projects/<game>", expanded against the real home. Under a
+// temp HOME (settled offline verification) or on a machine without the
+// sibling trees, that root does not exist and the workflow correctly
+// reports "failed" — which used to surface as 2 permanent known-fails in
+// every temp-HOME full run, masking real regressions. Gate honestly:
+// skip (reported as skip, never pass) when the live tree is absent; a
+// present-but-broken tree still fails. Same env-gate pattern as the
+// gpg-dependent installer tests.
+export function livePackTreePresent(pack: ProjectPack): boolean {
+  try {
+    return statSync(packRoot(pack)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+const liveTreeTest = (packName: string) =>
+  test.skipIf(!livePackTreePresent(findPack(packName)));
+
+describe("pack-inventory live-tree gate", () => {
+  test("present dir gates in; missing path and plain file gate out", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ra-pack-gate-"));
+    const file = join(dir, "not-a-tree");
+    writeFileSync(file, "x");
+    const base = findPack("zaryville");
+    expect(livePackTreePresent({ ...base, root: dir })).toBe(true);
+    expect(livePackTreePresent({ ...base, root: join(dir, "missing") })).toBe(false);
+    expect(livePackTreePresent({ ...base, root: file })).toBe(false);
+    expect(livePackTreePresent({ ...base, root: "" })).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("pack-inventory recorded run (zaryville)", () => {
-  test("counts match the P4.7 proof and the run record is saved", async () => {
+  liveTreeTest("zaryville")("counts match the P4.7 proof and the run record is saved", async () => {
     const pack = findPack("zaryville");
     const runs = mkdtempSync(join(tmpdir(), "ra-wf-runs-"));
     const record = await runWorkflow(inventoryDef(), {
@@ -107,7 +140,7 @@ describe("pack-inventory recorded run (zaryville)", () => {
     rmSync(runs, { recursive: true, force: true });
   }, 120_000);
 
-  test("mmorpg regression: counts still match the P4.9 workflow run", async () => {
+  liveTreeTest("mmorpg")("mmorpg regression: counts still match the P4.9 workflow run", async () => {
     const pack = findPack("mmorpg");
     const runs = mkdtempSync(join(tmpdir(), "ra-wf-runs-"));
     const record = await runWorkflow(inventoryDef(), {

@@ -11379,6 +11379,22 @@ Director's words: "MAKE SURE ra at V1.0 is AS GOOD as many CLI coding tools, lik
     `docs/assets/long-horizon-checkpoint-cyclic-2026-12-26.txt`.
     Logic-only, no screenshots. Full sharded verify owed/
     banked in claim file, never summed across heads.
+  - [x] **Pack-inventory temp-HOME env class DONE
+    2026-12-27 (loop 0116Z):** the 2 permanent known-fails in
+    every temp-HOME settled run root-caused: recorded-run
+    tests inventory the LIVE fleet trees via pack roots
+    `~/workspace/projects/<game>`; temp HOME makes the root
+    nonexistent and the workflow correctly reports failed.
+    Fix: honest `test.skipIf` env gate (gpg-installer
+    pattern) — absent tree = reported skip, never pass;
+    present-but-broken tree still fails; real-HOME live proof
+    unchanged. Gate predicate pinned (dir in / missing, file,
+    empty root out). Proof: negative control pre-fix temp
+    HOME 5 pass/2 fail; post-fix temp HOME 6 pass/2 skip/0,
+    real HOME 8/0, neighbours packs+workflows+entry-bounds+
+    offline-drift 54/0 temp HOME; brand-inventory regen no
+    drift. Logic-only, no screenshots. Residual:
+    CONFIG_FILE_MAX_BYTES director-gated.
     replication, Omega harness-lift replication,
     Kimi Flash API/weights dates, cross-project
     messaging GA.

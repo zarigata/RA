@@ -1961,8 +1961,24 @@ if (args[0] === "catalog") {
 
 if (args[0] === "eval") {
   validateFlags({ value: ["--model"], maxPositional: 0, usage: "ra eval [--model id]" });
+  // P4.6 (loop 0746Z): eval posts running->done/error, --model
+  // value never sent. Usage errors above stay unposted; a throw
+  // becomes an error node and re-raises. Return = done (exit 0
+  // always; failed eval tasks ride the report, PROVISIONAL
+  // mirrors the exit contract).
+  const postEvalTree = cliTreePoster("eval", { runId: `eval-${Date.now().toString(36)}` });
+  void postEvalTree("running");
   const { runEvalCli } = await import("./eval.ts");
-  console.log(await runEvalCli(flagValue("--model")));
+  const evalReport = await (async () => {
+    try {
+      return await runEvalCli(flagValue("--model"));
+    } catch (e) {
+      await postEvalTree("error");
+      throw e;
+    }
+  })();
+  console.log(evalReport);
+  await postEvalTree("done");
   process.exit(0);
 }
 

@@ -381,4 +381,24 @@ describe("cliRunTreeEvent builder (loop 0446Z)", () => {
     expect(cli).toContain('await postSandboxTree(result.code === 0 ? "done" : "error")');
     expect(cli).toContain('await postSandboxTree("error");\n          throw e;');
   });
+
+  test("eval command label allowlisted, model value never rides (loop 0746Z)", () => {
+    const evalEvent = cliRunTreeEvent({ command: "eval", runId: "eval-abc", status: "running" });
+    expect(evalEvent.id).toBe("cli-eval-eval-abc");
+    expect(evalEvent.task).toBe("CLI eval");
+    expect(JSON.stringify(evalEvent)).not.toContain("secret-model-id");
+    const junk = cliRunTreeEvent({ command: "eval; rm -rf / secret", status: "done" });
+    expect(junk.id).toBe("cli-run-run");
+    expect(JSON.stringify(junk)).not.toContain("secret");
+  });
+
+  test("cli.ts wires eval poster after validateFlags, awaited terminal (source pin)", () => {
+    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf-8");
+    expect(cli).toContain('cliTreePoster("eval"');
+    expect(cli).toContain('void postEvalTree("running")');
+    expect(cli).toContain('await postEvalTree("done")');
+    expect(cli).toContain('await postEvalTree("error");\n      throw e;');
+    // Usage errors stay unposted: poster created after validateFlags.
+    expect(cli.indexOf('usage: "ra eval [--model id]"')).toBeLessThan(cli.indexOf('cliTreePoster("eval"'));
+  });
 });

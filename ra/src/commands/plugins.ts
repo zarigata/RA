@@ -11,7 +11,8 @@ export const PLUGINS_HELP = `${BRAND.proseName} plugins — convert other stores
   ra plugins --json               Detected entries as JSON
   ra plugins import <name>        Convert one entry into ~/.ra/{skills,agents,commands,rules}
   ra plugins import <name> --with-hooks   Also mark imported command hooks runnable
-                                         (still needs ra.json plugin_runtime.hooks:"on")
+                                         (still needs ra.json plugin_runtime.hooks:"on",
+                                         or "shadow" to record would-blocks without blocking)
   ra plugins import <name> --apply-mcp    Write MCP servers into ra.json instead of paste-only
                                          (existing names are skipped, never overwritten)
   ra plugins list-imported        Show the import manifest (~/.ra/imports.json)

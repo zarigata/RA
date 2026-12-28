@@ -186,7 +186,7 @@ export function validateConfigData(data: unknown, file: string): ConfigIssue[] {
     const pr = cfg.plugin_runtime as Record<string, unknown> | null;
     if (!pr || typeof pr !== "object" || Array.isArray(pr)) err("plugin_runtime", "an object { hooks?, install_allow? }", cfg.plugin_runtime);
     else {
-      if (pr.hooks !== undefined && typeof pr.hooks !== "string") err("plugin_runtime.hooks", 'a string ("on" | "opt-in")', pr.hooks);
+      if (pr.hooks !== undefined && typeof pr.hooks !== "string") err("plugin_runtime.hooks", 'a string ("on" | "shadow" | "opt-in")', pr.hooks);
       strArr("plugin_runtime.install_allow", pr.install_allow);
     }
   }

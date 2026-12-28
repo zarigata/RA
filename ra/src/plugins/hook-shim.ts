@@ -1,7 +1,12 @@
 // hook-shim.ts — runtime for imported Claude-Code-style command hooks.
 // SECURITY: default-deny. Nothing here runs until (a) the user imported the
 // entry with `--with-hooks` (or re-imported after opting in) AND (b) ra.json
-// says `plugin_runtime.hooks: "on"` (or RA_PLUGIN_HOOKS=on). Every handler
+// says `plugin_runtime.hooks: "on"` (or RA_PLUGIN_HOOKS=on). Trust ramp:
+// `plugin_runtime.hooks: "shadow"` (or RA_PLUGIN_HOOKS=shadow) runs the
+// hooks and records would-block verdicts in ~/.ra/hooks-audit.jsonl
+// (action "shadow-block", same aggregate the Board history reads) but
+// never blocks — foreign hooks earn enforce, they do not start there.
+// Every handler
 // runs via the shell with a per-hook timeout (default 30 s, kill on expiry)
 // and receives a secret-redacted JSON session context on stdin.
 //
@@ -12,9 +17,9 @@
 //   stdout JSON hookSpecificOutput.permissionDecision "deny"|"ask"|"allow"
 //   anything else         → non-blocking error (logged, execution continues)
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { existsSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { readJsonFileBounded } from "../server/bounded-json.ts";
 import { redactHookValue } from "../redact-value.ts";
 import { hookDefsDigest } from "./digest.ts";
@@ -314,10 +319,52 @@ export function readHooksPolicy(cwd = process.cwd()): { hooks?: string } {
 let cacheKey = "";
 let cachedRunnables: Array<RegisteredHook & { importId: string }> = [];
 
+export type ImportedHooksMode = "off" | "shadow" | "enforce";
+
+/**
+ * Resolve the imported-hooks mode. PROVISIONAL precedence (mirrors the
+ * pre-shadow behaviour, extended narrowly): an explicit RA_PLUGIN_HOOKS
+ * value wins ("on"→enforce, "shadow"→shadow, "0"/"off"/"opt-in"→off);
+ * otherwise ra.json `plugin_runtime.hooks` decides ("on"/"shadow");
+ * anything else — unknown, hostile, absent — is off. Shadow never
+ * widens: it runs hooks but withholds the block.
+ */
+export function resolveImportedHooksMode(envValue: string | undefined, configValue: string | undefined): ImportedHooksMode {
+  if (envValue === "on") return "enforce";
+  if (envValue === "shadow") return "shadow";
+  if (envValue === "0" || envValue === "off" || envValue === "opt-in") return "off";
+  if (configValue === "on") return "enforce";
+  if (configValue === "shadow") return "shadow";
+  return "off";
+}
+
+const SHADOW_REASON_CAP = 500;
+
+/** Append one shadow verdict to the shared hook audit (never throws). */
+function recordImportedShadow(home: string, hook: RegisteredHook, raHook: string, decision: HookDecision): void {
+  try {
+    const auditPath = join(home, ".ra", "hooks-audit.jsonl");
+    mkdirSync(dirname(auditPath), { recursive: true });
+    const reason = typeof decision.reason === "string" ? decision.reason.slice(0, SHADOW_REASON_CAP) : undefined;
+    appendFileSync(auditPath, `${JSON.stringify({
+      at: new Date().toISOString(),
+      hook: hook.id,
+      event: raHook,
+      action: "shadow-block",
+      mode: "shadow",
+      source: "imported-plugin",
+      decision: decision.action,
+      ...(reason ? { reason } : {}),
+    })}\n`);
+  } catch { /* audit is visibility, never a single point of failure */ }
+}
+
 /**
  * Run every enabled imported hook bound to `raHook` (e.g. "tool.execute.before").
  * Default-deny: returns { blocked: false } immediately (one stat) when no
- * hooks are enabled or the global opt-in is off. Never throws.
+ * hooks are enabled or the global opt-in is off. Shadow mode runs every
+ * matching hook (per-rule verdicts), records would-blocks, and returns
+ * them in `shadowed` with blocked:false. Never throws.
  */
 export async function runImportedHooksFor(
   raHook: string,
@@ -326,7 +373,7 @@ export async function runImportedHooksFor(
   // ponytail: RA_PLUGIN_HOME is a test seam (os.homedir ignores env on macOS);
   // prod callers never set it.
   home = process.env.RA_PLUGIN_HOME ?? homedir(),
-): Promise<{ blocked: boolean; reason?: string }> {
+): Promise<{ blocked: boolean; reason?: string; shadowed?: Array<{ id: string; decision: HookDecisionAction; reason?: string }> }> {
   if (process.env.RA_PLUGIN_HOOKS === "0" || process.env.RA_PLUGIN_HOOKS === "off" || process.env.RA_PLUGIN_HOOKS === "opt-in") return { blocked: false };
   const path = join(home, ".ra", "imports.json");
   let key = "";
@@ -345,16 +392,23 @@ export async function runImportedHooksFor(
   }
   const hooks = cachedRunnables.filter((h) => h.raHook === raHook);
   if (!hooks.length) return { blocked: false };
-  const policy = readHooksPolicy(cwd);
-  if ((policy.hooks ?? "opt-in") !== "on" && process.env.RA_PLUGIN_HOOKS !== "on") return { blocked: false };
+  const mode = resolveImportedHooksMode(process.env.RA_PLUGIN_HOOKS, readHooksPolicy(cwd).hooks);
+  if (mode === "off") return { blocked: false };
+  const shadowed: Array<{ id: string; decision: HookDecisionAction; reason?: string }> = [];
   for (const hook of hooks) {
     if (raHook === "tool.execute.before" && !hookApplies(hook, String(input.tool ?? ""))) continue;
     const res = await runHookCommand(hook, input, cwd);
-    if (res.decision.action === "block" || res.decision.action === "deny") {
-      return { blocked: true, reason: res.decision.reason ?? `hook ${hook.id} denied` };
+    // "ask" proceeds in enforce today (no prompt surface on this path);
+    // in shadow it is still a would-intervene verdict worth recording.
+    if (res.decision.action === "block" || res.decision.action === "deny" || (mode === "shadow" && res.decision.action === "ask")) {
+      if (mode === "enforce") {
+        return { blocked: true, reason: res.decision.reason ?? `hook ${hook.id} denied` };
+      }
+      recordImportedShadow(home, hook, raHook, res.decision);
+      shadowed.push({ id: hook.id, decision: res.decision.action, ...(res.decision.reason ? { reason: res.decision.reason.slice(0, SHADOW_REASON_CAP) } : {}) });
     }
   }
-  return { blocked: false };
+  return shadowed.length ? { blocked: false, shadowed } : { blocked: false };
 }
 
 /** Reset the process-local registry cache (tests re-import into fresh HOMEs). */

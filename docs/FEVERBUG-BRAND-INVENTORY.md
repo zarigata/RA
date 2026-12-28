@@ -8,8 +8,8 @@ signed off 2026-12-16). This inventory changes **no** visible label and
 performs **no** search-replace; restyling is P12.5, the brand registry
 and `feverbug` launcher are P12.4.
 
-Scanned 4604 tracked text files (plus filename matches);
-53933 total RA / Relic / Anubis / Egyptian occurrences.
+Scanned 4605 tracked text files (plus filename matches);
+53957 total RA / Relic / Anubis / Egyptian occurrences.
 Excluded so regeneration is stable: this doc, the scanner, its test, and
 `ROADMAP.md` (planning record). Classification is a line-level heuristic
 (see the scanner header for limits) — spot-check before acting on a
@@ -19,8 +19,8 @@ single count.
 
 | Category | Occurrences |
 |---|---:|
-| brand-label | 9809 |
-| internal-id | 7778 |
+| brand-label | 9824 |
+| internal-id | 7787 |
 | historical | 36310 |
 | gated | 36 |
 
@@ -51,11 +51,11 @@ single count.
 | package-metadata | 35 | 7 | 0 | 8 | 50 |
 | social-release-assets | 2488 | 2644 | 381 | 0 | 5513 |
 | logs-observability | 19 | 5 | 0 | 0 | 24 |
-| tests | 3905 | 1840 | 0 | 11 | 5756 |
+| tests | 3912 | 1840 | 0 | 11 | 5763 |
 | i18n | 67 | 10 | 0 | 0 | 77 |
 | benchmarks-historical | 0 | 0 | 35357 | 0 | 35357 |
-| other-source | 1265 | 1114 | 0 | 2 | 2381 |
-| other | 92 | 667 | 0 | 0 | 759 |
+| other-source | 1273 | 1121 | 0 | 2 | 2396 |
+| other | 92 | 669 | 0 | 0 | 761 |
 
 Surfaces follow the migration doc's checklist: README/docs/wiki, CLI
 help/version/startup, prompts, Board titles + browser metadata/favicons
@@ -66,10 +66,10 @@ package metadata, social/release assets, logs, tests, i18n.
 
 | Term | Occurrences |
 |---|---:|
-| ra | 34952 |
+| ra | 34969 |
 | anubis | 4927 |
-| legacyPath | 4513 |
-| raEnv | 4255 |
+| legacyPath | 4515 |
+| raEnv | 4260 |
 | egyptian | 3158 |
 | anubisEnv | 1341 |
 | filename | 512 |
@@ -156,14 +156,14 @@ During migration, docs say "formerly RA" (migration doc checklist 2).
 | `ra/src/tree-event.ts` | 57 |
 | `docs/SKILLS.md` | 52 |
 | `ra/src/config-cli.ts` | 52 |
+| `ra/src/plugins/import.ts` | 50 |
 | `ra/tests/command-formatters-feverbug.test.ts` | 49 |
-| `ra/tests/skills-native.test.ts` | 46 |
 
 ## Top internal-id files (do not mass-replace)
 
 | File | internal-id occurrences |
 |---|---:|
-| `scripts/offline-tests.txt` | 591 |
+| `scripts/offline-tests.txt` | 593 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-120.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-40.txt` | 344 |
 | `docs/assets/feverbug-prose-residuals-before-2026-12-17-80.txt` | 344 |

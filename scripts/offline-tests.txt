@@ -170,6 +170,7 @@ ra/tests/plugin-digest-hostile-bounds.test.ts
 ra/tests/glob-match-hostile.test.ts
 ra/tests/plugin-digest.test.ts
 ra/tests/plugin-source-policy.test.ts
+ra/tests/plugin-hooks-shadow.test.ts
 ra/tests/plugin-runtime.test.ts
 ra/tests/plugins-import.test.ts
 ra/tests/plugins.test.ts

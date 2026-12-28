@@ -647,3 +647,4 @@ ra/tests/swarm-manifest-save-cap.test.ts
 ra/tests/imports-manifest-save-cap.test.ts
 ra/tests/eval-status-save-cap.test.ts
 ra/tests/import-deny-survival.test.ts
+ra/tests/import-agent-deny-survival.test.ts

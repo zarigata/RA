@@ -344,14 +344,148 @@ function allowlistOf(data: Record<string, unknown>): { allow?: string[]; deny?: 
   return allow?.length || deny?.length ? { ...(allow?.length ? { allow } : {}), ...(deny?.length ? { deny } : {}) } : undefined;
 }
 
-/** OpenCode agent JSON → RA agent markdown (mode names already match). */function agentMdFromJson(name: string, def: Record<string, unknown>): string {
+// ---- Agent restriction survival (import-safety audit 2026-12-28) -----------------------
+// A foreign agent's tool restrictions must survive import: OpenCode
+// `permission`/`tools:{x:false}` and Claude markdown `tools:` (allowlist)
+// / `disallowedTools:` were dropped/ignored, so a read-only foreign agent
+// imported as full-access. Translation is narrow-only (PROVISIONAL):
+// deny/ask survive as RA frontmatter `permission:` entries (enforced by
+// loadAgentPermissions), imported allow grants nothing beyond RA default,
+// most-restrictive wins, unmappable restrictions are noted by name.
+
+const RA_AGENT_VERBS = ["write", "edit", "multiedit", "read", "outline", "diagnose", "glob", "grep", "bash", "test", "webfetch", "websearch", "skill", "repomap", "todo", "task", "mcp", "question", "code", "lspdefs", "lsprefs"];
+const OPENCODE_TOOL_TO_RA: Record<string, string> = {
+  write: "write", edit: "edit", patch: "edit", multiedit: "multiedit", read: "read",
+  grep: "grep", glob: "glob", list: "glob", bash: "bash", webfetch: "webfetch",
+  websearch: "websearch", task: "task", skill: "skill", todowrite: "todo", todoread: "todo",
+  question: "question", lsp: "lspdefs",
+};
+const CLAUDE_AGENT_TOOL_TO_RA: Record<string, string> = {
+  ...CLAUDE_TOOL_TO_RA, NotebookEdit: "edit", NotebookRead: "read",
+  BashOutput: "bash", KillShell: "bash", Agent: "task",
+};
+type PermLevel = "allow" | "ask" | "deny";
+const PERM_RANK: Record<PermLevel, number> = { allow: 0, ask: 1, deny: 2 };
+const asPermLevel = (v: unknown): PermLevel | null =>
+  v === "allow" || v === "ask" || v === "deny" ? v : null;
+
+/** Merge restriction entries most-restrictive-wins; returns fm lines + notes. */
+function restrictionFm(entries: Map<string, PermLevel>, notes: string[]): string[] {
+  const kept = [...entries].filter(([, l]) => l !== "allow");
+  if (!kept.length) return [];
+  notes.push(`tool restrictions preserved as permission block (${kept.map(([v, l]) => `${v}:${l}`).join(", ")})`);
+  return ["permission:", ...kept.map(([v, l]) => `  ${v}: ${l}`)];
+}
+function narrow(entries: Map<string, PermLevel>, verb: string, level: PermLevel): void {
+  const prev = entries.get(verb);
+  if (!prev || PERM_RANK[level] > PERM_RANK[prev]) entries.set(verb, level);
+}
+
+/** OpenCode agent JSON → RA agent markdown (mode names already match). */
+function agentMdFromJson(name: string, def: Record<string, unknown>): { md: string; notes: string[] } {
+  const notes: string[] = [];
+  const entries = new Map<string, PermLevel>();
+  const perm = def.permission;
+  if (perm && typeof perm === "object" && !Array.isArray(perm)) {
+    let star: PermLevel | null = null;
+    const allowed = new Set<string>();
+    for (const [tool, raw] of Object.entries(perm as Record<string, unknown>)) {
+      // Nested specifier maps collapse to "*" or most-restrictive entry.
+      let level = asPermLevel(raw);
+      if (!level && raw && typeof raw === "object" && !Array.isArray(raw)) {
+        const vals = Object.entries(raw as Record<string, unknown>)
+          .map(([k, v]) => [k, asPermLevel(v)] as const).filter(([, v]) => v);
+        const starEntry = vals.find(([k]) => k === "*");
+        level = starEntry ? starEntry[1]
+          : vals.reduce<PermLevel | null>((m, [, v]) => (!m || PERM_RANK[v!] > PERM_RANK[m] ? v : m), null);
+      }
+      if (!level) { notes.push(`permission.${tool} unreadable — recorded only`); continue; }
+      if (tool === "*") { star = level; continue; }
+      const verb = OPENCODE_TOOL_TO_RA[tool.toLowerCase()];
+      if (!verb) { if (level !== "allow") notes.push(`permission.${tool}:${level} has no RA verb — recorded only`); continue; }
+      if (level === "allow") allowed.add(verb);
+      narrow(entries, verb, level);
+    }
+    // RA frontmatter parser cannot read a `*` key — expand it over every
+    // verb not explicitly allowed (allow under a star deny is the point).
+    if (star && star !== "allow") {
+      for (const verb of RA_AGENT_VERBS) if (!allowed.has(verb)) narrow(entries, verb, star);
+    }
+  } else if (perm !== undefined) {
+    notes.push("permission (non-object) recorded only");
+  }
+  const tools = def.tools;
+  if (tools && typeof tools === "object" && !Array.isArray(tools)) {
+    for (const [tool, raw] of Object.entries(tools as Record<string, unknown>)) {
+      if (raw !== false) continue;
+      const verb = OPENCODE_TOOL_TO_RA[tool.toLowerCase()];
+      if (verb) narrow(entries, verb, "deny");
+      else notes.push(`tools.${tool}:false has no RA verb — recorded only`);
+    }
+  }
   const fm = [
-    `description: ${String(def.description ?? `Imported from OpenCode: ${name}`)}`,
+    `description: ${String(def.description ?? `Imported from OpenCode: ${name}`).replace(/\s+/g, " ")}`,
     `mode: ${def.mode === "primary" || def.mode === "all" ? def.mode : "subagent"}`,
     typeof def.steps === "number" ? `steps: ${def.steps}` : null,
     typeof def.temperature === "number" ? `temperature: ${def.temperature}` : null,
+    ...restrictionFm(entries, notes),
   ].filter(Boolean);
-  return `---\n${fm.join("\n")}\n---\n\n${String(def.system ?? "").trim() || "(no system prompt in source)"}\n`;
+  return { md: `---\n${fm.join("\n")}\n---\n\n${String(def.system ?? "").trim() || "(no system prompt in source)"}\n`, notes };
+}
+
+/** Claude markdown agent: translate `tools:`/`disallowedTools:` frontmatter
+ *  into an enforced RA `permission:` block (original lines kept verbatim). */
+export function translateMarkdownAgentRestrictions(md: string): { md: string; notes: string[] } {
+  const notes: string[] = [];
+  const fmMatch = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!fmMatch) return { md, notes };
+  const fm = fmMatch[1];
+  const listOf = (key: string): string[] | null => {
+    const inline = fm.match(new RegExp(`^${key}:[ \\t]*(.+)$`, "m"));
+    if (inline && inline[1].trim()) {
+      return inline[1].replace(/^\[|\]$/g, "").split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+    }
+    const block = fm.match(new RegExp(`^${key}:\\s*\\n((?:\\s+-\\s*.+\\n?)+)`, "m"));
+    if (block) return block[1].split(/\r?\n/).map((l) => l.replace(/^\s+-\s*/, "").trim()).filter(Boolean);
+    return null;
+  };
+  const verbOf = (tool: string): string | null => {
+    const bare = tool.replace(/\(.*$/, "").trim();
+    if (bare.startsWith("mcp__")) return "mcp";
+    return CLAUDE_AGENT_TOOL_TO_RA[bare] ?? null;
+  };
+  const entries = new Map<string, PermLevel>();
+  const disallowed = listOf("disallowedTools");
+  if (disallowed) {
+    for (const tool of disallowed) {
+      const verb = verbOf(tool);
+      if (verb) narrow(entries, verb, "deny");
+      else notes.push(`disallowedTools ${tool} has no RA verb — recorded only`);
+    }
+  }
+  const allowedTools = listOf("tools");
+  if (allowedTools) {
+    const allowed = new Set<string>();
+    for (const tool of allowedTools) {
+      const verb = verbOf(tool);
+      if (verb) allowed.add(verb);
+      else notes.push(`tools ${tool} has no RA verb — grants nothing`);
+    }
+    // Allowlist semantics: everything not listed is denied.
+    for (const verb of RA_AGENT_VERBS) if (!allowed.has(verb)) narrow(entries, verb, "deny");
+  }
+  if (!entries.size) return { md, notes };
+  // Existing permission block wins per-verb; only add verbs it lacks.
+  const existing = new Set([...fm.matchAll(/^\s+([a-zA-Z]+):\s*(?:allow|ask|deny)\s*$/gm)].map((m) => m[1]));
+  for (const verb of existing) entries.delete(verb);
+  const lines = restrictionFm(entries, notes);
+  if (!lines.length) return { md, notes };
+  const insert = existing.size || /^permission:\s*$/m.test(fm)
+    ? lines.slice(1).join("\n") + "\n"
+    : lines.join("\n") + "\n";
+  const anchor = /^permission:\s*$/m.test(fm) ? /^permission:\s*$/m : null;
+  const newFm = anchor ? fm.replace(anchor, (m) => `${m}\n${insert.trimEnd()}`) : `${fm}\n${insert.trimEnd()}`;
+  return { md: md.replace(fmMatch[0], `---\n${newFm}\n---`), notes };
 }
 
 // ---- Roo modes → RA agents (INTEROP §2) ------------------------------------------------
@@ -474,14 +608,19 @@ export function importEntry(entry: StoreEntry, home = homedir(), opts: ImportOpt
     targetPath = join(home, ".ra", "agents", `${entry.name}.md`);
     mkdirSync(join(home, ".ra", "agents"), { recursive: true });
     if (entry.data) {
-      // OpenCode JSON agent → markdown frontmatter.
-      writeFileSync(targetPath, agentMdFromJson(entry.name, entry.data));
+      // OpenCode JSON agent → markdown frontmatter, restrictions included.
+      const converted = agentMdFromJson(entry.name, entry.data);
+      writeFileSync(targetPath, converted.md);
+      if (converted.notes.length) { note = converted.notes.join("; "); report.push(...converted.notes); }
     } else {
-      // Markdown agent: copy verbatim — name/description frontmatter already match.
-      // model:/tools: keys differ from RA's permission block; RA ignores unknown
-      // keys, so they are preserved as-is rather than mistranslated.
-      writeFileSync(targetPath, readImportMd(entry.path));
-      note = `model/tools frontmatter keys preserved verbatim (${BRAND.proseName} uses config-driven role models)`;
+      // Markdown agent: copy verbatim — name/description frontmatter already
+      // match — plus translate tools:/disallowedTools: restrictions into an
+      // enforced permission block (RA ignores the foreign keys themselves,
+      // so verbatim alone would silently grant full access).
+      const translated = translateMarkdownAgentRestrictions(readImportMd(entry.path));
+      writeFileSync(targetPath, translated.md);
+      note = [`model/tools frontmatter keys preserved verbatim (${BRAND.proseName} uses config-driven role models)`, ...translated.notes].join("; ");
+      report.push(...translated.notes);
     }
   } else if (entry.kind === "command") {
     targetPath = join(home, ".ra", "commands", `${entry.name}.md`);

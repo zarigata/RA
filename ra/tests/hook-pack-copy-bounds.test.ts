@@ -7,14 +7,13 @@
 // Now stat-first caps (PROVISIONAL), refuse/skip BY NAME, normal sizes
 // unchanged; install-policy invalid fails closed like oversize already did.
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  mkdtempSync, rmSync, truncateSync, writeFileSync, existsSync,
+  rmSync, truncateSync, writeFileSync, existsSync,
   closeSync, openSync, mkdirSync, symlinkSync,
 } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import {
   loadEnabledHooks, readHooksPolicy,
   HOOK_MANIFEST_MAX_BYTES, HOOK_CONFIG_MAX_BYTES,
@@ -29,8 +28,13 @@ import { readInstallPolicy } from "../src/plugins/source-policy.ts";
 import {
   polyglotCheck, POLYGLOT_COPY_FILE_MAX_BYTES, POLYGLOT_COPY_TOTAL_MAX_BYTES,
 } from "../src/benchmark/external/verify.ts";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
 
-function dir(): string { return mkdtempSync(join(tmpdir(), "ra-hook-pack-bounds-")); }
+// Every temp dir goes through the tracker so afterAll removes the ones
+// no test's finally block owns, whether the tests pass or fail (issue #25).
+const tmp = makeTmpTracker();
+afterAll(() => tmp.cleanup());
+function dir(): string { return tmp.dir("ra-hook-pack-bounds-"); }
 function sparse(path: string, bytes: number): void {
   const fd = openSync(path, "w"); truncateSync(path, bytes); closeSync(fd);
 }

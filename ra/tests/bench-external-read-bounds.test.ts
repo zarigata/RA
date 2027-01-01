@@ -10,14 +10,13 @@
 // change results or reach a write, skip/fail-check where best-effort,
 // normal sizes unchanged.
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  mkdtempSync, rmSync, truncateSync, writeFileSync, readFileSync,
+  rmSync, truncateSync, writeFileSync, readFileSync,
   closeSync, openSync, mkdirSync,
 } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
 import {
   loadSuite, loadSuiteFromDir, loadPolyglotTasks,
@@ -33,8 +32,13 @@ import {
   readMatrixSource, pilotPaths,
   MATRIX_SOURCE_MAX_BYTES, DRAFT_MAX_BYTES, MATRIX_TEST_MAX_BYTES,
 } from "../src/legion/pilot.ts";
+import { makeTmpTracker } from "./helpers/tmp-dirs.ts";
 
-function dir(): string { return mkdtempSync(join(tmpdir(), "ra-bench-ext-bounds-")); }
+// Every temp dir goes through the tracker so afterAll removes the ones
+// no test's finally block owns, whether the tests pass or fail (issue #25).
+const tmp = makeTmpTracker();
+afterAll(() => tmp.cleanup());
+function dir(): string { return tmp.dir("ra-bench-ext-bounds-"); }
 function sparse(path: string, bytes: number): void {
   const fd = openSync(path, "w"); truncateSync(path, bytes); closeSync(fd);
 }

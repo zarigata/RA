@@ -122,21 +122,26 @@ describe("withHandlerDeadline (unit)", () => {
 // Live: the regression itself. A skill link slower than Bun's old
 // 10 s idle default (but inside the 15 s fetch timeout) must now
 // answer with a real preview, not a dropped connection.
-const PORT = 4391;
-const SLOW_SKILL_PORT = 4392;
-const SHORT_PORT = 4393;
+// Assigned by the OS in beforeAll: fixed ports made this file fail
+// wholesale whenever another process held one — a second suite run on
+// the same machine, say (issue #25).
+let PORT = 0;
+let SLOW_SKILL_PORT = 0;
+let SHORT_PORT = 0;
 let server: ReturnType<typeof startDaemon> | null = null;
 let shortServer: ReturnType<typeof startDaemon> | null = null;
 let slowSkill: ReturnType<typeof Bun.serve> | null = null;
 const workDir = mkdtempSync(join(tmpdir(), "ra-handler-timeout-"));
 
 beforeAll(() => {
-  server = startDaemon({ port: PORT, cwd: workDir });
+  server = startDaemon({ port: 0, cwd: workDir });
+  PORT = server.port;
   // Short injected deadline: the skill-import preview below waits
   // on a 3 s link, so this daemon must answer 504 plain words.
-  shortServer = startDaemon({ port: SHORT_PORT, cwd: workDir, handlerTimeoutMs: 400 });
+  shortServer = startDaemon({ port: 0, cwd: workDir, handlerTimeoutMs: 400 });
+  SHORT_PORT = shortServer.port;
   slowSkill = Bun.serve({
-    port: SLOW_SKILL_PORT,
+    port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 60,
     async fetch(req) {
@@ -149,6 +154,7 @@ beforeAll(() => {
       );
     },
   });
+  SLOW_SKILL_PORT = slowSkill.port;
 });
 afterAll(() => {
   server?.stop(true);

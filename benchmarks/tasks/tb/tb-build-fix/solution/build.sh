@@ -1,5 +1,5 @@
 #!/bin/bash
 set -e
 mkdir -p dist
-cp src/app.txt dist/app.txt
-sed -i '1i # built' dist/app.txt
+# portable: BSD sed has no `sed -i EXPR` form, so prepend without sed
+{ echo "# built"; cat src/app.txt; } > dist/app.txt

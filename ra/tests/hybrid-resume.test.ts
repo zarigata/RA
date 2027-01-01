@@ -151,11 +151,18 @@ interface FakeLiveGateway {
   stop: () => void;
 }
 
+/**
+ * URL host of the fake gateway (same as hybrid-live-lane.test.ts):
+ * URL-external for classifyEndpoint, normalised to 127.0.0.1 by URL
+ * parsers — macOS cannot bind other 127/8 addresses.
+ */
+const GATEWAY_HOST = "127.1";
+
 function startFakeLiveGateway(): FakeLiveGateway {
   const calls: FakeLiveGateway["calls"] = [];
   const tasks = new Map(loadHybridTasks("tb").map((t) => [t.meta.id, t]));
   const server = Bun.serve({
-    hostname: "127.0.0.2",
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
@@ -179,7 +186,7 @@ function startFakeLiveGateway(): FakeLiveGateway {
       return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
     },
   });
-  return { baseURL: `http://127.0.0.2:${server.port}/v1`, calls, stop: () => server.stop(true) };
+  return { baseURL: `http://${GATEWAY_HOST}:${server.port}/v1`, calls, stop: () => server.stop(true) };
 }
 
 function gatewayConfig(baseURL: string): RaConfig {
@@ -189,10 +196,11 @@ function gatewayConfig(baseURL: string): RaConfig {
   return cfg as RaConfig;
 }
 
+/** NO_PROXY is matched against the parsed hostname (127.1 → 127.0.0.1). */
 async function withNoProxy<T>(fn: () => Promise<T>): Promise<T> {
   const saved = { no_proxy: process.env.no_proxy, NO_PROXY: process.env.NO_PROXY };
-  process.env.no_proxy = `${saved.no_proxy ?? ""},127.0.0.2`;
-  process.env.NO_PROXY = `${saved.NO_PROXY ?? ""},127.0.0.2`;
+  process.env.no_proxy = `${saved.no_proxy ?? ""},127.0.0.1`;
+  process.env.NO_PROXY = `${saved.NO_PROXY ?? ""},127.0.0.1`;
   try {
     return await fn();
   } finally {
